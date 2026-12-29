@@ -186,7 +186,15 @@ void lb_start(SLICE(folder)) {
             if (icon) NSApp.applicationIconImage=icon;
         }
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        NSRect rect=NSMakeRect(0,0,MIN(NSScreen.mainScreen.visibleFrame.size.width-36,1024),MIN(NSScreen.mainScreen.visibleFrame.size.height-72,640));
+        // Smoke tests click the expanded toolbar. A small virtual display can
+        // otherwise move those controls into the Insert menu.
+        BOOL smoke=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke"];
+        NSRect rect=NSMakeRect(0,0,1024,640);
+        if(!smoke) {
+            NSSize screen=NSScreen.mainScreen.visibleFrame.size;
+            rect.size.width=MIN(screen.width-36,rect.size.width);
+            rect.size.height=MIN(screen.height-72,rect.size.height);
+        }
         window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
         window.title=@"Limbri · 枝间"; window.titleVisibility=NSWindowTitleHidden; window.titlebarAppearsTransparent=YES;
         window.toolbarStyle=NSWindowToolbarStyleUnified;
@@ -209,7 +217,9 @@ void lb_start(SLICE(folder)) {
         window.initialFirstResponder=surface;
         window.delegate=surface; NSApp.delegate=surface; [window makeFirstResponder:surface];
         NSApp.mainMenu=[NSMenu new];
-        [NSApp finishLaunching]; [window center]; if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){ post((Input){.kind=1}); return; } [window makeKeyAndOrderFront:nil];
+        [NSApp finishLaunching];
+        if(smoke){ post((Input){.kind=1}); return; }
+        [window center]; [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES]; post((Input){.kind=1});
     }
 }

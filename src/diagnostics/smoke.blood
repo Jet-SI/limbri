@@ -217,6 +217,13 @@ fn floating_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut s);check_trays(s)
     assert Mac.render("$output-inset.png",s.w,s.h)
 
+    // At 988 pt with the inspector open, tags move into Insert.
+    s.w=988.0
+    Mac.begin();paint(mut s);check_trays(s);Mac.end()
+    let insert=control_rect(s,"plus",0)
+    assert hit_test(s,insert.x+16.0,insert.y+16.0) is .Some(button) && button.key=="plus"
+    for h in s.hits {assert h.key!="tags"}
+
     s.w=840.0;s.h=500.0;s.left=216.0
     s.now.doc.sheets.push(sheet("第二页",node("示例")))
     constrain_panels(mut s);refresh(mut s,true)
@@ -287,8 +294,9 @@ fn click_control(mut s:App,key:str,index:u64,mods:u64) needs { Mac } {
     assert hit_test(s,x,y) is .Some(h) && h.key==key && h.arg==index
     point(mut s,2,x,y,mods);point(mut s,4,x,y,mods)
 }
-fn control_rect(s:App,key:str,index:u64) -> Rect {
+fn control_rect(s:App,key:str,index:u64) -> Rect needs { Mac } {
     for h in s.hits {if h.key==key && h.arg==index {return h.rect}}
+    Mac.log("Missing control $key index=$index")
     assert false
     Rect{x:0.0,y:0.0,w:0.0,h:0.0}
 }
