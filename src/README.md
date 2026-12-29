@@ -32,6 +32,10 @@ LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts
 
 [assets](../assets/) 中的品牌、图标和内置模板随应用打包。[scripts](../scripts/) 提供构建、兼容性验证和打包入口。[third_party](../third_party/) 保存图标许可。生成的 SDK、应用和测试产物请放在 `target/` 中。
 
+## 界面语言
+
+Blood 的[界面文案](ui/language.blood)用 `tr("中文","English")` 成对提供，AppKit 控件用 `localized`。只翻译应用提供的文字，已有主题、文件名、标签和导入文本按原文显示。内置模板的[英文版](../assets/templates/en/)与中文版共用文件名和模板 ID。新增模板时同步两份内容。
+
 ## 测试与性能
 
 在仓库根目录运行以下命令。
@@ -39,13 +43,15 @@ LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts
 ```sh
 ./scripts/blood lint
 ./scripts/blood verify
+./target/limbri-blood --smoke -AppleLanguages '(en)'
+./target/limbri-blood --smoke -AppleLanguages '(zh-Hans)'
 python3 scripts/verify-blood-compat.py
 ./target/limbri-blood --bench
 ```
 
 `verify` 依次运行检查、单测、编译和隐藏 AppKit 窗口测试。需要可用的 macOS 图形会话。终端的 `Test files` 行会给出隔离目录，里面有测试导图、窗口截图、PDF 和 SVG。
 
-界面回归用例见 [design_smoke](diagnostics/design_smoke.blood) 和 [parity_smoke](diagnostics/parity_smoke.blood)。[设计核对记录](../docs/design-review.md) 列出了窗口尺寸、操作路径和待人工检查的项目。
+[语言切换测试](diagnostics/language_smoke.blood)在打开导图后依次切换英文、中文和系统模式，检查菜单、快捷键、内置模板、偏好持久化和原文件内容。其他界面回归用例见 [design_smoke](diagnostics/design_smoke.blood) 和 [parity_smoke](diagnostics/parity_smoke.blood)。[设计核对记录](../docs/design-review.md) 列出了窗口尺寸、操作路径和待人工检查的项目。
 
 Python 脚本只使用标准库，在临时目录生成旧格式和双画布 XMind 样例。可以传入打包后的可执行文件路径复测。命令行转换 `--roundtrip INPUT OUTPUT` 和 `--xmind INPUT OUTPUT` 拒绝覆盖已有输出。
 

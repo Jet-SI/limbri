@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "example-logic-elbow-style-only",
+  "name": "Mist · Style Only",
+  "description": "Apply Mist and the right elbow layout without replacing topics or their individual styles.",
+  "category": "Logic",
+  "skeleton": "LogicRightElbow",
+  "palette": "Mist",
+  "canvas": {
+    "skeleton": "LogicRightElbow",
+    "palette": "Mist",
+    "compact": false,
+    "thin": false
+  }
+}

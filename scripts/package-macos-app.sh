@@ -43,10 +43,11 @@ cat > "$DIR/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>Limbri</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundleIdentifier</key><string>app.limbri.blood</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDocumentTypes</key><array><dict>

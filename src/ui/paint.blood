@@ -43,7 +43,7 @@ fn home(mut s:App) needs { Mac } {
     Mac.box(0.0,0.0,s.w,s.h,0.0,p.bg,0.0)
     Mac.box(0.0,0.0,208.0,s.h,0.0,p.side,0.0)
     Mac.image("brand/limbri.png",20.0,52.0,92.0,46.0,p.fg,false)
-    let nav:Vec<str> = ["最近","收藏","模板","打开文件","导入导图","设置"]
+    let nav:Vec<str> = [tr("最近","Recent"),tr("收藏","Favorites"),tr("模板","Templates"),tr("打开文件","Open File"),tr("导入导图","Import Map"),tr("设置","Settings")]
     let icons:Vec<str> = ["list-tree","focus","layers","layers-plus","import","palette"]
     for i in 0..6u64 {
         let y=if i==5 {s.h-48.0}else{120.0+36.0*i.to_f64()}
@@ -59,10 +59,10 @@ fn home(mut s:App) needs { Mac } {
     }
     Mac.text(nav[s.section],232.0,48.0,104.0,32.0,20.0,p.fg,true,false)
     home_search_pill(mut s,p)
-    tool(mut s,s.w-64.0,48.0,"search","search","搜索",true)
+    tool(mut s,s.w-64.0,48.0,"search","search",tr("搜索","Search"),true)
     if s.section<2 {
-        tool(mut s,s.w-104.0,48.0,"grid",if s.prefs.grid {"list"}else{"layout-grid"},"切换视图",true)
-        tool(mut s,s.w-144.0,48.0,"sort","arrow-down-a-z","切换排序",true)
+        tool(mut s,s.w-104.0,48.0,"grid",if s.prefs.grid {"list"}else{"layout-grid"},tr("切换视图","Switch View"),true)
+        tool(mut s,s.w-144.0,48.0,"sort","arrow-down-a-z",tr("切换排序","Change Sort Order"),true)
     }
     let cols=high(2.0,(s.w-256.0)/216.0).to_u64()
     let grid=s.prefs.grid || s.section==2

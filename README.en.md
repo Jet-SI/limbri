@@ -13,21 +13,28 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-blood">Why Blood</a> ·
-  <a href="docs/images/templates.png">Template gallery</a> ·
+  <a href="docs/images/templates-en.png">Template gallery</a> ·
   <a href="#files-and-privacy">Files and privacy</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
-  <img src="docs/images/editor.png" width="100%" alt="Limbri with a four-branch map, its outline on the left and style controls for the selected topic on the right.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark-en.png">
+  <img src="docs/images/editor-en.png" width="100%" alt="Limbri with a four-branch map, its outline on the left and style controls for the selected topic on the right.">
 </picture>
 
 ## Quick start
 
-**v0.0.1 early preview** · Apple Silicon · macOS 15 or later · Xcode Command Line Tools
+**[Download v0.0.2 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.2/Limbri-0.0.2-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
 
-The interface is currently in Simplified Chinese. Download or clone the source, then run this command from the project root.
+Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.2)
+
+Limbri follows your Mac’s language by default. Press <kbd>⌘,</kbd> and choose **General → Language → English**. In the Chinese interface, choose **常规 → 语言 → English**. Switching languages leaves existing maps unchanged.
+
+<details>
+<summary>Run or package from source</summary>
+
+Install Xcode Command Line Tools, download or clone the source, then run this command from the project root.
 
 ```sh
 ./scripts/blood run
@@ -35,20 +42,19 @@ The interface is currently in Simplified Chinese. Download or clone the source, 
 
 The first run downloads Blood 0.0.26, verifies its checksum, and installs it under `target/blood-sdk/` in the project. Run the command again to resume an interrupted download.
 
-<details>
-<summary>Install from a local SDK archive</summary>
-
-Download the [macOS arm64 archive](https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz) and leave it compressed.
+To use a local SDK, download the [macOS arm64 archive](https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz) and leave it compressed.
 
 ```sh
 LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts/blood run
 ```
 
+Run `./scripts/package-macos-dmg.sh` to build a DMG in `target/blood/`.
+
 </details>
 
 ### Turn three lines into a branch
 
-Choose **文件 → 打开示例导图** (File → Open Sample Map). Under **灵感** (Ideas), click **收集素材** (Collect materials). Copy these lines and press <kbd>⌘V</kbd>.
+Choose **File → Open Sample Map**. Under **Inspiration**, click **Collect notes**. Copy these lines and press <kbd>⌘V</kbd>.
 
 ```text
 Interview recordings
@@ -56,10 +62,10 @@ Field photos
 Reading notes
 ```
 
-Each line becomes a child topic. To share just this branch, right-click **收集素材** and choose **分享分支… → 导出 PNG** (Share Branch → Export PNG).
+Each line becomes a child topic. To share just this branch, right-click **Collect notes** and choose **Share Branch… → Export PNG**.
 
 <p align="center">
-  <img src="docs/images/branch-en.png" width="630" alt="The exported branch with Interview recordings, Field photos and Reading notes under 收集素材.">
+  <img src="docs/images/branch-en.png" width="630" alt="The exported branch with Interview recordings, Field photos and Reading notes under Collect notes.">
 </p>
 
 ## Write with the keyboard, organize on the canvas
@@ -67,13 +73,13 @@ Each line becomes a child topic. To share just this branch, right-click **收集
 - **Keep typing.** Press <kbd>Tab</kbd> for a child or <kbd>Return</kbd> for a sibling. Drag a branch to move it, or draw a selection around several topics to style them together.
 - **Change the view.** Combine 18 layouts with 8 palettes. Connect topics across branches, draw a boundary around a group, or give it a summary.
 - **Find your place.** Keep several sheets in one file. Press <kbd>⌘F</kbd> to search titles, notes, links, and tags across sheets. Press <kbd>⇧⌘0</kbd> to fit the map in the window.
-- **Revisit earlier work.** Press <kbd>⌘S</kbd> to save locally. Open **文件 → 历史版本** (File → Version History) to restore a previous version. After an unexpected exit, Limbri can recover confirmed edits.
+- **Revisit earlier work.** Press <kbd>⌘S</kbd> to save locally. Open **File → Version History…** to restore a previous version. After an unexpected exit, Limbri can recover confirmed edits.
 
 ## Why Blood
 
 Limbri uses [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) for everything from the topic tree to the editor interface. Blood checks ownership at compile time and compiles to native Apple Silicon code that runs without a garbage collector.
 
-**A small native app.** In v0.0.1 the executable is about **1.1 MB**. The full `Limbri.app` bundle, including icons, templates, and license files, is about **2.2 MB**. The built app runs without the Blood SDK. AppKit handles windows, text input, and the clipboard.
+**A small native app.** In v0.0.2 the executable is about **1.1 MB**. The full `Limbri.app` bundle, including icons, templates, and license files, is about **2.2 MB**. The built app runs without the Blood SDK. AppKit handles windows, text input, and the clipboard.
 
 **Pan without recalculating the tree.** Limbri computes topic positions in Blood. When you pan or zoom, the [canvas](src/ui/canvas.blood) reuses the [layout](src/editor/layout.blood) and skips offscreen topics and connectors before sending drawing commands to macOS.
 

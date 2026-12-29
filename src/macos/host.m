@@ -155,8 +155,29 @@ void lb_titlebar(double center) {
 @end
 static Surface *surface;
 static NSMenu *menus[8];
+static bool english;
+static NSString *localized(NSString *zh, NSString *en) {return english ? en : zh;}
+bool lb_english(void) {return english;}
+void lb_language(SLICE(preference)) {
+    @autoreleasepool {
+        NSString *choice=TXT(preference);
+        if(![choice isEqual:@"zh-Hans"] && ![choice isEqual:@"en"])
+            choice=NSLocale.preferredLanguages.firstObject ?: @"en";
+        english=![[choice componentsSeparatedByString:@"-"].firstObject.lowercaseString isEqual:@"zh"];
+        window.title=localized(@"Limbri · 枝间",@"Limbri");
+        settings.title=localized(@"设置",@"Settings");
+        findField.placeholderString=localized(@"查找主题",@"Find topics");
+        tagField.placeholderString=localized(@"添加标签，逗号分隔",@"Tags, separated by commas");
+    }
+}
+
 void lb_menu(uint64_t index, SLICE(t), SLICE(shortcut), uint64_t key, uint64_t mods) {
     if(index>=8) return;
+    // Rebuild from the first top-level title, keeping the same shortcuts.
+    if(index==0 && key==0 && mods==0 && menus[0]) {
+        for(size_t i=0;i<8;i++)menus[i]=nil;
+        NSApp.mainMenu=[NSMenu new];
+    }
     if(!menus[index]) {
         NSMenuItem *m=[NSApp.mainMenu addItemWithTitle:TXT(t) action:nil keyEquivalent:@""];
         m.submenu=menus[index]=[[NSMenu alloc]initWithTitle:TXT(t)];
@@ -196,7 +217,7 @@ void lb_start(SLICE(folder)) {
             rect.size.height=MIN(screen.height-72,rect.size.height);
         }
         window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
-        window.title=@"Limbri · 枝间"; window.titleVisibility=NSWindowTitleHidden; window.titlebarAppearsTransparent=YES;
+        window.title=localized(@"Limbri · 枝间",@"Limbri"); window.titleVisibility=NSWindowTitleHidden; window.titlebarAppearsTransparent=YES;
         window.toolbarStyle=NSWindowToolbarStyleUnified;
         window.titlebarSeparatorStyle=NSTitlebarSeparatorStyleNone;
         window.minSize=NSMakeSize(840,500); window.acceptsMouseMovedEvents=YES;
@@ -260,6 +281,12 @@ static void *pool;
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
 void lb_begin(void) { pool=objc_autoreleasePoolPush(); nextFrame=[NSMutableArray array]; }
+// Refresh the main window underneath the open settings panel.
+void lb_end_background(void) {
+    previous=nextFrame; nextFrame=nil;
+    surface.needsDisplay=YES;
+    objc_autoreleasePoolPop(pool); pool=NULL;
+}
 void lb_end(void) {
     frame=nextFrame; nextFrame=nil;
     NSView *view=settings ? settings.contentView : surface;
@@ -590,7 +617,7 @@ uint64_t lb_query(uint64_t mode,SLICE(t),double x,double y,double width) {
             findField=[[NSTextField alloc]initWithFrame:NSZeroRect];
             findField.bordered=NO;findField.bezeled=NO;findField.drawsBackground=NO;
             findField.usesSingleLineMode=YES;findField.focusRingType=NSFocusRingTypeNone;
-            findField.placeholderString=@"查找主题";findField.font=[NSFont systemFontOfSize:13];
+            findField.placeholderString=localized(@"查找主题",@"Find topics");findField.font=[NSFont systemFontOfSize:13];
             findField.stringValue=TXT(t);findField.delegate=surface;
             [surface addSubview:findField];
         }
@@ -624,7 +651,7 @@ uint64_t lb_tag_entry(uint64_t mode,double x,double y) {
         BOOL initial=tagField==nil;
         if(initial){
             tagField=[[NSTextField alloc] initWithFrame:NSZeroRect];
-            tagField.placeholderString=@"添加标签，逗号分隔";
+            tagField.placeholderString=localized(@"添加标签，逗号分隔",@"Tags, separated by commas");
             tagField.bezeled=NO;tagField.bordered=NO;tagField.drawsBackground=NO;
             tagField.focusRingType=NSFocusRingTypeNone;tagField.usesSingleLineMode=YES;
             tagField.delegate=surface;tagField.font=[NSFont systemFontOfSize:13];
@@ -648,7 +675,7 @@ uint64_t lb_prompt(SLICE(title),SLICE(value),bool secret) {
         NSAlert *a=[NSAlert new]; a.messageText=TXT(title);
         NSTextField *f=secret?[NSSecureTextField new]:[NSTextField new];
         f.frame=NSMakeRect(0,0,340,26); f.stringValue=TXT(value); a.accessoryView=f;
-        [a addButtonWithTitle:@"确定"]; [a addButtonWithTitle:@"取消"];
+        [a addButtonWithTitle:localized(@"确定",@"OK")]; [a addButtonWithTitle:localized(@"取消",@"Cancel")];
         a.window.initialFirstResponder=f;
         if([a runModal]!=NSAlertFirstButtonReturn) return 0;
         return stringResult(f.stringValue)+1;
@@ -1097,7 +1124,7 @@ void lb_settings(bool open){
     NSRect rect=NSMakeRect(0,0,640,480);
     settings=[[NSPanel alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
     settings.titleVisibility=NSWindowTitleHidden;settings.titlebarAppearsTransparent=YES;
-    settings.title=@"设置";settings.delegate=surface;settings.appearance=window.appearance;
+    settings.title=localized(@"设置",@"Settings");settings.delegate=surface;settings.appearance=window.appearance;
     settings.contentView=[[Surface alloc]initWithFrame:rect];
     settings.movableByWindowBackground=YES;
     [settings makeFirstResponder:settings.contentView];
@@ -1109,8 +1136,8 @@ uint64_t lb_checks(SLICE(rows),uint64_t bits){
     @autoreleasepool {
         NSArray *labels=[TXT(rows) componentsSeparatedByString:@"\n"];
         NSInteger count=MIN(labels.count,40);
-        NSAlert *panel=[NSAlert new];panel.messageText=@"预览";
-        [panel addButtonWithTitle:@"应用"];[panel addButtonWithTitle:@"取消"];
+        NSAlert *panel=[NSAlert new];panel.messageText=localized(@"预览",@"Preview");
+        [panel addButtonWithTitle:localized(@"应用",@"Apply")];[panel addButtonWithTitle:localized(@"取消",@"Cancel")];
         NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(0,0,360,MIN(320,32*count))];
         scroll.hasVerticalScroller=YES;
         NSView *doc=[[NSView alloc]initWithFrame:NSMakeRect(0,0,340,32*count)];
@@ -1142,9 +1169,9 @@ uint64_t lb_checks(SLICE(rows),uint64_t bits){
     if((self=[super initWithFrame:rect])){
         _preview=[[NSImageView alloc]initWithFrame:NSMakeRect(0,0,80,64)];
         _preview.imageScaling=NSImageScaleProportionallyUpOrDown;
-        _chooseButton=[NSButton buttonWithTitle:@"添加图片…" target:self action:@selector(replaceImage:)];
-        _removeButton=[NSButton buttonWithTitle:@"移除" target:self action:@selector(removeImage:)];
-        _removeButton.frame=NSMakeRect(192,16,72,32);
+        _chooseButton=[NSButton buttonWithTitle:localized(@"添加图片…",@"Add Image…") target:self action:@selector(replaceImage:)];
+        _removeButton=[NSButton buttonWithTitle:localized(@"移除",@"Remove") target:self action:@selector(removeImage:)];
+        _removeButton.frame=NSMakeRect(236,16,88,32);
         [self addSubview:_preview];[self addSubview:_chooseButton];[self addSubview:_removeButton];
     }
     return self;
@@ -1153,8 +1180,8 @@ uint64_t lb_checks(SLICE(rows),uint64_t bits){
     self.payload=value;
     self.preview.image=value.length?[[NSImage alloc]initWithData:[[NSData alloc]initWithBase64EncodedString:value options:0]]:nil;
     self.preview.hidden=self.removeButton.hidden=!value.length;
-    self.chooseButton.title=value.length ? @"替换图片…" : @"添加图片…";
-    self.chooseButton.frame=NSMakeRect(value.length?88:0,16,100,32);
+    self.chooseButton.title=value.length ? localized(@"替换图片…",@"Replace Image…") : localized(@"添加图片…",@"Add Image…");
+    self.chooseButton.frame=NSMakeRect(value.length?88:0,16,144,32);
 }
 - (void)removeImage:(id)sender { [self loadImage:@""]; }
 - (void)replaceImage:(id)sender {
@@ -1163,17 +1190,17 @@ uint64_t lb_checks(SLICE(rows),uint64_t bits){
     if([panel runModal]!=NSModalResponseOK)return;
     NSString *image=thumbnailData(panel.URL);
     if(image.length){[self loadImage:image];return;}
-    NSAlert *error=[NSAlert new];error.messageText=@"图片读取失败或超过 16 MB";[error runModal];
+    NSAlert *error=[NSAlert new];error.messageText=localized(@"图片读取失败或超过 16 MB",@"Could not read the image. Check the format and the 16 MB size limit.");[error runModal];
 }
 @end
 uint64_t lb_details(SLICE(data)){
     @autoreleasepool {
         NSArray *values=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:data length:dataLen] options:0 error:nil];
         if(![values isKindOfClass:[NSArray class]]||values.count!=4)return 0;
-        NSAlert *a=[NSAlert new];a.messageText=@"主题详情";
-        [a addButtonWithTitle:@"完成"];[a addButtonWithTitle:@"取消"];
+        NSAlert *a=[NSAlert new];a.messageText=localized(@"主题详情",@"Topic Details");
+        [a addButtonWithTitle:localized(@"完成",@"Done")];[a addButtonWithTitle:localized(@"取消",@"Cancel")];
         NSView *form=[[NSView alloc]initWithFrame:NSMakeRect(0,0,400,192)];
-        NSArray *labels=@[@"备注",@"链接",@"标签"];
+        NSArray *labels=@[localized(@"备注",@"Note"),localized(@"链接",@"Link"),localized(@"标签",@"Tags")];
         NSMutableArray<NSTextField *> *fields=[NSMutableArray array];
         for(int i=0;i<3;i++){
             NSTextField *title=[NSTextField labelWithString:labels[i]];
@@ -1181,7 +1208,7 @@ uint64_t lb_details(SLICE(data)){
             NSTextField *box=[[NSTextField alloc]initWithFrame:NSMakeRect(52,160-i*40,348,28)];
             box.stringValue=values[i];[form addSubview:box];[fields addObject:box];
         }
-        NSTextField *label=[NSTextField labelWithString:@"图片"];
+        NSTextField *label=[NSTextField labelWithString:localized(@"图片",@"Image")];
         label.frame=NSMakeRect(0,20,48,24);[form addSubview:label];
         DetailImage *image=[[DetailImage alloc]initWithFrame:NSMakeRect(52,0,348,64)];
         [image loadImage:values[3]];[form addSubview:image];
@@ -1192,6 +1219,18 @@ uint64_t lb_details(SLICE(data)){
         result=[NSJSONSerialization dataWithJSONObject:[[fields valueForKey:@"stringValue"] arrayByAddingObject:image.payload] options:0 error:nil];
         return result.length;
     }
+}
+// Check for missing or duplicated items after rebuilding the menu bar.
+bool lb_language_test(void) {
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"])return false;
+    NSMenu *file=menus[1];
+    NSMenuItem *save=[file itemWithTitle:localized(@"保存",@"Save")];
+    NSUInteger matches=0;
+    for(NSMenuItem *item in file.itemArray)if(item.tag==257)matches++;
+    return [settings.title isEqual:localized(@"设置",@"Settings")] &&
+        [file.title isEqual:localized(@"文件",@"File")] &&
+        matches==1 && [save.keyEquivalent isEqual:@"s"] &&
+        [save target]==surface && save.tag==257;
 }
 // Check the real window hierarchy, including the transparent title bar. Sending
 // mouse events directly to Surface cannot catch a system control stealing them.

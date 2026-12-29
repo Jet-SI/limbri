@@ -1,9 +1,9 @@
 namespace limbri
 
 fn versions(mut s:App) needs { Mac } {
-    let key=s.prefs.archives.get(s.path) ?? {alert("没有历史版本");return}
+    let key=s.prefs.archives.get(s.path) ?? {alert(tr("没有历史版本","No previous versions."));return}
     let text=take_text(Mac.list(s.folder,"v-$key-"))
-    if text=="" {alert("没有历史版本");return}
+    if text=="" {alert(tr("没有历史版本","No previous versions."));return}
     let files:Vec<str> = []
     let labels:Vec<str> = []
     for row in text.split("\n") {
@@ -13,7 +13,7 @@ fn versions(mut s:App) needs { Mac } {
     }
     let k=choose(s,join(labels,"|"))
     if k==0 || k>files.len() {return}
-    let .Some(doc)=decode(take_text(Mac.read("${s.folder}/${files[k-1]}"))) else {alert("备份无效");return}
+    let .Some(doc)=decode(take_text(Mac.read("${s.folder}/${files[k-1]}"))) else {alert(tr("备份无效","Invalid backup."));return}
     let before=s.now.clone()
     s.now.doc=doc.clone();s.now.page=0;reset_selection(mut s)
     commit(mut s,move before);refresh(mut s,true)
@@ -54,7 +54,7 @@ fn read_level(rows:Vec<Line>,mut pos:u64) -> Node needs { Mac } {
 fn from_lines(rows:Vec<Line>) -> Option<Doc> needs { Mac } {
     if rows.is_empty() {return .None}
     let i=0u64
-    let root=node("导入导图")
+    let root=node(tr("导入导图","Imported Map"))
     while i<rows.len() {root.children.push(read_level(rows,mut i))}
     if root.children.len()==1 {return .Some(document(root.children[0].clone()))}
     .Some(document(move root))
@@ -66,20 +66,20 @@ fn import_file(mut s:App) needs { Mac } {
     let imported=if f.ends_with(".xmind") {xmind_report(f,mut report)}
     else if f.ends_with(".opml") {from_lines(std.json.decode<Vec<Line>>(take_text(Mac.xml(take_text(Mac.read(f))))) ?? [])}
     else {from_lines(markdown(take_text(Mac.read(f))))}
-    let .Some(d)=imported else {alert("格式无效或文件超出限制");return}
-    if !valid(d) {alert("无法导入");return}
+    let .Some(d)=imported else {alert(tr("格式无效或文件超出限制","Unsupported format or file too large."));return}
+    if !valid(d) {alert(tr("无法导入","Could not import the map."));return}
     if report=="" {for sh in d.sheets {
         let ids:Set<str> = Set.new()
         gather(sh.root,mut ids)
-        report.push("${sh.title} · ${ids.len()} 个主题 · ${sh.root.annotations.len()} 个标注\n")
+        report.push(tr("${sh.title} · ${ids.len()} 个主题 · ${sh.root.annotations.len()} 个标注\n","${sh.title} · Topics ${ids.len()} · Annotations ${sh.root.annotations.len()}\n"))
     }}
-    if f.ends_with(".xmind") {report.push("评论、原样式和部分资源可能被忽略。")}
-    if Mac.ask("导入 ${d.sheets.len()} 张画布",report,"导入|取消")!=0 || !leave(mut s) {return}
+    if f.ends_with(".xmind") {report.push(tr("评论、原样式和部分资源可能被忽略。","Comments, styling and some assets may be skipped."))}
+    if Mac.ask(tr("导入 ${d.sheets.len()} 张画布","Import sheets (${d.sheets.len()})"),report,tr("导入|取消","Import|Cancel"))!=0 || !leave(mut s) {return}
     open_doc(mut s,d.clone(),"","")
     s.now.rev=1;s.serial=1;remember(s)
 }
 fn share(mut s:App,branch:bool) needs { Mac } {
-    let kind=choose(s,"复制 Markdown|复制文本|导出 Markdown|导出 PNG|导出 PDF|复制图片|导出 SVG")
+    let kind=choose(s,tr("复制 Markdown|复制文本|导出 Markdown|导出 PNG|导出 PDF|复制图片|导出 SVG","Copy Markdown|Copy Text|Export Markdown|Export PNG|Export PDF|Copy Image|Export SVG"))
     if kind==0 {return}
     let sh=s.now.doc.sheets[s.now.page].clone()
     if branch {let .Some(n)=primary(s) else {return};sh.root=copy_branch(sh.root,n)}
@@ -87,15 +87,15 @@ fn share(mut s:App,branch:bool) needs { Mac } {
         let text=""
         outline(sh.root,0,kind!=2,mut text)
         if kind<3 {Mac.clipboard(text);return}
-        let f=take_text(Mac.choose(true,"md","导图.md"))
-        if f!="" && !Mac.write(f,text,true) {alert("导出失败")}
+        let f=take_text(Mac.choose(true,"md",tr("导图.md","Map.md")))
+        if f!="" && !Mac.write(f,text,true) {alert(tr("导出失败","Could not export the map."))}
         return
     }
     let ext=if kind==5 {"pdf"}else if kind==7 {"svg"}else{"png"}
-    let f=if kind==6 {""}else{take_text(Mac.choose(true,ext,"导图.$ext"))}
+    let f=if kind==6 {""}else{take_text(Mac.choose(true,ext,tr("导图.$ext","Map.$ext")))}
     if f=="" && kind!=6 {return}
     if has_folds(sh.root) {
-        let k=choose(s,"保持折叠|全部展开")
+        let k=choose(s,tr("保持折叠|全部展开","Keep Folds|Expand All"))
         if k==0 {return}
         if k==2 {expand_all(mut sh.root)}
     }
@@ -109,5 +109,5 @@ fn share(mut s:App,branch:bool) needs { Mac } {
     Mac.begin()
     if kind==7 {Mac.svg(temp.w,temp.h)}
     canvas(mut temp,true)
-    if !Mac.render(f,temp.w,temp.h) {alert("导出失败，请尝试导出分支")}
+    if !Mac.render(f,temp.w,temp.h) {alert(tr("导出失败，请尝试导出分支","Could not export this map. Try exporting a branch."))}
 }

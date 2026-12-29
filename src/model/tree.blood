@@ -184,7 +184,7 @@ fn annotate(mut root:Node,selected:Vec<str>,kind:str) -> bool needs { Mac } {
     if runs.is_empty() {return false}
     for run in runs {
         let m=Mark {kind:kind.clone(),members:run.clone(),label:""}
-        if kind=="summary" {m.label="概要";m.summary_topic=.Some(node("概要"))}
+        if kind=="summary" {m.label=tr("概要","Summary");m.summary_topic=.Some(node(m.label))}
         root.annotations.push(move m)
     }
     true

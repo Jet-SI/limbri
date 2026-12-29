@@ -87,16 +87,16 @@ fn tag_panel(mut s:App) needs { Mac } {
     s.hits.clear()
     Mac.plate(x,y,280.0,h,16.0,p.plate,24.0,0.16)
     s.hits.push(Hit{key:"tray",rect:Rect{x,y,w:280.0,h},radius:16.0})
-    Mac.text("标签",x+16.0,y+8.0,72.0,32.0,14.0,p.fg,true,false)
-    button(mut s,"sortTags",0,Rect{x:x+148.0,y:y+8.0,w:80.0,h:32.0},"自动排序",s.prefs.sorted_tags)
+    Mac.text(tr("标签","Tags"),x+16.0,y+8.0,72.0,32.0,14.0,p.fg,true,false)
+    button(mut s,"sortTags",0,Rect{x:x+148.0,y:y+8.0,w:80.0,h:32.0},tr("自动排序","Auto Sort"),s.prefs.sorted_tags)
     button(mut s,"closeTags",0,Rect{x:x+236.0,y:y+8.0,w:32.0,h:32.0},"×",false)
     Mac.box(x+12.0,y+48.0,192.0,32.0,8.0,p.side,0.0)
     let _=Mac.tag_entry(1,x+20.0,y+54.0)
-    button(mut s,"addTags",0,Rect{x:x+212.0,y:y+48.0,w:56.0,h:32.0},"添加",true)
+    button(mut s,"addTags",0,Rect{x:x+212.0,y:y+48.0,w:56.0,h:32.0},tr("添加","Add"),true)
     let top=y+92.0
     s.picker.offset=high(0.0,low(s.picker.offset,n.to_f64()*32.0-height))
     Mac.clip(x,top,280.0,height)
-    if n==0 {Mac.text("暂无标签",x+16.0,top,212.0,32.0,12.0,p.dim,false,false)}
+    if n==0 {Mac.text(tr("暂无标签","No tags yet"),x+16.0,top,212.0,32.0,12.0,p.dim,false,false)}
     for i in 0..n {
         let yy=top+i.to_f64()*32.0-s.picker.offset
         if yy+32.0<=top {continue}
@@ -107,7 +107,7 @@ fn tag_panel(mut s:App) needs { Mac } {
         let chosen=i<s.picker.chosen && !partial
         let row=Rect{x:x+8.0,y:yy,w:224.0,h:32.0}
         if s.hover=="tagHighlight:$i" || active {solid(row,8.0,p.selected)}
-        if partial {Mac.text("部分",x+196.0,yy,32.0,32.0,11.0,p.dim,false,true)}
+        if partial {Mac.text(tr("部分","Some"),x+196.0,yy,32.0,32.0,11.0,p.dim,false,true)}
         Mac.text("#$t",x+16.0,yy,if partial {176.0}else{208.0},32.0,13.0,if active {p.accent}else if chosen {p.fg}else{p.dim},chosen,false)
         let target=Rect{x:x+8.0,y:high(yy,top),w:224.0,h:low(yy+32.0,top+height)-high(yy,top)}
         s.hits.push(Hit{key:"tagHighlight",arg:i,rect:target})

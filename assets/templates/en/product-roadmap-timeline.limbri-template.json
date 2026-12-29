@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "example-product-roadmap-timeline",
+  "name": "Product Roadmap",
+  "description": "An alternating timeline in the Terracotta palette.",
+  "category": "Timeline",
+  "skeleton": "TimelineAlternating",
+  "palette": "Terracotta",
+  "canvas": {
+    "skeleton": "TimelineAlternating",
+    "palette": "Terracotta"
+  },
+  "root": {
+    "id": "33333333-3333-4333-8333-333333333301",
+    "title": "2026 Roadmap",
+    "collapsed": false,
+    "children": [
+      {
+        "id": "33333333-3333-4333-8333-333333333302",
+        "title": "Q1 · Foundations",
+        "collapsed": false,
+        "branch_color": 0,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333303",
+            "title": "Sheets and local recovery",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333304",
+        "title": "Q2 · Templates",
+        "collapsed": false,
+        "branch_color": 1,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333305",
+            "title": "18 layouts and 8 palettes",
+            "collapsed": false,
+            "children": []
+          },
+          {
+            "id": "33333333-3333-4333-8333-333333333306",
+            "title": "Import and export JSON templates",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333307",
+        "title": "Q3 · Interoperability",
+        "collapsed": false,
+        "branch_color": 2,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333308",
+            "title": "Image and PDF export",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

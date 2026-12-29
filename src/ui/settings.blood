@@ -9,7 +9,7 @@ fn settings_view(mut s:App) needs { Mac } {
     let p=colors(s.dark)
     Mac.box(0.0,0.0,640.0,480.0,0.0,p.bg,0.0)
     Mac.box(0.0,0.0,168.0,480.0,0.0,p.side,0.0)
-    let titles:Vec<str> = ["常规","编辑器","快捷键","AI"]
+    let titles:Vec<str> = [tr("常规","General"),tr("编辑器","Editor"),tr("快捷键","Shortcuts"),"AI"]
     let icons:Vec<str> = ["sidebar","palette","list","diagram-flow-horizontal"]
     for i in 0..4u64 {
         let y=52.0+i.to_f64()*36.0
@@ -48,6 +48,10 @@ fn settings_event(mut s:App,e:Input) needs { Mac } {
         if hit_test(s,e.x,e.y) is .Some(hit) {
             match hit.key {
                 "tab"=>{s.settings_tab=hit.arg;s.hover="";s.hint=""},
+                "language"=>{
+                    let preference=match hit.arg {1=>"zh-Hans",2=>"en",_=>""}
+                    if preference!=s.prefs.language {set_language(mut s,preference)}
+                },
                 "look"=>{
                     let v=if hit.arg==1 {"NSAppearanceNameAqua"}else if hit.arg==2 {"NSAppearanceNameDarkAqua"}else{""}
                     if s.prefs.look!=v {

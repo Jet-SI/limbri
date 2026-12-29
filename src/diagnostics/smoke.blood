@@ -135,6 +135,7 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
     assert Mac.render("$output.svg",s.w,s.h)
     assert take_text(Mac.read("$output.svg")).contains("中文输入")
+    language_smoke(mut s,output)
     assert Mac.read("${s.folder}/recovery.limbri")==0
     0
 }

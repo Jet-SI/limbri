@@ -98,7 +98,7 @@ fn marks(mut s:App,p:Ink,exporting:bool) needs { Mac } {
             cx=u
             }
         }
-        let t=if m.summary_topic is .Some(_) {""}else if m.label=="" && !exporting {if m.kind=="boundary" {"+ 标题"}else{"↗"}}else{m.label.clone()}
+        let t=if m.summary_topic is .Some(_) {""}else if m.label=="" && !exporting {if m.kind=="boundary" {tr("+ 标题","+ Title")}else{"↗"}}else{m.label.clone()}
         let width=high(24.0,Mac.measure(t,13.0,false)+16.0)
         let hit=Rect{x:cx-width/2.0,y:cy-12.0,w:width,h:24.0}
         if t!="" {solid(hit,8.0,p.plate);label(hit,t,13.0,color,active)}
@@ -266,14 +266,14 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
                 solid(dot,8.0,p.plate)
                 Mac.box(dot.x,dot.y,16.0,16.0,8.0,ink,1.0)
                 label(dot,if it.folded {"+"}else{"−"},13.0,p.fg,false)
-                s.hits.push(Hit{key:"fold",arg:i,rect:dot.grow(2.0),hint:if it.folded {"展开"}else{"折叠"}})
+                s.hits.push(Hit{key:"fold",arg:i,rect:dot.grow(2.0),hint:if it.folded {tr("展开","Expand")}else{tr("折叠","Collapse")}})
             }
             if add {
                 let offset=if it.has_child {24.0f64}else{0.0f64}
                 let dot=Rect{x:x+dx*offset-10.0,y:y+dy*offset-10.0,w:20.0,h:20.0}
                 solid(dot,10.0,if s.hover=="add:$i" {p.accent}else{p.fg})
                 label(dot,"+",16.0,p.bg,false)
-                s.hits.push(Hit{key:"add",arg:i,rect:dot.grow(2.0),hint:"子主题  Tab"})
+                s.hits.push(Hit{key:"add",arg:i,rect:dot.grow(2.0),hint:tr("子主题  Tab","Subtopic  Tab")})
             }
         }
     }

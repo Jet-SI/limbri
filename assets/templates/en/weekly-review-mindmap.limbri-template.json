@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "example-weekly-review-mindmap",
+  "name": "Weekly Review",
+  "description": "An underlined mind map in the Forest palette.",
+  "category": "Mind Map",
+  "skeleton": "MindMapUnderline",
+  "palette": "Forest",
+  "canvas": {
+    "skeleton": "MindMapUnderline",
+    "palette": "Forest"
+  },
+  "root": {
+    "id": "11111111-1111-4111-8111-111111111101",
+    "title": "This Week",
+    "collapsed": false,
+    "children": [
+      {
+        "id": "11111111-1111-4111-8111-111111111102",
+        "title": "Highlights",
+        "collapsed": false,
+        "branch_side": "Left",
+        "branch_color": 0,
+        "children": [
+          {
+            "id": "11111111-1111-4111-8111-111111111103",
+            "title": "Launch the first templates",
+            "collapsed": false,
+            "children": []
+          },
+          {
+            "id": "11111111-1111-4111-8111-111111111104",
+            "title": "Add unit and regression tests",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "11111111-1111-4111-8111-111111111105",
+        "title": "Improvements",
+        "collapsed": false,
+        "branch_side": "Right",
+        "branch_color": 1,
+        "children": [
+          {
+            "id": "11111111-1111-4111-8111-111111111106",
+            "title": "Review next week’s priorities",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "11111111-1111-4111-8111-111111111107",
+        "title": "Next Week",
+        "collapsed": false,
+        "branch_side": "Right",
+        "branch_color": 2,
+        "children": [
+          {
+            "id": "11111111-1111-4111-8111-111111111108",
+            "title": "Release an internal preview",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

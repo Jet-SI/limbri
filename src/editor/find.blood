@@ -97,10 +97,10 @@ fn find_bar(mut s:App) needs { Mac } {
     let y=a.y-64.0
     tray(mut s,Rect{x,y,w,h:40.0})
     let _=Mac.query(1,s.search,x+12.0,y+10.0,w-268.0)
-    let title=if n>0 {"${s.find.index+1}/$n"}else if s.search.trim()=="" {""}else{"未找到"}
+    let title=if n>0 {"${s.find.index+1}/$n"}else if s.search.trim()=="" {""}else{tr("未找到","No match")}
     Mac.text(title,x+w-248.0,y+4.0,64.0,32.0,12.0,p.dim,false,true)
     let keys:Vec<str> = ["scope","back","next","dismiss"]
-    let names:Vec<str> = [if s.find.all {"全部画布"}else{"当前画布"},"↑","↓","×"]
+    let names:Vec<str> = [if s.find.all {tr("全部画布","All Sheets")}else{tr("当前画布","This Sheet")},"↑","↓","×"]
     let pos=x+w-184.0
     for i in 0..4u64 {
         let width=if i==0 {80.0f64}else{32.0f64}

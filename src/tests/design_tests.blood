@@ -58,3 +58,9 @@ test "a quick pointer sweep does not start a chain of icon animations" {
         assert frame_delay(s.motion)==0
     }
 }
+
+test "preferences without a language keep previous settings and follow the system" {
+    let p=std.json.decode<Prefs>("{\"zoom\":125,\"grid\":false,\"recent\":[\"/tmp/文件.limbri\"],\"palette\":\"Ocean\"}")?
+    assert p.language=="" && p.zoom==125 && !p.grid && p.palette=="Ocean"
+    assert p.recent.len()==1 && p.recent[0]=="/tmp/文件.limbri"
+}

@@ -31,30 +31,34 @@ fn pref_btn(mut s:App,key:str,arg:u64,r:Rect,text:str,active:bool) needs { Mac }
 
 fn pref_general_tab(mut s:App,p:Ink) needs { Mac } {
     let x=192.0;let w=424.0
-    pref_section(x,64.0,w,"外观",p)
-    Mac.text("外观模式",x,92.0,120.0,32.0,13.0,p.fg,false,false)
+    pref_section(x,64.0,w,tr("外观","Appearance"),p)
+    Mac.text(tr("外观模式","Theme"),x,92.0,120.0,32.0,13.0,p.fg,false,false)
     let look_idx=if s.prefs.look=="" {0u64}else if s.prefs.look=="NSAppearanceNameDarkAqua" {2u64}else{1u64}
-    pref_segments(mut s,x+w-224.0,92.0,224.0,"look",["跟随系统","浅色","深色"],look_idx)
+    pref_segments(mut s,x+w-224.0,92.0,224.0,"look",[tr("跟随系统","System"),tr("浅色","Light"),tr("深色","Dark")],look_idx)
 
-    pref_section(x,148.0,w,"文件与存储",p)
-    Mac.text("最近记录",x,176.0,120.0,32.0,13.0,p.fg,false,false)
-    pref_btn(mut s,"setting",3,Rect{x:x+w-116.0,y:176.0,w:116.0,h:32.0},"清理失效记录",false)
-    let summary="当前共 ${s.prefs.recent.len()} 条最近记录 · ${s.prefs.favorites.len()} 条收藏"
-    Mac.text(summary,x,216.0,w,20.0,12.0,p.dim,false,false)
+    Mac.text(tr("语言","Language"),x,132.0,120.0,32.0,13.0,p.fg,false,false)
+    let lang=match s.prefs.language {"zh-Hans"=>1u64,"en"=>2u64,_=>0u64}
+    pref_segments(mut s,x+w-224.0,132.0,224.0,"language",[tr("跟随系统","System"),"简体中文","English"],lang)
+
+    pref_section(x,188.0,w,tr("文件与存储","Files and Storage"),p)
+    Mac.text(tr("最近记录","Recent files"),x,216.0,120.0,32.0,13.0,p.fg,false,false)
+    pref_btn(mut s,"setting",3,Rect{x:x+w-116.0,y:216.0,w:116.0,h:32.0},tr("清理失效记录","Clear Missing"),false)
+    let summary=tr("当前共 ${s.prefs.recent.len()} 条最近记录 · ${s.prefs.favorites.len()} 条收藏","Recent ${s.prefs.recent.len()} · Favorites ${s.prefs.favorites.len()}")
+    Mac.text(summary,x,256.0,w,20.0,12.0,p.dim,false,false)
 }
 
 fn pref_editor_tab(mut s:App,p:Ink) needs { Mac } {
     let x=192.0;let w=424.0
-    pref_section(x,60.0,w,"画布",p)
-    Mac.text("默认缩放",x,88.0,96.0,32.0,13.0,p.fg,false,false)
+    pref_section(x,60.0,w,tr("画布","Canvas"),p)
+    Mac.text(tr("默认缩放","Default zoom"),x,88.0,96.0,32.0,13.0,p.fg,false,false)
     let zoom_idx=match s.prefs.zoom {75=>1u64,100=>2u64,125=>3u64,150=>4u64,_=>0u64}
-    pref_segments(mut s,x+w-288.0,88.0,288.0,"zoom",["适应","75%","100%","125%","150%"],zoom_idx)
+    pref_segments(mut s,x+w-288.0,88.0,288.0,"zoom",[tr("适应","Fit"),"75%","100%","125%","150%"],zoom_idx)
 
-    pref_section(x,144.0,168.0,"新建空白导图 · 默认布局",p)
-    let sk_name="经典导图"
+    pref_section(x,144.0,168.0,tr("新建空白导图 · 默认布局","Default layout"),p)
+    let sk_name=tr("经典导图","Classic")
     for j in 0..18u64 {if skeleton(j)==s.prefs.skeleton {sk_name=skeleton_name(j)}}
     Mac.text(sk_name,x+172.0,144.0,176.0,20.0,12.0,p.dim,false,true)
-    pref_btn(mut s,"setting",1,Rect{x:x+w-68.0,y:140.0,w:68.0,h:28.0},"全部…",false)
+    pref_btn(mut s,"setting",1,Rect{x:x+w-68.0,y:140.0,w:68.0,h:28.0},tr("全部…","All…"),false)
 
     let presets:Vec<u64> = [0,4,6,8,12,15]
     let card_w=(w-16.0)/3.0
@@ -71,8 +75,8 @@ fn pref_editor_tab(mut s:App,p:Ink) needs { Mac } {
         s.hits.push(Hit{key:"defSkeleton",arg:id,rect:r,radius:8.0})
     }
 
-    pref_section(x,312.0,160.0,"默认配色",p)
-    let pal_name="枝间默认"
+    pref_section(x,312.0,160.0,tr("默认配色","Default palette"),p)
+    let pal_name=tr("枝间默认","Limbri")
     for j in 0..8u64 {if palette(j)==s.prefs.palette {pal_name=palette_name(j)}}
     Mac.text(pal_name,x+w-120.0,312.0,120.0,20.0,12.0,p.dim,false,true)
 
@@ -111,61 +115,61 @@ fn pref_shortcut_group(x:f64,y:f64,w:f64,title:str,names:Vec<str>,keys:Vec<str>,
 
 fn pref_shortcuts_tab(s:App,p:Ink) needs { Mac } {
     let lx=192.0;let rx=412.0;let cw=204.0
-    let ly=pref_shortcut_group(lx,60.0,cw,"文件与窗口",
-        ["新建导图","打开导图","保存","另存为","添加画布","打开设置","关闭窗口"],
+    let ly=pref_shortcut_group(lx,60.0,cw,tr("文件与窗口","File and Window"),
+        [tr("新建导图","New Map"),tr("打开导图","Open Map"),tr("保存","Save"),tr("另存为","Save As"),tr("添加画布","Add Sheet"),tr("打开设置","Open Settings"),tr("关闭窗口","Close Window")],
         ["⌘N","⌘O","⌘S","⇧⌘S","⇧⌘N","⌘,","⌘W"],p)
-    let _=pref_shortcut_group(lx,ly,cw,"视图",
-        ["放大","缩小","实际大小","适应画布","大纲侧栏","属性面板","专注模式"],
+    let _=pref_shortcut_group(lx,ly,cw,tr("视图","View"),
+        [tr("放大","Zoom In"),tr("缩小","Zoom Out"),tr("实际大小","Actual Size"),tr("适应画布","Fit to Window"),tr("大纲侧栏","Outline Sidebar"),tr("属性面板","Inspector"),tr("专注模式","Focus Mode")],
         ["⌘+","⌘-","⌘0","⇧⌘0","⌘1","⌘2","⇧⌘F"],p)
 
-    let ry=pref_shortcut_group(rx,60.0,cw,"主题编辑",
-        ["添加子主题","添加同级主题","编辑主题","删除主题","撤销","重做","复制 / 剪切","粘贴","全选","取消"],
+    let ry=pref_shortcut_group(rx,60.0,cw,tr("主题编辑","Editing Topics"),
+        [tr("添加子主题","Add Subtopic"),tr("添加同级主题","Add Sibling Topic"),tr("编辑主题","Edit Topic"),tr("删除主题","Delete Topic"),tr("撤销","Undo"),tr("重做","Redo"),tr("复制 / 剪切","Copy / Cut"),tr("粘贴","Paste"),tr("全选","Select All"),tr("取消","Cancel")],
         ["Tab","↩","F2","⌫","⌘Z","⇧⌘Z","⌘C / ⌘X","⌘V","⌘A","Esc"],p)
-    let _=pref_shortcut_group(rx,ry,cw,"导航与详情",
-        ["查找","下一处 / 上一处","主题详情","切换主题"],
+    let _=pref_shortcut_group(rx,ry,cw,tr("导航与详情","Navigation and Details"),
+        [tr("查找","Find"),tr("下一处 / 上一处","Next / Previous"),tr("主题详情","Topic Details"),tr("切换主题","Move Selection")],
         ["⌘F","⌘G / ⇧⌘G","⌘K","↑ ↓ ← →"],p)
 }
 
 fn pref_ai_tab(mut s:App,p:Ink) needs { Mac } {
     let x=192.0;let w=424.0
     let ready=ai_ready(s)
-    pref_section(x,60.0,w,"AI 助手",p)
-    Mac.text("当前状态",x,88.0,104.0,32.0,13.0,p.fg,false,false)
+    pref_section(x,60.0,w,tr("AI 助手","AI Assistant"),p)
+    Mac.text(tr("当前状态","Status"),x,88.0,104.0,32.0,13.0,p.fg,false,false)
     let status_r=Rect{x:x+108.0,y:92.0,w:80.0,h:24.0}
     let has_any=s.prefs.endpoint.trim()!="" || s.prefs.model.trim()!=""
     solid(status_r,6.0,if ready {p.selected}else{p.control})
-    label(status_r,if ready {"已配置"}else if has_any {"待完善"}else{"默认关闭"},12.0,if ready {p.fg}else{p.dim},ready)
+    label(status_r,if ready {tr("已配置","Ready")}else if has_any {tr("待完善","Incomplete")}else{tr("默认关闭","Off")},12.0,if ready {p.fg}else{p.dim},ready)
     if ready || has_any {
-        pref_btn(mut s,"aiReset",0,Rect{x:x+w-96.0,y:88.0,w:96.0,h:32.0},"停用并清除",false)
+        pref_btn(mut s,"aiReset",0,Rect{x:x+w-96.0,y:88.0,w:96.0,h:32.0},tr("停用并清除","Clear Setup"),false)
     }else{
-        pref_btn(mut s,"setting",4,Rect{x:x+w-96.0,y:88.0,w:96.0,h:32.0},"快速配置",true)
+        pref_btn(mut s,"setting",4,Rect{x:x+w-96.0,y:88.0,w:96.0,h:32.0},tr("快速配置","Set Up"),true)
     }
 
-    pref_section(x,144.0,w,"模型接口（BYOK OpenAI 兼容）",p)
+    pref_section(x,144.0,w,tr("模型接口（BYOK OpenAI 兼容）","OpenAI-compatible API"),p)
 
-    Mac.text("接口地址",x,172.0,80.0,32.0,13.0,p.fg,false,false)
+    Mac.text(tr("接口地址","Endpoint"),x,172.0,80.0,32.0,13.0,p.fg,false,false)
     let ep_box=Rect{x:x+84.0,y:172.0,w:w-156.0,h:32.0}
     solid(ep_box,8.0,p.control)
-    let ep_text=if s.prefs.endpoint.trim()=="" {"未设置（如 https://api.openai.com/v1/chat/completions）"}else{s.prefs.endpoint.clone()}
+    let ep_text=if s.prefs.endpoint.trim()=="" {tr("未设置（如 https://api.openai.com/v1/chat/completions）","Enter a chat completions URL")}else{s.prefs.endpoint.clone()}
     Mac.caption(ep_text,ep_box.x+12.0,ep_box.y,ep_box.w-24.0,32.0,12.0,if s.prefs.endpoint.trim()=="" {p.dim}else{p.fg},false,false)
-    pref_btn(mut s,"aiEndpoint",0,Rect{x:x+w-64.0,y:172.0,w:64.0,h:32.0},"编辑",false)
+    pref_btn(mut s,"aiEndpoint",0,Rect{x:x+w-64.0,y:172.0,w:64.0,h:32.0},tr("编辑","Edit"),false)
     Mac.text(ai_endpoint_hint(s.prefs.endpoint),x+84.0,208.0,w-84.0,20.0,12.0,p.dim,false,false)
 
-    Mac.text("模型名称",x,236.0,80.0,32.0,13.0,p.fg,false,false)
+    Mac.text(tr("模型名称","Model"),x,236.0,80.0,32.0,13.0,p.fg,false,false)
     let m_box=Rect{x:x+84.0,y:236.0,w:w-156.0,h:32.0}
     solid(m_box,8.0,p.control)
-    let m_text=if s.prefs.model.trim()=="" {"未设置（如 gpt-4o-mini）"}else{s.prefs.model.clone()}
+    let m_text=if s.prefs.model.trim()=="" {tr("未设置（如 gpt-4o-mini）","Not set (e.g. gpt-4o-mini)")}else{s.prefs.model.clone()}
     Mac.text(m_text,m_box.x+12.0,m_box.y,m_box.w-24.0,32.0,12.0,if s.prefs.model.trim()=="" {p.dim}else{p.fg},false,false)
-    pref_btn(mut s,"aiModel",0,Rect{x:x+w-64.0,y:236.0,w:64.0,h:32.0},"编辑",false)
+    pref_btn(mut s,"aiModel",0,Rect{x:x+w-64.0,y:236.0,w:64.0,h:32.0},tr("编辑","Edit"),false)
 
     Mac.text("API Key",x,276.0,80.0,32.0,13.0,p.fg,false,false)
     let k_box=Rect{x:x+84.0,y:276.0,w:w-184.0,h:32.0}
     solid(k_box,8.0,p.control)
-    Mac.text("仅保存在 macOS 钥匙串，不显示明文",k_box.x+12.0,k_box.y,k_box.w-24.0,32.0,12.0,p.dim,false,false)
-    pref_btn(mut s,"aiKey",0,Rect{x:x+w-92.0,y:276.0,w:92.0,h:32.0},"设置 / 清除",false)
+    Mac.text(tr("仅保存在 macOS 钥匙串，不显示明文","Stored in macOS Keychain"),k_box.x+12.0,k_box.y,k_box.w-24.0,32.0,12.0,p.dim,false,false)
+    pref_btn(mut s,"aiKey",0,Rect{x:x+w-92.0,y:276.0,w:92.0,h:32.0},tr("设置 / 清除","Set / Clear"),false)
 
-    pref_section(x,332.0,w,"隐私与安全",p)
-    Mac.text("· 默认关闭，仅在你主动触发并确认发送内容后才发起请求。",x,360.0,w,20.0,12.0,p.dim,false,false)
-    Mac.text("· 不上传整份导图文件；远端仅允许 HTTPS，本地回环允许 HTTP。",x,384.0,w,20.0,12.0,p.dim,false,false)
-    Mac.text("· 密钥保存在 macOS 钥匙串，不写入导图或偏好文件。",x,408.0,w,20.0,12.0,p.dim,false,false)
+    pref_section(x,332.0,w,tr("隐私与安全","Privacy and Security"),p)
+    Mac.text(tr("· 默认关闭，仅在你主动触发并确认发送内容后才发起请求。","· AI is off by default. Review and confirm each request before sending."),x,360.0,w,20.0,12.0,p.dim,false,false)
+    Mac.text(tr("· 不上传整份导图文件；远端仅允许 HTTPS，本地回环允许 HTTP。","· Map files stay local. Remote servers require HTTPS."),x,384.0,w,20.0,12.0,p.dim,false,false)
+    Mac.text(tr("· 密钥保存在 macOS 钥匙串，不写入导图或偏好文件。","· API keys stay in Keychain, outside your maps and preferences."),x,408.0,w,20.0,12.0,p.dim,false,false)
 }

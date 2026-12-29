@@ -6,9 +6,10 @@ fn sidebar(mut s:App) needs { Mac } {
     if s.left>0.0 {
         Mac.pane(0,1,left_alpha)
         let axis=s.left-24.0
-        tool(mut s,axis-16.0,toolbar_center()-16.0,"left","sidebar","收起侧栏  ⌘1",true)
-        button(mut s,"outline",0,Rect{x:12.0,y:56.0,w:52.0,h:32.0},"大纲",!s.ai)
-        button(mut s,"ai",0,Rect{x:68.0,y:56.0,w:40.0,h:32.0},"AI",s.ai)
+        tool(mut s,axis-16.0,toolbar_center()-16.0,"left","sidebar",tr("收起侧栏  ⌘1","Hide Sidebar  ⌘1"),true)
+        let outline_w=if Mac.english() {64.0f64}else{52.0f64}
+        button(mut s,"outline",0,Rect{x:12.0,y:56.0,w:outline_w,h:32.0},tr("大纲","Outline"),!s.ai)
+        button(mut s,"ai",0,Rect{x:16.0+outline_w,y:56.0,w:40.0,h:32.0},"AI",s.ai)
         if !s.ai {Mac.text("${s.map.items.len()}",axis-24.0,56.0,48.0,32.0,12.0,p.dim,false,true)}
         Mac.clip(0.0,96.0,s.left,s.h-96.0)
         if s.ai {ai_sidebar(mut s)}
@@ -39,7 +40,7 @@ fn sidebar(mut s:App) needs { Mac } {
     let r=inspector_rect(s)
     let x=r.x
     panel(r,p.side,s.dark)
-    let tabs:Vec<str> = ["样式","画布","比较"]
+    let tabs:Vec<str> = [tr("样式","Style"),tr("画布","Canvas"),tr("比较","Compare")]
     let n=if s.now.doc.sheets[s.now.page].root.comparison is .Some(_) {3u64}else{2u64}
     let empty=s.mark==0 && s.now.selected.is_empty()
     if s.panel>=n || (s.panel==0 && empty) {s.panel=1;s.inspector_scroll=0.0}
@@ -75,23 +76,23 @@ fn header(mut s:App,r:Rect) needs { Mac } {
     // Reserve space for the native buttons, even with both trays at minimum width.
     let left=if s.left==0.0 {low(96.0,last-112.0-12.0-nav)}else{r.x+16.0}
     tray(mut s,Rect{x:left,y,w:nav,h:40.0})
-    if s.left==0.0 {tool(mut s,left+4.0,y+4.0,"left","sidebar","展开侧栏  ⌘1",true)}
-    tool(mut s,left+nav-36.0,y+4.0,"home","home","返回主页",true)
+    if s.left==0.0 {tool(mut s,left+4.0,y+4.0,"left","sidebar",tr("展开侧栏  ⌘1","Show Sidebar  ⌘1"),true)}
+    tool(mut s,left+nav-36.0,y+4.0,"home","home",tr("返回主页","Home"),true)
 
     let tools:Vec<str> = ["child","sibling","rename","undo","redo","plus","relation","summary","boundary","tags"]
     let icons:Vec<str> = ["diagram-flow-horizontal","list-plus","pencil-line","undo-2","redo-2","plus","spline","braces","square-dashed","tag"]
-    let hints:Vec<str> = ["子主题  Tab","同级主题  ↩","改名  F2","撤销  ⌘Z","重做  ⇧⌘Z","插入","关联线  ⇧⌘R","概要","外框  ⇧⌘B","标签"]
+    let hints:Vec<str> = [tr("子主题  Tab","Subtopic  Tab"),tr("同级主题  ↩","Sibling Topic  ↩"),tr("改名  F2","Rename  F2"),tr("撤销  ⌘Z","Undo  ⌘Z"),tr("重做  ⇧⌘Z","Redo  ⇧⌘Z"),tr("插入","Insert"),tr("关联线  ⇧⌘R","Relationship  ⇧⌘R"),tr("概要","Summary"),tr("外框  ⇧⌘B","Boundary  ⇧⌘B"),tr("标签","Tags")]
     // Collapse secondary actions into Insert before reducing any hit target.
     let first=left+nav+12.0
     let space=last-first
     let n=if space>=452.0 || (s.path=="" && space>=380.0) {10u64}else if space>=236.0 {6u64}else{3u64}
-    if n==3 {tools[2]="plus";hints[2]="插入";icons[2]="plus"}
+    if n==3 {tools[2]="plus";hints[2]=tr("插入","Insert");icons[2]="plus"}
     let tw=n.to_f64()*36.0+4.0+if n>3 {16.0}else{0.0}
     let x=high(first,low(r.x+(r.w-tw)/2.0,last-tw))
     let room=x-first-12.0
-    let name=if s.path=="" {"未命名导图"}else{path_name(s.path)}
-    let status=if dirty(s) {"$name · 未保存"}else{name.clone()}
-    if room>=24.0 {
+    let name=if s.path=="" {tr("未命名导图","Untitled")}else{path_name(s.path)}
+    let status=if dirty(s) {tr("$name · 未保存","$name · Unsaved")}else{name.clone()}
+    if room>=24.0 && !(s.path=="" && Mac.english() && room<52.0) {
         let complete=Mac.measure(status,13.0,false)<=room
         let dot=if !complete && dirty(s) {12.0f64}else{0.0f64}
         let caption=if complete {status.clone()}else{file_label(name,Mac.measure(name,13.0,false)>room-dot)}
@@ -101,7 +102,7 @@ fn header(mut s:App,r:Rect) needs { Mac } {
         s.hits.push(Hit{key:"filename",rect:Rect{x:first,y,w:room,h:40.0},hint:if complete {""}else{status.clone()}})
     }else{
         // At minimum width the home icon still reveals the complete name.
-        s.hits[s.hits.len()-1].hint="返回主页 · $status"
+        s.hits[s.hits.len()-1].hint=tr("返回主页 · $status","Home · $status")
     }
     if s.editing!="" {return}
     tray(mut s,Rect{x,y,w:tw,h:40.0})
@@ -122,12 +123,12 @@ fn header(mut s:App,r:Rect) needs { Mac } {
         pos+=36.0
     }
     tray(mut s,Rect{x:right-148.0,y,w:148.0,h:40.0})
-    tool(mut s,right-144.0,y+4.0,"save","save","保存  ⌘S",true)
+    tool(mut s,right-144.0,y+4.0,"save","save",tr("保存  ⌘S","Save  ⌘S"),true)
     if room<24.0 && dirty(s) {Mac.box(right-120.0,y+8.0,5.0,5.0,2.5,p.fg,0.0)}
-    tool(mut s,right-108.0,y+4.0,"versions","history","历史版本",true)
-    tool(mut s,right-72.0,y+4.0,"share","share","分享",true)
+    tool(mut s,right-108.0,y+4.0,"versions","history",tr("历史版本","Version History"),true)
+    tool(mut s,right-72.0,y+4.0,"share","share",tr("分享","Share"),true)
     if s.right>0.0 {Mac.box(right-36.0,y+4.0,32.0,32.0,16.0,p.selected,0.0)}
-    tool(mut s,right-36.0,y+4.0,"right","panel-right","属性面板  ⌘2",true)
+    tool(mut s,right-36.0,y+4.0,"right","panel-right",tr("属性面板  ⌘2","Inspector  ⌘2"),true)
 }
 
 struct SheetStrip {
@@ -147,7 +148,7 @@ fn footer(mut s:App,r:Rect) needs { Mac } {
     let width=low(budget,extra+step*total.to_f64())
     tray(mut s,Rect{x:start,y,w:width,h:40.0})
     let pos=start+4.0
-    if overflow {tool(mut s,pos,y+4.0,"sheetList","list","所有画布",true);pos+=36.0}
+    if overflow {tool(mut s,pos,y+4.0,"sheetList","list",tr("所有画布","All Sheets"),true);pos+=36.0}
     let track=Rect{x:pos,y:y+4.0,w:width-extra,h:32.0}
     let active=s.now.doc.sheets[s.now.page].id
     let limit=high(0.0,step*total.to_f64()-track.w)
@@ -174,13 +175,13 @@ fn footer(mut s:App,r:Rect) needs { Mac } {
     if offset>0.0 {Mac.fade(pos,y+4.0,12.0,32.0,p.card,false)}
     if offset<limit {Mac.fade(pos+track.w-12.0,y+4.0,12.0,32.0,p.card,true)}
     Mac.clip(0.0,0.0,0.0,0.0)
-    tool(mut s,pos+track.w,y+4.0,"newSheet","plus","添加画布  ⇧⌘N",true)
+    tool(mut s,pos+track.w,y+4.0,"newSheet","plus",tr("添加画布  ⇧⌘N","Add Sheet  ⇧⌘N"),true)
     tray(mut s,Rect{x:right-204.0,y,w:204.0,h:40.0})
-    tool(mut s,right-200.0,y+4.0,"minus","minus","缩小  ⌘−",true)
+    tool(mut s,right-200.0,y+4.0,"minus","minus",tr("缩小  ⌘−","Zoom Out  ⌘−"),true)
     button(mut s,"actual",0,Rect{x:right-164.0,y:y+4.0,w:52.0,h:32.0},"${(s.cam.z*100.0+0.5).to_u64()}%",false)
-    tool(mut s,right-108.0,y+4.0,"plusZoom","plus","放大  ⌘+",true)
-    tool(mut s,right-72.0,y+4.0,"fit","focus","适应画布  ⇧⌘0",true)
-    tool(mut s,right-36.0,y+4.0,"full","maximize","全屏",true)
+    tool(mut s,right-108.0,y+4.0,"plusZoom","plus",tr("放大  ⌘+","Zoom In  ⌘+"),true)
+    tool(mut s,right-72.0,y+4.0,"fit","focus",tr("适应画布  ⇧⌘0","Fit to Window  ⇧⌘0"),true)
+    tool(mut s,right-36.0,y+4.0,"full","maximize",tr("全屏","Full Screen"),true)
 }
 fn chrome(mut s:App) needs { Mac } {
     let p=colors(s.dark)
@@ -191,7 +192,7 @@ fn chrome(mut s:App) needs { Mac } {
     if s.editing=="" {footer(mut s,r)}
     Mac.clip(0.0,0.0,0.0,0.0)
     if s.connecting {
-        let t=if s.now.selected.is_empty() {"选择起点  ·  Esc 取消"}else{"选择终点  ·  Esc 取消"}
+        let t=if s.now.selected.is_empty() {tr("选择起点  ·  Esc 取消","Select start  ·  Esc to cancel")}else{tr("选择终点  ·  Esc 取消","Select end  ·  Esc to cancel")}
         let w=Mac.measure(t,12.0,false)+24.0
         let badge=Rect{x:r.x+(r.w-w)/2.0,y:r.y+56.0,w,h:24.0}
         solid(badge,12.0,p.fg);label(badge,t,12.0,p.bg,false)

@@ -23,27 +23,27 @@ fn skeleton(n:u64) -> str {
         _ => "MindMapClassic"
     }
 }
-fn skeleton_name(n:u64) -> str {
+fn skeleton_name(n:u64) -> str needs { Mac } {
     match n {
-        0 => "经典导图",
-        1 => "顺时针发散",
-        2 => "括弧导图",
-        3 => "紧凑导图",
-        4 => "下划线导图",
-        5 => "星放射状",
-        6 => "向右逻辑图",
-        7 => "向左逻辑图",
-        8 => "向右折线",
-        9 => "向左折线",
-        10 => "向右列表",
-        11 => "向右括弧",
-        12 => "向下组织图",
-        13 => "向上组织图",
-        14 => "柔和组织图",
-        15 => "水平时间轴",
-        16 => "上下交替轴",
-        17 => "垂直时间轴",
-        _ => "经典导图"
+        0 => tr("经典导图","Classic"),
+        1 => tr("顺时针发散","Clockwise"),
+        2 => tr("括弧导图","Bracket"),
+        3 => tr("紧凑导图","Compact"),
+        4 => tr("下划线导图","Underline"),
+        5 => tr("星放射状","Radial"),
+        6 => tr("向右逻辑图","Logic Right"),
+        7 => tr("向左逻辑图","Logic Left"),
+        8 => tr("向右折线","Right Elbow"),
+        9 => tr("向左折线","Left Elbow"),
+        10 => tr("向右列表","Right List"),
+        11 => tr("向右括弧","Right Bracket"),
+        12 => tr("向下组织图","Top Down"),
+        13 => tr("向上组织图","Bottom Up"),
+        14 => tr("柔和组织图","Curved Org"),
+        15 => tr("水平时间轴","Horizontal"),
+        16 => tr("上下交替轴","Alternating"),
+        17 => tr("垂直时间轴","Vertical"),
+        _ => tr("经典导图","Classic")
     }
 }
 fn palette(n:u64) -> str {
@@ -59,16 +59,16 @@ fn palette(n:u64) -> str {
         _ => "Limbri"
     }
 }
-fn palette_name(n:u64) -> str {
+fn palette_name(n:u64) -> str needs { Mac } {
     match n {
-        0 => "枝间默认",
-        1 => "石墨黑白",
-        2 => "清晨薄雾",
-        3 => "暖砂秋叶",
-        4 => "森林苔藓",
-        5 => "浆果珊瑚",
-        6 => "海洋蓝调",
-        7 => "极简琥珀",
-        _ => "枝间默认"
+        0 => tr("枝间默认","Limbri"),
+        1 => tr("石墨黑白","Graphite"),
+        2 => tr("清晨薄雾","Mist"),
+        3 => tr("暖砂秋叶","Terracotta"),
+        4 => tr("森林苔藓","Forest"),
+        5 => tr("浆果珊瑚","Coral"),
+        6 => tr("海洋蓝调","Ocean"),
+        7 => tr("极简琥珀","Amber"),
+        _ => tr("枝间默认","Limbri")
     }
 }

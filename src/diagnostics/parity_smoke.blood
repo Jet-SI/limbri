@@ -7,7 +7,7 @@ fn parity_smoke(mut s:App,output:str) needs { Mac } {
     action(mut s,"search",0)
     Mac.begin();paint(mut s);Mac.end()
     assert s.find.active && s.find.matches.is_empty()
-    assert Mac.find_test("记录")
+    assert Mac.find_test(tr("记录","Capture"))
     let query=Input{}
     while query.kind!=19 {Mac.poll(mut query)}
     let _=event(mut s,query)

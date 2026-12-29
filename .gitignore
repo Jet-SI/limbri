@@ -11,6 +11,7 @@
 *.xmind
 *.limbri-template.json
 !/assets/templates/*.limbri-template.json
+!/assets/templates/en/*.limbri-template.json
 !/src/tests/fixtures/**/*.limbri
 !/src/tests/fixtures/**/*.xmind
 

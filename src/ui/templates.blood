@@ -2,25 +2,26 @@ namespace limbri
 
 fn template_list() -> Vec<Template> needs { Mac } {
     let entries:Vec<Template> = []
+    let folder=if Mac.english() {"templates/en"}else{"templates"}
     for file in ["weekly-review-mindmap","logic-elbow-mist-style","org-structure","product-roadmap-timeline"] {
-        let data=take_text(Mac.asset("templates/$file.limbri-template.json"))
+        let data=take_text(Mac.asset("$folder/$file.limbri-template.json"))
         let template=std.json.decode<Template>(data) ?? continue
         entries.push(move template)
     }
     move entries
 }
 fn use_template(mut s:App,t:Template) needs { Mac } {
-    if t.name.trim()=="" || t.id.trim()=="" {alert("无效模板");return}
+    if t.name.trim()=="" || t.id.trim()=="" {alert(tr("无效模板","Invalid template."));return}
     if t.root is .Some(source) {
-        if !valid(document(source.clone())) {alert("模板中的主题无效");return}
+        if !valid(document(source.clone())) {alert(tr("模板中的主题无效","Invalid topics in the template."));return}
     }
-    let root=if t.root is .Some(n) {duplicate(n)}else{node("中心主题")}
+    let root=if t.root is .Some(n) {duplicate(n)}else{node(tr("中心主题","Central Topic"))}
     let doc=document(move root)
     doc.sheets[0].title=t.name.clone()
     doc.sheets[0].canvas=t.canvas.clone()
     doc.sheets[0].canvas.palette=t.palette.clone()
     doc.sheets[0].canvas.skeleton=t.skeleton.clone()
-    if t.schema_version!=1 || !valid(doc) {alert("无效模板");return}
+    if t.schema_version!=1 || !valid(doc) {alert(tr("无效模板","Invalid template."));return}
     if leave(mut s) {open_doc(mut s,move doc,"","")}
 }
 // Use the same edge routing and palette as the editor. A second level

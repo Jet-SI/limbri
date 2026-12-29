@@ -26,7 +26,7 @@ fn main_app() -> u8 needs { Mac } {
         return 3
     }
     Mac.start("../assets")
-    if !Mac.lock(folder) {alert("请使用已打开的 Limbri 窗口");return 1}
+    if !Mac.lock(folder) {alert(tr("请使用已打开的 Limbri 窗口","Use the existing Limbri window."));return 1}
     defer Mac.flush()
     s.templates=template_list()
     menus()
@@ -35,13 +35,13 @@ fn main_app() -> u8 needs { Mac } {
     let recovery=take_text(Mac.read("${s.folder}/recovery.limbri"))
     if recovery!="" {
         if decode(recovery) is .Some(doc) {
-            if Mac.ask("恢复未保存的导图？","","恢复|保留副本") == 0 {
+            if Mac.ask(tr("恢复未保存的导图？","Recover the unsaved map?"),"",tr("恢复|保留副本","Recover|Keep a Copy")) == 0 {
                 open_doc(mut s,doc.clone(),"","");s.now.rev=1;s.serial=1
             }else {
-                if !Mac.write("${s.folder}/recovered-${uid()}.limbri",recovery,false) {alert("无法备份恢复文件");return 1}
+                if !Mac.write("${s.folder}/recovered-${uid()}.limbri",recovery,false) {alert(tr("无法备份恢复文件","Could not back up the recovery file."));return 1}
                 Mac.recover("${s.folder}/recovery.limbri","")
             }
-        }else {alert("恢复文件损坏，已停止写入");return 1}
+        }else {alert(tr("恢复文件损坏，已停止写入","The recovery file is damaged. Writing has stopped."));return 1}
     }
     if arg!="" {load_file(mut s,arg)}
     while !s.quit {

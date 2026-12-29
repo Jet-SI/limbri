@@ -7,6 +7,9 @@ struct Input {
 }
 
 extern service Mac {
+    fn language(preference:[u8]) = "lb_language"
+    fn language_test() -> bool = "lb_language_test"
+    fn english() -> bool = "lb_english"
     fn caption(t:[u8],x:f64,y:f64,w:f64,h:f64,size:f64,c:u32,bold:bool,center:bool) = "lb_caption"
     fn fade(x:f64,y:f64,w:f64,h:f64,c:u32,right:bool) = "lb_fade"
     fn query(mode:u64,t:[u8],x:f64,y:f64,w:f64) -> u64 = "lb_query"
@@ -47,6 +50,7 @@ extern service Mac {
     fn menu(i:u64,t:[u8],key:[u8],code:u64,mods:u64) = "lb_menu"
     fn begin() = "lb_begin"
     fn end() = "lb_end"
+    fn end_background() = "lb_end_background"
     fn svg(w:f64,h:f64) = "lb_svg"
     fn render(file:[u8],w:f64,h:f64) -> bool = "lb_render"
     fn box(x:f64,y:f64,w:f64,h:f64,r:f64,c:u32,stroke:f64) = "lb_box"
@@ -91,4 +95,4 @@ fn prompt(title:str,value:str) -> Option<str> needs { Mac } {
     if n==0 {return .None}
     .Some(take_text(n-1))
 }
-fn alert(t:str) needs { Mac } {let _=Mac.ask("Limbri",t,"好")}
+fn alert(t:str) needs { Mac } {let _=Mac.ask("Limbri",t,tr("好","OK"))}

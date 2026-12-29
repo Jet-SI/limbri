@@ -7,7 +7,7 @@ fn group_label(r:Rect,y:f64,t:str,p:Ink) needs { Mac } {
     Mac.text(t,r.x,y,r.w,20.0,12.0,p.dim,true,false)
 }
 fn control_label(r:Rect,y:f64,t:str,p:Ink) needs { Mac } {
-    Mac.text(t,r.x,y,40.0,32.0,13.0,p.fg,false,false)
+    Mac.text(t,r.x,y,r.w,32.0,13.0,p.fg,false,false)
 }
 fn choice_index(key:str,value:str) -> u64 {
     let options=style_choices(key)
@@ -16,13 +16,19 @@ fn choice_index(key:str,value:str) -> u64 {
 }
 fn segments(mut s:App,r:Rect,y:f64,name:str,key:str,options:Vec<str>,current:u64) needs { Mac } {
     let p=colors(s.dark)
-    let offset=if name=="" {0.0f64}else{44.0f64}
+    let english=Mac.english()
+    let offset=if name=="" {0.0f64}else if english && key!="paper" {56.0f64}else{44.0f64}
     if name!="" {control_label(r,y,name,p)}
     let x=r.x+offset
-    let width=(r.w-offset-8.0)/options.len().to_f64()
+    // Reserve space for the longer segment without shrinking its hit area.
+    let extra=if english && (key=="weight" || key=="layoutGroup") {16.0f64}else{0.0f64}
+    let base=(r.w-offset-8.0-extra)/options.len().to_f64()
+    let pos=x+4.0
     Mac.box(x,y,r.w-offset,32.0,16.0,p.control,0.0)
     for i in 0..options.len() {
-        let t=Rect{x:x+4.0+i.to_f64()*width,y:y+4.0,w:width,h:24.0}
+        let width=base+if (key=="weight" && i==1) || (key=="layoutGroup" && i==3) {extra}else{0.0}
+        let t=Rect{x:pos,y:y+4.0,w:width,h:24.0}
+        pos+=width
         let active=i==current
         if active {solid(t,12.0,p.active)}
         else if s.hover=="$key:$i" {solid(t,12.0,p.selected)}
@@ -31,7 +37,7 @@ fn segments(mut s:App,r:Rect,y:f64,name:str,key:str,options:Vec<str>,current:u64
             let radius=if i==1 {3.0f64}else if i==2 {0.0f64}else{6.0f64}
             Mac.box(t.x+(width-20.0)/2.0,y+10.0,20.0,12.0,radius,ink,1.5)
         }else{
-            let size=if key=="scale" && i==2 {14.0f64}else if key=="scale" && i==0 {11.0f64}else{12.0f64}
+            let size=if english && key=="paper" && width<38.0 {11.0f64}else if key=="scale" && i==2 {14.0f64}else if key=="scale" && i==0 {11.0f64}else{12.0f64}
             label(t,options[i],size,ink,if key=="weight" {i==2}else{active})
         }
         s.hits.push(Hit{key:key.clone(),arg:i,rect:Rect{x:t.x,y,w:width,h:32.0},hint:if key=="shape" {options[i].clone()}else{""}})
@@ -40,8 +46,8 @@ fn segments(mut s:App,r:Rect,y:f64,name:str,key:str,options:Vec<str>,current:u64
 fn color_row(mut s:App,r:Rect,y:f64,fill:str,key:str,row:u64) needs { Mac } {
     let p=colors(s.dark)
     let rule=key=="tagRule"
-    let inset=if rule {0.0f64}else{40.0f64}
-    if !rule {control_label(r,y,if key=="fill" {"填充"}else{"颜色"},p)}
+    let inset=if rule {0.0f64}else if Mac.english() {52.0f64}else{40.0f64}
+    if !rule {control_label(r,y,if key=="fill" {tr("填充","Fill")}else{tr("颜色","Color")},p)}
     let values=style_choices("fill")
     let width=(r.w-inset)/values.len().to_f64()
     for i in 0..values.len() {
@@ -54,12 +60,12 @@ fn color_row(mut s:App,r:Rect,y:f64,fill:str,key:str,row:u64) needs { Mac } {
         }
         if i==0 {
             Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,p.plate,0.0)
-            Mac.text(if rule {"无"}else{"A"},cx-8.0,y,16.0,32.0,11.0,p.fg,true,true)
+            Mac.text(if rule {tr("无","–")}else{"A"},cx-8.0,y,16.0,32.0,11.0,p.fg,true,true)
         }else{
             Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,topic_fill(values[i]),0.0)
             if s.dark && i==1 {Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,p.dim,1.0)}
         }
-        s.hits.push(Hit{key:key.clone(),arg,hint:if rule && i==0 {"移除配色"}else{inspector_value(values[i])},rect:Rect{x,y,w:width,h:32.0}})
+        s.hits.push(Hit{key:key.clone(),arg,hint:if rule && i==0 {tr("移除配色","Remove color")}else{inspector_value(values[i])},rect:Rect{x,y,w:width,h:32.0}})
     }
 }
 fn reset_control(mut s:App,r:Rect,y:f64,key:str,title:str,enabled:bool) needs { Mac } {
@@ -76,22 +82,22 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     if k>=s.map.items.len() {return r.y}
     let item=s.map.items[k]
     let st=selected_style(s)
-    inspector_title(r,if count==1 {item.title.clone()}else{"已选 $count 个主题"},p)
+    inspector_title(r,if count==1 {item.title.clone()}else{tr("已选 $count 个主题","$count topics selected")},p)
     let y=r.y+40.0
-    group_label(r,y,"外观",p)
-    segments(mut s,r,y+24.0,"形状","shape",["自动","圆角","矩形","胶囊"],choice_index("shape",st.shape))
+    group_label(r,y,tr("外观","Appearance"),p)
+    segments(mut s,r,y+24.0,tr("形状","Shape"),"shape",[tr("自动","Auto"),tr("圆角","Rounded"),tr("矩形","Rectangle"),tr("胶囊","Capsule")],choice_index("shape",st.shape))
     color_row(mut s,r,y+64.0,st.fill,"fill",0)
     y+=120.0
-    group_label(r,y,"文本",p)
-    segments(mut s,r,y+24.0,"字号","scale",["小","标准","大"],choice_index("scale",st.scale))
-    segments(mut s,r,y+64.0,"字重","weight",["自动","常规","粗体"],choice_index("weight",st.weight))
+    group_label(r,y,tr("文本","Text"),p)
+    segments(mut s,r,y+24.0,tr("字号","Size"),"scale",[tr("小","S"),tr("标准","M"),tr("大","L")],choice_index("scale",st.scale))
+    segments(mut s,r,y+64.0,tr("字重","Weight"),"weight",[tr("自动","Auto"),tr("常规","Regular"),tr("粗体","Bold")],choice_index("weight",st.weight))
     y+=120.0
     if count==1 {
-        group_label(r,y,"内容",p)
+        group_label(r,y,tr("内容","Content"),p)
         y+=24.0
-        let labels:Vec<str> = ["备注","链接","标签","图片"]
-        let values:Vec<str> = [if item.note {"已添加"}else{""},if item.link {"已添加"}else{""},
-            if item.tag_list.is_empty() {""}else{"${item.tag_list.len()}"},if item.image is .Some(_) {"已添加"}else{""}]
+        let labels:Vec<str> = [tr("备注","Note"),tr("链接","Link"),tr("标签","Tags"),tr("图片","Image")]
+        let values:Vec<str> = [if item.note {tr("已添加","Added")}else{""},if item.link {tr("已添加","Added")}else{""},
+            if item.tag_list.is_empty() {""}else{"${item.tag_list.len()}"},if item.image is .Some(_) {tr("已添加","Added")}else{""}]
         Mac.box(r.x,y,r.w,144.0,12.0,p.plate,0.0)
         for i in 0..4u64 {
             let box=Rect{x:r.x,y,w:r.w,h:36.0}
@@ -104,7 +110,7 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         }
         y+=16.0
     }
-    reset_control(mut s,r,y,"resetTopic","还原主题样式",!style_default(st))
+    reset_control(mut s,r,y,"resetTopic",tr("还原主题样式","Reset Topic Style"),!style_default(st))
     y+32.0
 }
 
@@ -152,8 +158,8 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     let c=sh.canvas
     let group=if s.layout_group<4 {s.layout_group}else{family_index(c.skeleton)}
     let y=r.y
-    inspector_title(r,"结构",p)
-    segments(mut s,r,y+32.0,"","layoutGroup",["导图","逻辑","组织","时间轴"],group)
+    inspector_title(r,tr("结构","Layout"),p)
+    segments(mut s,r,y+32.0,"","layoutGroup",[tr("导图","Map"),tr("逻辑","Logic"),tr("组织","Org"),tr("时间轴","Timeline")],group)
     let start=if group==3 {15u64}else{group*6}
     let count=if group<2 {6u64}else{3u64}
     let w=(r.w-8.0)/2.0
@@ -170,7 +176,7 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     }
     y+=((count+1)/2).to_f64()*64.0+12.0
     let pal=if c.monochrome {"Ink"}else{c.palette.clone()}
-    Mac.text("配色",r.x,y,64.0,24.0,13.0,p.fg,true,false)
+    Mac.text(tr("配色","Palette"),r.x,y,64.0,24.0,13.0,p.fg,true,false)
     let width=(r.w-12.0)/4.0
     for j in 0..8u64 {
         let t=Rect{x:r.x+(j%4).to_f64()*(width+4.0),y:y+32.0+(j/4).to_f64()*36.0,w:width,h:32.0}
@@ -178,7 +184,7 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         solid(t,8.0,if s.hover=="palettePreset:$j" {p.selected}else{p.plate})
         if active {
             Mac.box(t.x,t.y,t.w,t.h,8.0,p.fg,1.5)
-            Mac.text(palette_name(j),r.x+r.w-56.0,y,56.0,24.0,12.0,p.dim,false,true)
+            Mac.text(palette_name(j),r.x+r.w-80.0,y,80.0,24.0,12.0,p.dim,false,true)
         }
         let sw=low(14.0,(width-12.0)/4.0)
         Mac.round_clip(t.x+width/2.0-sw*2.0,t.y+10.0,sw*4.0,12.0,6.0)
@@ -190,19 +196,19 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         s.hits.push(Hit{key:"palettePreset",arg:j,rect:t,hint:palette_name(j)})
     }
     y+=120.0
-    segments(mut s,r,y,"背景","paper",["跟随","白色","暖纸","浅灰"],choice_index("paper",c.background))
-    segments(mut s,r,y+40.0,"间距","spacing",["舒展","紧凑"],if c.compact {1}else{0})
-    segments(mut s,r,y+80.0,"线型","edgeStyle",["骨架","直线"],if c.straight {1}else{0})
-    segments(mut s,r,y+120.0,"线宽","edgeWidth",["标准","纤细"],if c.thin {1}else{0})
+    segments(mut s,r,y,tr("背景","Paper"),"paper",[tr("跟随","Auto"),tr("白色","White"),tr("暖纸","Warm"),tr("浅灰","Gray")],choice_index("paper",c.background))
+    segments(mut s,r,y+40.0,tr("间距","Spacing"),"spacing",[tr("舒展","Roomy"),tr("紧凑","Tight")],if c.compact {1}else{0})
+    segments(mut s,r,y+80.0,tr("线型","Line"),"edgeStyle",[tr("骨架","Default"),tr("直线","Straight")],if c.straight {1}else{0})
+    segments(mut s,r,y+120.0,tr("线宽","Width"),"edgeWidth",[tr("标准","Normal"),tr("纤细","Thin")],if c.thin {1}else{0})
     y+=172.0
     let box=Rect{x:r.x,y,w:r.w,h:32.0}
     if s.hover=="inspect:6" {solid(box,8.0,p.selected)}
-    Mac.text("标签配色",r.x,y,100.0,32.0,13.0,p.fg,true,false)
+    Mac.text(tr("标签配色","Tag Colors"),r.x,y,100.0,32.0,13.0,p.fg,true,false)
     Mac.image("icons/kubai/plus.svg",r.x+r.w-24.0,y+8.0,16.0,16.0,p.fg,false)
-    s.hits.push(Hit{key:"inspect",arg:6,rect:box,hint:"添加标签配色"})
+    s.hits.push(Hit{key:"inspect",arg:6,rect:box,hint:tr("添加标签配色","Add Tag Color")})
     let rules=visible_rules(s)
     y+=36.0
-    if rules.is_empty() {Mac.text("选中带标签的主题设置配色",r.x,y,r.w,20.0,12.0,p.dim,false,false);y+=24.0}
+    if rules.is_empty() {Mac.text(tr("选中带标签的主题设置配色","Select a tagged topic for colors"),r.x,y,r.w,20.0,12.0,p.dim,false,false);y+=24.0}
     for j in 0..rules.len() {
         if y+56.0>=64.0 && y<s.h {
             let tag=rules[j]
@@ -212,14 +218,14 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         y+=60.0
     }
     y+=16.0
-    control_label(r,y,"模板",p)
+    control_label(r,y,tr("模板","Templates"),p)
     for i in 0..2u64 {
         let t=Rect{x:r.x+r.w-68.0+i.to_f64()*36.0,y,w:32.0,h:32.0}
         if s.hover=="inspect:${i+7}" {solid(t,8.0,p.selected)}
         Mac.image(if i==0 {"icons/kubai/import.svg"}else{"icons/kubai/export.svg"},t.x+8.0,y+8.0,16.0,16.0,p.fg,false)
-        s.hits.push(Hit{key:"inspect",arg:i+7,rect:t,hint:if i==0 {"导入模板"}else{"导出模板"}})
+        s.hits.push(Hit{key:"inspect",arg:i+7,rect:t,hint:if i==0 {tr("导入模板","Import Template")}else{tr("导出模板","Export Template")}})
     }
-    reset_control(mut s,r,y+48.0,"resetCanvas","还原画布设置",!canvas_default(c))
+    reset_control(mut s,r,y+48.0,"resetCanvas",tr("还原画布设置","Reset Canvas"),!canvas_default(c))
     y+80.0
 }
 
@@ -231,33 +237,33 @@ fn object_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     let st=if mark.style is .Some(v) {v.clone()}else{Stroke{}}
     let p=colors(s.dark)
     let relation=mark.kind=="relation"
-    inspector_title(r,if relation {"关联线"}else if mark.kind=="boundary" {"外框"}else{"概要"},p)
+    inspector_title(r,if relation {tr("关联线","Relationship")}else if mark.kind=="boundary" {tr("外框","Boundary")}else{tr("概要","Summary")},p)
     let y=r.y+36.0
     let title=Rect{x:r.x,y,w:r.w,h:32.0}
     solid(title,8.0,if s.hover=="inspect:0" {p.selected}else{p.plate})
-    Mac.text(if mark.label=="" {"添加标题"}else{mark.label.clone()},r.x+12.0,y,r.w-44.0,32.0,13.0,if mark.label=="" {p.dim}else{p.fg},false,false)
+    Mac.text(if mark.label=="" {tr("添加标题","Add title")}else{mark.label.clone()},r.x+12.0,y,r.w-44.0,32.0,13.0,if mark.label=="" {p.dim}else{p.fg},false,false)
     Mac.image("icons/kubai/pencil-line.svg",r.x+r.w-28.0,y+8.0,16.0,16.0,p.dim,false)
     s.hits.push(Hit{key:"inspect",arg:0,rect:title})
     y+=56.0
     color_row(mut s,r,y,st.color ?? "Auto","strokeColor",0)
-    segments(mut s,r,y+40.0,"线型","strokeDash",["实线","虚线"],if st.dashed {1}else{0})
-    segments(mut s,r,y+80.0,"线宽","strokeWidth",["标准","加粗"],if st.thick {1}else{0})
+    segments(mut s,r,y+40.0,tr("线型","Line"),"strokeDash",[tr("实线","Solid"),tr("虚线","Dashed")],if st.dashed {1}else{0})
+    segments(mut s,r,y+80.0,tr("线宽","Width"),"strokeWidth",[tr("标准","Normal"),tr("加粗","Bold")],if st.thick {1}else{0})
     y+=136.0
     if relation {
-        segments(mut s,r,y,"箭头","arrows",["终点","双向","无"],if st.arrows=="end" {0}else if st.arrows=="both" {1}else{2})
-        reset_control(mut s,r,y+40.0,"reverse","反转方向",true)
-        reset_control(mut s,r,y+76.0,"unbend","重置弯曲",st.bend!=0)
+        segments(mut s,r,y,tr("箭头","Arrows"),"arrows",[tr("终点","End"),tr("双向","Both"),tr("无","None")],if st.arrows=="end" {0}else if st.arrows=="both" {1}else{2})
+        reset_control(mut s,r,y+40.0,"reverse",tr("反转方向","Reverse Direction"),true)
+        reset_control(mut s,r,y+76.0,"unbend",tr("重置弯曲","Reset Curve"),st.bend!=0)
         y+=132.0
     }
-    reset_control(mut s,r,y,"delete","删除标注",true)
+    reset_control(mut s,r,y,"delete",tr("删除标注","Delete Annotation"),true)
     y+32.0
 }
-fn inspector_value(v:str) -> str {
+fn inspector_value(v:str) -> str needs { Mac } {
     match v {
-        "Rounded"=>"圆角","Rectangle"=>"矩形","Capsule"=>"胶囊",
-        "Graphite"=>"石墨","Mint"=>"薄荷","Peach"=>"蜜桃","Blue"=>"蓝","Violet"=>"紫罗兰",
-        "Normal"=>"标准","Small"=>"小","Large"=>"大","Regular"=>"常规","Bold"=>"加粗",
-        "White"=>"白色","Paper"=>"暖纸","Gray"=>"灰色",
-        "both"=>"双向","end"=>"单向","none"=>"无",_=>"自动"
+        "Rounded"=>tr("圆角","Rounded"),"Rectangle"=>tr("矩形","Rectangle"),"Capsule"=>tr("胶囊","Capsule"),
+        "Graphite"=>tr("石墨","Graphite"),"Mint"=>tr("薄荷","Mint"),"Peach"=>tr("蜜桃","Peach"),"Blue"=>tr("蓝","Blue"),"Violet"=>tr("紫罗兰","Violet"),
+        "Normal"=>tr("标准","Normal"),"Small"=>tr("小","Small"),"Large"=>tr("大","Large"),"Regular"=>tr("常规","Regular"),"Bold"=>tr("加粗","Bold"),
+        "White"=>tr("白色","White"),"Paper"=>tr("暖纸","Warm"),"Gray"=>tr("灰色","Gray"),
+        "both"=>tr("双向","Both"),"end"=>tr("单向","One Way"),"none"=>tr("无","None"),_=>tr("自动","Auto")
     }
 }

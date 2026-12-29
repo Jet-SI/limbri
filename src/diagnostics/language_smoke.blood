@@ -1,0 +1,38 @@
+namespace limbri
+
+// Switch via actual settings hit targets with a saved, mixed-language map open.
+fn language_smoke(mut s:App,output:str) needs { Mac } {
+    let original=std.json.encode(s.now.doc)
+    let saved=take_text(Mac.read(s.path))
+    let system_english=Mac.english()
+    let preferred=take_text(Mac.arg(3))
+    if preferred=="(en)" {assert system_english}
+    if preferred=="(zh-Hans)" {assert !system_english}
+    let selected_id=selected(s)
+    let previous=s.past.len()
+    show_settings(mut s,0)
+    for id in [2u64,1u64,0u64] {
+        Mac.begin();paint(mut s);Mac.end()
+        let button=control_rect(s,"language",id)
+        settings_event(mut s,Input{kind:2,x:button.x+button.w/2.0,y:button.y+16.0})
+        let en=id==2 || (id==0 && system_english)
+        assert Mac.english()==en && Mac.language_test()
+        assert s.templates.len()==4
+        if en {
+            assert s.templates[0].name=="Weekly Review" && palette_name(6)=="Ocean"
+        }else{
+            assert s.templates[0].name=="每周复盘（下划线导图）" && palette_name(6)=="海洋蓝调"
+        }
+        let restored=initial(s.folder)
+        assert restored.prefs.language==s.prefs.language && Mac.english()==en
+        assert restored.prefs.recent.contains(s.path)
+        assert restored.now.doc.sheets[0].title==tr("画布 1","Sheet 1")
+        assert restored.now.doc.sheets[0].root.title==tr("中心主题","Central Topic")
+        assert selected(s)==selected_id && s.past.len()==previous && !dirty(s)
+        assert std.json.encode(s.now.doc)==original && take_text(Mac.read(s.path))==saved
+        Mac.begin();paint(mut s)
+        assert Mac.render("$output-language-$id.png",640.0,480.0)
+    }
+    settings_event(mut s,Input{kind:16})
+    assert s.prefs.language=="" && !s.settings
+}

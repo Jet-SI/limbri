@@ -25,15 +25,26 @@
 
 ## 快速开始
 
-**v0.0.1 早期预览版** · Apple Silicon · macOS 15 或更高版本 · Xcode 命令行工具
+**[下载 v0.0.2 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.2/Limbri-0.0.2-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
 
-下载或克隆源码，在项目根目录运行
+打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.2)
+
+界面默认跟随系统。按 <kbd>⌘,</kbd> 打开「设置 → 常规 → 语言」，可切换简体中文和 English。切换语言不会改动已有导图。
+
+<details>
+<summary>从源码运行或打包</summary>
+
+安装 Xcode 命令行工具，下载或克隆源码，在项目根目录运行
 
 ```sh
 ./scripts/blood run
 ```
 
 首次运行会下载并校验 Blood 0.0.26，安装在项目内的 `target/blood-sdk/`。中断后重新运行即可续传，也可以[使用本地 SDK 压缩包](src/README.md#首次安装)。
+
+运行 `./scripts/package-macos-dmg.sh` 可在 `target/blood/` 生成[本地安装镜像](docs/macos-packaging.md#生成-dmg)。
+
+</details>
 
 ### 把三行文字变成一条分支
 
@@ -62,7 +73,7 @@
 
 从主题树到编辑器界面，Limbri 都用 [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) 编写。Blood 在编译时检查所有权，直接生成 Apple Silicon 机器码，运行时无需垃圾回收器。
 
-**小巧的原生应用**　v0.0.1 的主程序约 **1.1 MB**，加上图标、模板和许可文件，完整的 `Limbri.app` 约 **2.2 MB**。打包后即可独立运行，无需另装 Blood。窗口、中文输入和剪贴板由 AppKit 提供。
+**小巧的原生应用**　v0.0.2 的主程序约 **1.1 MB**，加上图标、模板和许可文件，完整的 `Limbri.app` 约 **2.2 MB**。打包后即可独立运行，无需另装 Blood。窗口、中文输入和剪贴板由 AppKit 提供。
 
 **平移时不重排**　Limbri 用 Blood 算出每个主题的位置。平移和缩放时，[画布](src/ui/canvas.blood)复用[布局结果](src/editor/layout.blood)，跳过视野外的主题与连线，再交给 macOS 绘制。
 

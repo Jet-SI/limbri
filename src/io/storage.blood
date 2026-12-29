@@ -65,7 +65,7 @@ fn trim_versions(s:App) needs { Mac } {
 
 fn recover_copy(mut s:App) needs { Mac } {
     let rows=take_text(Mac.list(s.folder,"recovered-"))
-    if rows=="" {alert("没有保留的恢复副本");return}
+    if rows=="" {alert(tr("没有保留的恢复副本","No recovery copies."));return}
     let files:Vec<str> = []
     let labels:Vec<str> = []
     for row in rows.split("\n") {
@@ -76,7 +76,7 @@ fn recover_copy(mut s:App) needs { Mac } {
     let k=choose(s,join(labels,"|"))
     if k==0 || k>files.len() {return}
     let text=take_text(Mac.read("${s.folder}/${files[k-1]}"))
-    let .Some(doc)=decode(text) else {alert("无法读取恢复副本");return}
+    let .Some(doc)=decode(text) else {alert(tr("无法读取恢复副本","Could not read the recovery copy."));return}
     if !leave(mut s) {return}
     open_doc(mut s,doc.clone(),"","")
     s.now.rev=1;s.serial=1;remember(s)

@@ -6,7 +6,7 @@ fn pick(s:App,items:str,options:Vec<str>) -> Option<str> needs { Mac } {
     if i==0 || i>options.len() {return .None}
     .Some(options[i-1].clone())
 }
-fn names(sk:bool) -> str {
+fn names(sk:bool) -> str needs { Mac } {
     let text=""
     for i in 0..(if sk {18u64}else{8u64}) {
         if i>0 {text.push("|")}
@@ -15,7 +15,7 @@ fn names(sk:bool) -> str {
     move text
 }
 fn choose_fill(s:App) -> Option<str> needs { Mac } {
-    pick(s,"自动|石墨|紫罗兰|薄荷|蜜桃|蓝",["Auto","Graphite","Violet","Mint","Peach","Blue"])
+    pick(s,tr("自动|石墨|紫罗兰|薄荷|蜜桃|蓝","Auto|Graphite|Violet|Mint|Peach|Blue"),["Auto","Graphite","Violet","Mint","Peach","Blue"])
 }
 fn tags(text:str) -> Vec<str> {
     let out:Vec<str> = []
@@ -38,7 +38,7 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let c=s.now.doc.sheets[page].canvas.clone()
         match i {
             6=>{
-                let .Some(key)=prompt("标签名称","") else {return}
+                let .Some(key)=prompt(tr("标签名称","Tag Name"),"") else {return}
                 if key.trim()=="" {return}
                 let .Some(value)=choose_fill(s) else {return}
                 if (s.now.doc.sheets[page].root.tag_colors.get(key) ?? "Auto")==value {return}
@@ -46,15 +46,15 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
                 else {s.now.doc.sheets[page].root.tag_colors.insert(key.clone(),value.clone())}
             },
             7=>{let f=take_text(Mac.choose(false,"json",""));if f=="" {return}
-                let t=std.json.decode<Template>(take_text(Mac.read(f))) ?? {alert("无效模板");return}
-                if t.schema_version!=1 {alert("不支持的模板版本");return}
+                let t=std.json.decode<Template>(take_text(Mac.read(f))) ?? {alert(tr("无效模板","Invalid template."));return}
+                if t.schema_version!=1 {alert(tr("不支持的模板版本","Unsupported template version."));return}
                 c=t.canvas.clone();c.palette=t.palette.clone();c.skeleton=t.skeleton.clone()
             },
             8=>{
-                let k=choose(s,"仅样式|样式和内容");if k==0 {return}
-                let f=take_text(Mac.choose(true,"json","模板.limbri-template.json"));if f=="" {return}
+                let k=choose(s,tr("仅样式|样式和内容","Style Only|Style and Content"));if k==0 {return}
+                let f=take_text(Mac.choose(true,"json",tr("模板.limbri-template.json","Template.limbri-template.json")));if f=="" {return}
                 let t=Template{root:if k==2 {.Some(s.now.doc.sheets[page].root.clone())}else{.None},schema_version:1,id:uid(),name:s.now.doc.sheets[page].title.clone(),skeleton:c.skeleton.clone(),palette:c.palette.clone(),canvas:c.clone()}
-                if !Mac.write(f,std.json.encode(t),true) {alert("模板导出失败")}
+                if !Mac.write(f,std.json.encode(t),true) {alert(tr("模板导出失败","Could not export the template."))}
                 return
             },
             _=>return
@@ -65,7 +65,7 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let j=s.mark-1
         let m=s.now.doc.sheets[page].root.annotations[j].clone()
         if i==0 {
-            let .Some(t)=prompt("标题",m.label) else {return}
+            let .Some(t)=prompt(tr("标题","Title"),m.label) else {return}
             let title=t.trim()
             if title==m.label || (m.kind=="summary" && title=="") {return}
             m.label=title.clone()
@@ -81,24 +81,24 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let .Some(n)=primary(s) else {return}
         let info=n.details.clone()
         match i {
-            4=>{let .Some(v)=prompt("备注",info.note) else {return};info.note=v.clone()},
+            4=>{let .Some(v)=prompt(tr("备注","Note"),info.note) else {return};info.note=v.clone()},
             5=>{
                 if info.link!="" {
-                    let choice=choose(s,"打开链接|修改链接")
+                    let choice=choose(s,tr("打开链接|修改链接","Open Link|Edit Link"))
                     if choice==0 {return}
                     if choice==1 {Mac.window(4,info.link);return}
                 }
-                let .Some(v)=prompt("链接",info.link) else {return};info.link=v.trim()
+                let .Some(v)=prompt(tr("链接","Link"),info.link) else {return};info.link=v.trim()
             },
-            6=>{let .Some(v)=prompt("标签",join(info.tags,", ")) else {return};info.tags=tags(v)},
+            6=>{let .Some(v)=prompt(tr("标签","Tags"),join(info.tags,", ")) else {return};info.tags=tags(v)},
             7=>{
-                let choice=if info.image is .Some(_) {choose(s,"移除图片|替换图片")}else{2u64}
+                let choice=if info.image is .Some(_) {choose(s,tr("移除图片|替换图片","Remove Image|Replace Image"))}else{2u64}
                 if choice==0 {return}
                 if choice==1 {info.image=.None}
                 else {
                     let f=take_text(Mac.choose(false,"png|jpg|jpeg",""));if f=="" {return}
                     let data=take_text(Mac.thumbnail(f))
-                    if data=="" {alert("图片读取失败或超过 16 MB");return}
+                    if data=="" {alert(tr("图片读取失败或超过 16 MB","Could not read the image. Check the format and the 16 MB size limit."));return}
                     info.image=.Some(move data)
                 }
             },
@@ -194,7 +194,7 @@ fn add_node(mut s:App,sibling:bool,copy:Option<Node>) needs { Mac } {
     let .Some(p)=lookup(s.now.doc.sheets[page].root,parent) else {return}
     let k=p.children.len()
     let root=p.id==s.now.doc.sheets[page].root.id
-    let c=if copy is .Some(branch) {duplicate(branch)}else{node(if root {"分支主题 ${k+1}"}else{"细分主题 ${k+1}"})}
+    let c=if copy is .Some(branch) {duplicate(branch)}else{node(if root {tr("分支主题 ${k+1}","Main Topic ${k+1}")}else{tr("细分主题 ${k+1}","Subtopic ${k+1}")})}
     let before=s.now.clone()
     if root {assign_branch(mut s.now.doc.sheets[page].root,mut c,if after {n.id.clone()}else{""})}
     let id=c.id.clone()
@@ -206,7 +206,7 @@ fn add_node(mut s:App,sibling:bool,copy:Option<Node>) needs { Mac } {
         for m in marks {s.now.doc.sheets[page].root.annotations.push(m.clone())}
         commit(mut s,move before);return
     }
-    if !valid(s.now.doc) {s.now=move before;alert("主题超过 60 层");return}
+    if !valid(s.now.doc) {s.now=move before;alert(tr("主题超过 60 层","A map can have up to 60 levels."));return}
     s.past.push(move before)
     refresh(mut s,false);rename(mut s,true)
 }
@@ -228,7 +228,7 @@ fn paste_text(mut s:App,text:str) needs { Mac } {
     if text==s.clip_text && s.clip is .Some(_) {add_node(mut s,false,s.clip.clone());return}
     let rows=text.replace("\r\n","\n").replace("\r","\n").split("\n")
     if rows.len()==1 {add_node(mut s,false,.Some(node(text.trim())));return}
-    if rows.len()>20000 {alert("一次最多粘贴 20000 行");return}
+    if rows.len()>20000 {alert(tr("一次最多粘贴 20000 行","Paste up to 20,000 lines at a time."));return}
     let before=s.now.clone()
     let parent=selected(s)
     let uid_list:Vec<str> = []

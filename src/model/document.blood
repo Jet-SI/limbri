@@ -56,7 +56,7 @@ fn sheet(name:str,move root:Node) -> Sheet needs { Mac } {
     Sheet {id:uid(),title:name.clone(),root:move root}
 }
 fn document(move root:Node) -> Doc needs { Mac } {
-    Doc {schema_version:1,id:uid(),sheets:[sheet("画布 1",move root)]}
+    Doc {schema_version:1,id:uid(),sheets:[sheet(tr("画布 1","Sheet 1"),move root)]}
 }
 fn upgrade(old:Legacy) -> Node needs { Mac } {
     let n=node(old.title)

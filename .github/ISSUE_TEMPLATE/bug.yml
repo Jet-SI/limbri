@@ -11,7 +11,7 @@ body:
     attributes:
       label: 运行环境 · Environment
       description: Limbri 版本或提交、macOS 版本和芯片型号。Include the app version or commit, macOS version and chip.
-      placeholder: v0.0.1 / macOS 15.6 / M2
+      placeholder: v0.0.2 / macOS 15.6 / M2
     validations:
       required: true
   - type: textarea

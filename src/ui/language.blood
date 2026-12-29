@@ -1,0 +1,21 @@
+namespace limbri
+
+// Only use for interface strings and defaults at creation time. Never look
+// up existing titles, tags, paths or imported content by their text.
+fn tr(move zh:str,move en:str) -> str needs { Mac } {
+    if Mac.english() {move en}else{move zh}
+}
+
+fn set_language(mut s:App,preference:str) needs { Mac } {
+    s.prefs.language=preference.clone()
+    Mac.language(preference)
+    menus()
+    s.templates=template_list()
+    clear_hover(mut s)
+    prefs(mut s)
+    if s.settings {
+        s.settings=false
+        Mac.begin();paint(mut s);Mac.end_background()
+        s.settings=true
+    }
+}

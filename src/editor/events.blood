@@ -2,33 +2,33 @@ namespace limbri
 
 fn menus() needs { Mac } {
     Mac.menu(0,"Limbri","",0,0)
-    Mac.menu(0,"设置…",",",43,1)
-    Mac.menu(0,"退出 Limbri","q",12,1)
-    Mac.menu(1,"文件","",0,0)
-    Mac.menu(1,"新建","n",45,1)
-    Mac.menu(1,"打开…","o",31,1)
-    Mac.menu(1,"打开最近文件…","",206,0)
-    Mac.menu(1,"恢复未保存的导图…","",207,0)
-    Mac.menu(1,"打开模板…","",208,0)
-    Mac.menu(1,"打开示例导图","",201,0)
-    Mac.menu(1,"导入导图…","",202,0)
-    Mac.menu(1,"保存","s",1,1)
-    Mac.menu(1,"另存为…","s",1,3)
-    Mac.menu(1,"历史版本…","",203,0)
-    Mac.menu(1,"分享…","",204,0)
-    Mac.menu(1,"返回主页","",205,0)
-    Mac.menu(1,"关闭窗口","w",13,1)
-    Mac.menu(2,"编辑","",0,0)
-    Mac.menu(2,"撤销","z",6,1);Mac.menu(2,"重做","z",6,3)
-    Mac.menu(2,"剪切","x",7,1);Mac.menu(2,"复制","c",8,1)
-    Mac.menu(2,"粘贴","v",9,1);Mac.menu(2,"全选","a",0,1)
-    Mac.menu(2,"查找","f",3,1)
-    Mac.menu(2,"下一个","g",5,1)
-    Mac.menu(2,"上一个","g",5,3)
-    Mac.menu(2,"主题详情…","k",40,1)
-    Mac.menu(3,"视图","",0,0)
-    Mac.menu(3,"大纲","1",18,1);Mac.menu(3,"属性","2",19,1)
-    Mac.menu(3,"适应画布","0",29,3);Mac.menu(3,"专注模式","f",3,3)
+    Mac.menu(0,tr("设置…","Settings…"),",",43,1)
+    Mac.menu(0,tr("退出 Limbri","Quit Limbri"),"q",12,1)
+    Mac.menu(1,tr("文件","File"),"",0,0)
+    Mac.menu(1,tr("新建","New"),"n",45,1)
+    Mac.menu(1,tr("打开…","Open…"),"o",31,1)
+    Mac.menu(1,tr("打开最近文件…","Open Recent…"),"",206,0)
+    Mac.menu(1,tr("恢复未保存的导图…","Recover Unsaved Map…"),"",207,0)
+    Mac.menu(1,tr("打开模板…","Open Template…"),"",208,0)
+    Mac.menu(1,tr("打开示例导图","Open Sample Map"),"",201,0)
+    Mac.menu(1,tr("导入导图…","Import Map…"),"",202,0)
+    Mac.menu(1,tr("保存","Save"),"s",1,1)
+    Mac.menu(1,tr("另存为…","Save As…"),"s",1,3)
+    Mac.menu(1,tr("历史版本…","Version History…"),"",203,0)
+    Mac.menu(1,tr("分享…","Share…"),"",204,0)
+    Mac.menu(1,tr("返回主页","Home"),"",205,0)
+    Mac.menu(1,tr("关闭窗口","Close Window"),"w",13,1)
+    Mac.menu(2,tr("编辑","Edit"),"",0,0)
+    Mac.menu(2,tr("撤销","Undo"),"z",6,1);Mac.menu(2,tr("重做","Redo"),"z",6,3)
+    Mac.menu(2,tr("剪切","Cut"),"x",7,1);Mac.menu(2,tr("复制","Copy"),"c",8,1)
+    Mac.menu(2,tr("粘贴","Paste"),"v",9,1);Mac.menu(2,tr("全选","Select All"),"a",0,1)
+    Mac.menu(2,tr("查找","Find"),"f",3,1)
+    Mac.menu(2,tr("下一个","Find Next"),"g",5,1)
+    Mac.menu(2,tr("上一个","Find Previous"),"g",5,3)
+    Mac.menu(2,tr("主题详情…","Topic Details…"),"k",40,1)
+    Mac.menu(3,tr("视图","View"),"",0,0)
+    Mac.menu(3,tr("大纲","Outline"),"1",18,1);Mac.menu(3,tr("属性","Inspector"),"2",19,1)
+    Mac.menu(3,tr("适应画布","Fit to Window"),"0",29,3);Mac.menu(3,tr("专注模式","Focus Mode"),"f",3,3)
 }
 fn keyboard(mut s:App,k:u64,mods:u64) needs { Mac } {
     let shift=(mods&2)!=0
@@ -89,22 +89,22 @@ fn context(mut s:App) needs { Mac } {
     let names:Vec<str> = []
     let keys:Vec<str> = []
     if single {
-        names.push("子主题");keys.push("child")
-        if !has_root {names.push("同级主题");keys.push("sibling")}
-        names.push("改名");keys.push("rename")
-        names.push("复制");keys.push("copy")
-        if !has_root {names.push("剪切");keys.push("cut")}
-        names.push("粘贴");keys.push("paste")
+        names.push(tr("子主题","Subtopic"));keys.push("child")
+        if !has_root {names.push(tr("同级主题","Sibling Topic"));keys.push("sibling")}
+        names.push(tr("改名","Rename"));keys.push("rename")
+        names.push(tr("复制","Copy"));keys.push("copy")
+        if !has_root {names.push(tr("剪切","Cut"));keys.push("cut")}
+        names.push(tr("粘贴","Paste"));keys.push("paste")
     }
-    names.push("样式");keys.push("styles")
-    if s.now.selected.len()<=2 {names.push("关联线");keys.push("relation")}
-    if !has_root {names.push("概要");keys.push("summary");names.push("外框");keys.push("boundary")}
-    names.push("标签…");keys.push("tags")
+    names.push(tr("样式","Style"));keys.push("styles")
+    if s.now.selected.len()<=2 {names.push(tr("关联线","Relationship"));keys.push("relation")}
+    if !has_root {names.push(tr("概要","Summary"));keys.push("summary");names.push(tr("外框","Boundary"));keys.push("boundary")}
+    names.push(tr("标签…","Tags…"));keys.push("tags")
     if single {
-        names.push("主题详情…");keys.push("details")
-        names.push("分享分支…");keys.push("branchShare")
+        names.push(tr("主题详情…","Topic Details…"));keys.push("details")
+        names.push(tr("分享分支…","Share Branch…"));keys.push("branchShare")
     }
-    if !single || !has_root {names.push("删除");keys.push("delete")}
+    if !single || !has_root {names.push(tr("删除","Delete"));keys.push("delete")}
     let k=choose(s,join(names,"|"))
     if k==0 || k>keys.len() {return}
     if keys[k-1]=="branchShare" {share(mut s,true)}
@@ -159,7 +159,7 @@ fn down(mut s:App,e:Input) needs { Mac } {
             let empty_label=m.kind=="boundary" && m.label=="" && h.rect.h==24.0 && h.rect.w>8.0
             if e.count==2 || (empty_label && e.kind!=10) {rename(mut s,false)}
             else if e.kind==10 {
-                let k=choose(s,if m.kind=="relation" {"编辑标题|删除|反转方向"}else{"编辑标题|删除"})
+                let k=choose(s,if m.kind=="relation" {tr("编辑标题|删除|反转方向","Edit Title|Delete|Reverse Direction")}else{tr("编辑标题|删除","Edit Title|Delete")})
                 if k==1 {inspect(mut s,0)}
                 if k==2 {erase(mut s)}
                 if k==3 {stroke_action(mut s,"reverse",0)}
@@ -278,7 +278,7 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
         },
         12=>apply_ai(mut s,e.key),
         15=>load_file(mut s,take_text(Mac.document())),
-        13=>alert("恢复副本写入失败，请及时保存"),
+        13=>alert(tr("恢复副本写入失败，请及时保存","Could not write the recovery copy. Save your changes now.")),
         17=>{s.drag="";s.connecting=false;s.hover="";s.hint=""},
         _=>{}
     }

@@ -3,7 +3,7 @@ namespace limbri
 fn prefs_action(mut s:App,i:u64) needs { Mac } {
     match i {
         0=>{
-            let .Some(v)=pick(s,"跟随系统|浅色|深色",["","NSAppearanceNameAqua","NSAppearanceNameDarkAqua"]) else {return}
+            let .Some(v)=pick(s,tr("跟随系统|浅色|深色","System|Light|Dark"),["","NSAppearanceNameAqua","NSAppearanceNameDarkAqua"]) else {return}
             s.prefs.look=v.clone();Mac.window(2,v)
         },
         1=>{let k=choose(s,names(true));if k>0 {s.prefs.skeleton=skeleton(k-1)}},
@@ -13,7 +13,7 @@ fn prefs_action(mut s:App,i:u64) needs { Mac } {
             for path in s.prefs.recent {if !Mac.exists(path) {missing.push(path.clone())}}
             for path in missing {let _=s.prefs.previews.remove(path);let _=s.prefs.positions.remove(path)}
             s.prefs.recent.retain {path=>Mac.exists(path)};s.prefs.favorites.retain {path=>Mac.exists(path)}},
-        5=>{let k=choose(s,"适应|75%|100%|125%|150%");if k!=0 {s.prefs.zoom=if k==1 {0u64}else{25*(k+1)}}},
+        5=>{let k=choose(s,tr("适应|75%|100%|125%|150%","Fit|75%|100%|125%|150%"));if k!=0 {s.prefs.zoom=if k==1 {0u64}else{25*(k+1)}}},
         _=>configure_ai(mut s)
     }
     prefs(mut s)
@@ -21,22 +21,22 @@ fn prefs_action(mut s:App,i:u64) needs { Mac } {
 fn add_sheet(mut s:App) needs { Mac } {
     let before=s.now.clone()
     let k=s.now.doc.sheets.len()
-    let sh=sheet("画布 ${k+1}",node("中心主题"))
+    let sh=sheet(tr("画布 ${k+1}","Sheet ${k+1}"),node(tr("中心主题","Central Topic")))
     sh.canvas.skeleton=s.prefs.skeleton.clone();sh.canvas.palette=s.prefs.palette.clone()
     s.now.doc.sheets.push(move sh);s.now.page=k
     reset_selection(mut s);s.panel=0
     commit(mut s,move before);refresh(mut s,true)
 }
 fn sheet_menu(mut s:App,i:u64) needs { Mac } {
-    let k=choose(s,if s.now.doc.sheets.len()>1 {"重命名|复制画布|删除画布"}else{"重命名|复制画布"})
+    let k=choose(s,if s.now.doc.sheets.len()>1 {tr("重命名|复制画布|删除画布","Rename|Duplicate Sheet|Delete Sheet")}else{tr("重命名|复制画布","Rename|Duplicate Sheet")})
     let before=s.now.clone()
     if k==1 {
-        let .Some(t)=prompt("画布名称",s.now.doc.sheets[i].title) else {return}
+        let .Some(t)=prompt(tr("画布名称","Sheet Name"),s.now.doc.sheets[i].title) else {return}
         if t.trim()=="" {return}
         s.now.doc.sheets[i].title=t.trim()
     }else if k==2 {
         let c=s.now.doc.sheets[i].clone()
-        c.id=uid();c.root=duplicate(c.root);c.title.push(" 副本")
+        c.id=uid();c.root=duplicate(c.root);c.title.push(tr(" 副本"," Copy"))
         s.now.page=s.now.doc.sheets.len()
         s.now.doc.sheets.push(move c)
     }else if k==3 && s.now.doc.sheets.len()>1 {
@@ -51,7 +51,7 @@ fn search(mut s:App) needs { Mac } {
         else {begin_find(mut s,false)}
         return
     }
-    let .Some(q)=prompt("搜索",s.search) else {return}
+    let .Some(q)=prompt(tr("搜索","Search"),s.search) else {return}
     s.search=q.trim();s.home_scroll=0.0
 }
 fn mark(mut s:App,kind:str) needs { Mac } {
@@ -113,7 +113,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     if key=="templateFile" {
         let file=take_text(Mac.choose(false,"json",""))
         if file=="" {return}
-        let t=std.json.decode<Template>(take_text(Mac.read(file))) ?? {alert("无效模板");return}
+        let t=std.json.decode<Template>(take_text(Mac.read(file))) ?? {alert(tr("无效模板","Invalid template."));return}
         use_template(mut s,t)
         return
     }
@@ -123,7 +123,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
             paths.push(path.replace("|","｜"))
             if paths.len()==8 {break}
         }
-        if paths.is_empty() {alert("没有最近文件");return}
+        if paths.is_empty() {alert(tr("没有最近文件","No recent files."));return}
         let k=choose(s,join(paths,"|"))
         if k>0 && k<=paths.len() {let f=s.prefs.recent[k-1].clone();load_file(mut s,f)}
         return
@@ -151,9 +151,9 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
                 let k=i-s.templates.len()
                 start_document(mut s,skeleton(k),k==18)
                 if k==18 {
-                    let root=node("办公室选址")
+                    let root=node(tr("办公室选址","Office Location"))
                     root.comparison=.Some(Compare{profile:"Location",weights:[3,3,3]})
-                    root.children=[node("方案 A"),node("方案 B"),node("方案 C")]
+                    root.children=[node(tr("方案 A","Option A")),node(tr("方案 B","Option B")),node(tr("方案 C","Option C"))]
                     s.now.doc.sheets[0].root=move root;reset_selection(mut s)
                     s.right=240.0;s.panel=2;constrain_panels(mut s);refresh(mut s,true)
                 }
@@ -208,7 +208,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "tags"=>{s.mark=0;tag_menu(mut s)},
         "info"=>{s.mark=0;s.panel=0;inspect(mut s,i)},
         "plus"=>{
-            let choice=choose(s,"备注|链接|标签|本地图片|关联线|概要|外框")
+            let choice=choose(s,tr("备注|链接|标签|本地图片|关联线|概要|外框","Note|Link|Tags|Image from File|Relationship|Summary|Boundary"))
             if choice==3 {action(mut s,"tags",0)}
             else if choice>0 && choice<=4 {action(mut s,"info",choice+3)}
             else if choice>4 {mark(mut s,if choice==5 {"relation"}else if choice==6 {"summary"}else{"boundary"})}

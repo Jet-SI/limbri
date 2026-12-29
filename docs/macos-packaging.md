@@ -1,6 +1,20 @@
 # 在 macOS 上打包 Limbri
 
-在 Apple Silicon Mac 上安装 Xcode 命令行工具，系统需为 macOS 15 或更新版本。在项目根目录运行
+需要 Apple Silicon Mac、macOS 15 或更新版本和 Xcode 命令行工具。以下命令在项目根目录运行。
+
+## 生成 DMG
+
+```sh
+./scripts/package-macos-dmg.sh
+```
+
+[脚本](../scripts/package-macos-dmg.sh)会从源码构建应用，生成只读压缩镜像，校验后打印 SHA-256 和文件路径。默认保存到 `target/blood/Limbri-<版本>-macOS-arm64.dmg`。可以用第一个参数指定输出目录。重复打包会替换同版本的镜像。
+
+双击打开 DMG，把 `Limbri.app` 拖到旁边的「应用程序」文件夹，推出镜像后从「应用程序」启动。使用者无需安装 Blood SDK。
+
+应用使用临时签名，尚未使用 Developer ID 签名或经过 Apple 公证。从网上下载后，macOS 可能阻止启动。
+
+## 只生成应用
 
 ```sh
 ./scripts/package-macos-app.sh
@@ -31,4 +45,4 @@ LIMBRI_DATA_DIR="$(mktemp -d)" "$app/Contents/MacOS/Limbri" --smoke
 python3 scripts/verify-blood-compat.py "$app/Contents/MacOS/Limbri"
 ```
 
-应用版本应与 [package.blood](../src/package.blood) 中的 `version` 一致，当前为 `0.0.1`。窗口测试需要可用的 macOS 图形会话。测试输出的 `Test files` 行会显示截图和样例文件所在的隔离目录。
+应用版本应与 [package.blood](../src/package.blood) 中的 `version` 一致。窗口测试需要可用的 macOS 图形会话。测试输出的 `Test files` 行会显示截图和样例文件所在的隔离目录。

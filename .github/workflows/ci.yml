@@ -34,5 +34,6 @@ jobs:
         run: |
           ./scripts/package-macos-app.sh
           app=target/blood/Limbri.app/Contents/MacOS/Limbri
-          "$app" --smoke
+          "$app" --smoke -AppleLanguages '(en)'
+          "$app" --smoke -AppleLanguages '(zh-Hans)'
           python3 scripts/verify-blood-compat.py "$app"

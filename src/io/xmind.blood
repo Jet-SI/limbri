@@ -3,7 +3,7 @@ namespace limbri
 @derive(std.Json)
 struct Relationship { end1Id:str="",end2Id:str="",title:str="" }
 @derive(std.Json)
-struct XmPage {title:str="画布",rootTopic:XmTopic,relationships:Vec<Relationship> = []}
+struct XmPage {title:str="",rootTopic:XmTopic,relationships:Vec<Relationship> = []}
 @derive(std.Json)
 struct XmText {content:str=""}
 @derive(std.Json)
@@ -50,7 +50,7 @@ fn safe_label(t:str) -> str {
 fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac } {
     ctx.count+=1
     if depth>60 || ctx.count>20000 {return .None}
-    let n=node(if t.title.trim()=="" {"未命名主题"}else{t.title.clone()})
+    let n=node(if t.title.trim()=="" {tr("未命名主题","Untitled Topic")}else{t.title.clone()})
     if t.id!="" {ctx.ids.insert(t.id.clone(),n.id.clone())}
     n.collapsed=t.branch=="folded"
     n.details.tags=t.labels.clone()
@@ -106,15 +106,15 @@ fn xmind_report(file:str,mut report:str) -> Option<Doc> needs { Mac } {
         ctx.floating=0;ctx.skipped_marks=page.relationships.len();ctx.skipped_images=0
         let old_count=ctx.count
         let .Some(n)=xm_node(page.rootTopic,1,mut ctx) else {return .None}
-        let sh=sheet(if page.title=="" {"画布 ${d.sheets.len()+1}"}else{page.title.clone()},n.clone())
+        let sh=sheet(if page.title=="" {tr("画布 ${d.sheets.len()+1}","Sheet ${d.sheets.len()+1}")}else{page.title.clone()},n.clone())
         for rel in page.relationships {
             let a=ctx.ids.get(rel.end1Id) ?? continue
             let b=ctx.ids.get(rel.end2Id) ?? continue
             if a!=b {ctx.skipped_marks-=1;ctx.marks.push(Mark{kind:"relation",members:[a.clone(),b.clone()],label:safe_label(rel.title)})}
         }
-        report.push("${sh.title} · ${ctx.count-old_count} 个主题 · ${ctx.marks.len()} 个标注\n")
+        report.push(tr("${sh.title} · ${ctx.count-old_count} 个主题 · ${ctx.marks.len()} 个标注\n","${sh.title} · Topics ${ctx.count-old_count} · Annotations ${ctx.marks.len()}\n"))
         if ctx.floating+ctx.skipped_marks+ctx.skipped_images>0 {
-            report.push("跳过自由主题 ${ctx.floating}、标注 ${ctx.skipped_marks}、图片 ${ctx.skipped_images}\n")
+            report.push(tr("跳过自由主题 ${ctx.floating}、标注 ${ctx.skipped_marks}、图片 ${ctx.skipped_images}\n","Skipped · Floating topics ${ctx.floating} · Annotations ${ctx.skipped_marks} · Images ${ctx.skipped_images}\n"))
         }
         sh.root.annotations=move ctx.marks
         ctx.marks=[]
