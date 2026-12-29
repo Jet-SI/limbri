@@ -1,0 +1,277 @@
+namespace limbri
+
+test "multi-topic edits preserve independent styles across file round trips" {
+    provide { Mac } {
+        let root=node("中心主题")
+        root.children=[node("甲"),node("乙"),node("丙")]
+        root.children[0].style.shape="Capsule"
+        root.children[1].style.weight="Bold"
+        let ids:Set<str> = Set.new()
+        for i in 0..2u64 {let _=ids.insert(root.children[i].id.clone())}
+        assert change_styles(mut root,ids,"fill","Graphite")
+        assert !change_styles(mut root,ids,"fill","Graphite")
+        let saved=std.json.encode(document(move root))
+        let restored=decode(saved) ?? document(node("failed"))
+        let items=restored.sheets[0].root.children
+        assert items.len()==3
+        assert items[0].style.fill=="Graphite" && items[0].style.shape=="Capsule"
+        assert items[1].style.fill=="Graphite" && items[1].style.weight=="Bold"
+        assert style_default(items[2].style)
+    }
+}
+test "a relationship preview starts at the topic edge" {
+    let r=Rect{x:10.0,y:10.0,w:100.0,h:40.0}
+    let right=socket(r,160.0,30.0)
+    assert right.0==110.0 && right.1==30.0
+    let up=socket(r,100.0,-10.0)
+    assert up.0==80.0 && up.1==10.0
+}
+test "version one, legacy upgrade and unknown data refusal" {
+    provide { Mac } {
+        let legacy=r#"{"title":"枝间","collapsed":false,"children":[{"title":"第一章","collapsed":true,"children":[]}]}"#
+        let d=decode(legacy) ?? document(node("failed"))
+        assert d.sheets[0].root.title=="枝间"
+        assert d.sheets[0].root.children[0].collapsed
+        let data=std.json.encode(d)
+        assert decode(data) is .Some(_)
+        assert decode(data.replace("\"schema_version\":1","\"schema_version\":2")) is .None
+        assert decode(data.replace("\"title\":","\"extra\":1,\"title\":")) is .None
+        d.sheets.push(d.sheets[0].clone())
+        assert !valid(d)
+    }
+}
+test "move, range grouping, annotation pruning and rekeying" {
+    provide { Mac } {
+        let n=node("Root")
+        n.children=[node("a"),node("b"),node("c")]
+        let a=n.children[0].id.clone()
+        let b=n.children[1].id.clone()
+        let c=n.children[2].id.clone()
+        assert annotate(mut n,[a.clone(),c.clone()],"summary")
+        assert n.annotations.len()==2
+        assert annotate(mut n,[a.clone(),b.clone()],"relation")
+        assert place(mut n,b,a,0)
+        assert !place(mut n,a,b,0)
+        assert valid(document(duplicate(n)))
+        assert detach(mut n,a)
+        prune(mut n)
+        assert n.annotations.len()==1
+        assert n.annotations[0].members[0]==c
+        assert valid(document(move n))
+    }
+}
+test "60 levels and uuid integrity" {
+    provide { Mac } {
+        let root=node("1")
+        for _i in 1..60u64 {
+            let parent=node("parent")
+            parent.children.push(move root)
+            root=move parent
+        }
+        assert valid(document(root.clone()))
+        assert decode(std.json.encode(document(root.clone()))) is .Some(_)
+        let outer=node("extra")
+        outer.children.push(move root)
+        assert !valid(document(move outer))
+    }
+}
+
+test "summary subtrees in layout and connected members" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("中心")
+        root.children=[node("一"),node("二"),node("三")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        let c=root.children[2].id.clone()
+        assert annotate(mut root,[a.clone(),b.clone()],"summary")
+        assert replace_member(mut root,0,c,false)
+        assert root.annotations[0].members.len()==3
+        let sub=if root.annotations[0].summary_topic is .Some(n) {n.id.clone()}else{""}
+        assert change(mut root,sub,.Insert(node("下一级"),0))
+        let sh=sheet("测试",move root)
+        let l=layout(sh)
+        assert l.items.len()==6
+        assert index_of(l,sub)<6
+        assert valid(document(sh.root.clone()))
+        assert !replace_member(mut sh.root,0,sub,false)
+        assert annotate(mut sh.root,[a.clone(),b.clone()],"relation")
+        assert !replace_member(mut sh.root,1,b,true)
+        assert replace_member(mut sh.root,1,c,true)
+    }
+}
+test "import nesting and export folded branches" {
+    provide { Mac } {
+        let lines=markdown("# 主题\n- 一级\n  - 二级\n- 另一枝\n")
+        let d=from_lines(lines) ?? document(node("failed"))
+        assert d.sheets[0].root.children.len()==2
+        d.sheets[0].root.collapsed=true
+        let text=""
+        outline(d.sheets[0].root,0,true,mut text)
+        assert text=="- 主题\n  - 一级\n    - 二级\n  - 另一枝\n"
+        assert tags("重复, 重复、别的，🌱").len()==3
+    }
+}
+test "zoom anchored at cursor and folded descendants hidden" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let a=Camera{x:50.0,y:200.0,z:1.0}
+        a.zoom(90.0,160.0,1.5)
+        assert a.x+40.0*a.z==90.0 && a.y-40.0*a.z==160.0
+        let sh=sheet("画布",node("根"))
+        sh.root.children=[node("枝"),node("枝")]
+        sh.root.children[1].children=[node("叶")]
+        for i in 0..18u64 {
+            sh.canvas.skeleton=skeleton(i)
+            let l=layout(sh)
+            assert l.items.len()==4
+            for x in 0..4u64 {
+                for y in 0..x {assert !l.items[x].rect.crosses(l.items[y].rect)}
+            }
+        }
+        sh.root.children[1].collapsed=true
+        assert layout(sh).items.len()==3
+    }
+}
+
+test "Markdown, OPML and XMind model conversion preserve child order" {
+    provide { Mac } {
+        let xml=r#"<opml version="2.0"><body><outline text="根"><outline text="a"/><outline text="b"/></outline></body></opml>"#
+        let rows=std.json.decode<Vec<Line>>(take_text(Mac.xml(xml)))?
+        assert rows.len()==3
+        assert rows[1].depth==2 && rows[2].title=="b"
+        assert Mac.xml("<!DOCTYPE opml><opml/>")==0
+        let x=std.json.decode<XmTopic>(r#"{"title":"根","children":{"attached":[{"title":"a"},{"title":"b"}]}}"#)?
+        let ctx=Conversion{path:""};let n=xm_node(x,1,mut ctx) ?? node("invalid")
+        assert n.children.len()==2
+        assert n.children[1].title=="b"
+    }
+}
+
+test "long text wraps and time axes separate deep branches" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let sh=sheet("画布",node("中心"))
+        for i in 0..6u64 {
+            let n=node("这是一条需要换行的长标题，测试思维导图里面的排版以及缩放 $i")
+            n.children=[node("上"),node("下")]
+            sh.root.children.push(move n)
+        }
+        for i in 0..18u64 {
+            sh.canvas.skeleton=skeleton(i)
+            let l=layout(sh)
+            assert l.items[1].lines.len()>1
+            for x in 0..l.items.len() {
+                for y in 0..x {assert !l.items[x].rect.crosses(l.items[y].rect)}
+            }
+        }
+    }
+}
+test "new and old relation styles and rich content survive round trip" {
+    provide { Mac } {
+        let root=node("根")
+        root.children=[node("甲"),node("乙")]
+        let ids:Vec<str> = [root.children[0].id.clone(),root.children[1].id.clone()]
+        assert annotate(mut root,ids,"relation")
+        root.annotations[0].style=.Some(Stroke{dashed:true,arrows:"both",bend:132})
+        root.children[1].details.tags=["重要","任务"]
+        root.tag_colors.insert("重要","Peach")
+        let d=document(move root)
+        let data=std.json.encode(d)
+        let rt=decode(data) ?? document(node("failed"))
+        assert std.json.encode(rt)==data
+        assert decode(data.replace("\"both\"","\"invalid\"")) is .None
+    }
+}
+
+test "find inside folded notes and across sheets without editing the original" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("中心")
+        root.children=[node("子主题")];root.collapsed=true
+        root.children[0].details.note="匹配文本 🌱 LiMbRi"
+        let d=document(move root)
+        d.sheets.push(sheet("第二页",node("LIMBRI")))
+        let s=App{now:Snapshot{doc:move d,page:0,selected:[],rev:0},prefs:Prefs{},folder:"",search:"limbri"}
+        reset_selection(mut s);refresh(mut s,true)
+        let cam=s.cam
+        begin_find(mut s,false)
+        assert s.map.items.len()==2 && s.find.matches.len()==1
+        begin_find(mut s,true); next_match(mut s,false)
+        assert s.now.page==1 && s.find.matches.len()==2
+        end_find(mut s,true)
+        assert s.cam.x==cam.x && s.now.page==0 && s.map.items.len()==1
+        assert s.now.doc.sheets[0].root.collapsed && !dirty(s)
+    }
+}
+
+test "copy branch renews internal edges and drops external edges" {
+    provide { Mac } {
+        let n=node("Root")
+        n.children=[node("a"),node("b")]
+        n.children[0].children=[node("one"),node("two")]
+        let a=n.children[0].children[0].id.clone()
+        let b=n.children[0].children[1].id.clone()
+        let c=n.children[1].id.clone()
+        assert annotate(mut n,[a.clone(),b.clone()],"summary")
+        assert annotate(mut n,[a.clone(),b.clone()],"relation")
+        assert annotate(mut n,[a.clone(),move c],"relation")
+        let copy=duplicate(copy_branch(n,n.children[0]))
+        assert copy.annotations.len()==2 && copy.annotations[0].members[0]!=a
+        assert copy.annotations[1].members[1]==copy.children[1].id
+        assert valid(document(move copy))
+    }
+}
+test "AI candidates enforce depth and count and reject empty titles" {
+    provide { Mac } {
+        let count=0u64
+        assert suggestion(Suggestion{title:""},1,mut count) is .None
+        assert suggestion(Suggestion{title:"test"},4,mut count) is .None
+        count=39
+        assert suggestion(Suggestion{title:"test"},3,mut count) is .Some(_)
+        assert suggestion(Suggestion{title:"test"},3,mut count) is .None
+    }
+}
+
+test "panels keep the central map usable at minimum window width" {
+    provide { Mac } {
+        let s=App{now:Snapshot{doc:document(node("根")),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false,w:840.0,h:500.0,left:360.0,right:360.0}
+        constrain_panels(mut s)
+        assert area(s).w>=392.0 && s.left>=168.0 && s.right>=216.0
+        s.drag="resizeLeft"
+        drag(mut s,Input{kind:4,x:50.0,y:0.0})
+        assert s.left==0.0
+        action(mut s,"left",0)
+        assert s.left>0.0 && area(s).w>=392.0
+    }
+}
+
+test "floating panels clip topic hits and keep the camera anchored" {
+    provide { Mac } {
+        let s=App{now:Snapshot{doc:document(node("根")),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false,right:240.0}
+        let r=canvas_rect(s)
+        let panel=inspector_rect(s)
+        assert r.x==s.left+8.0 && r.y==8.0 && r.y+r.h==s.h-8.0
+        assert panel.x==r.x+r.w+8.0 && panel.x+panel.w==s.w-8.0
+        assert panel.y==r.y && panel.h==r.h
+        let all=Rect{x:0.0,y:0.0,w:s.w,h:s.h}
+        s.hits.push(Hit{key:"node",rect:all})
+        assert hit_test(s,r.x+1.0,r.y+1.0) is .None
+        assert hit_test(s,r.x+12.0,r.y+1.0) is .Some(_)
+        assert hit_test(s,panel.x-4.0,100.0) is .None
+        assert hit_test(s,panel.x+32.0,100.0) is .None
+        s.hits.push(Hit{key:"inspect",rect:all})
+        assert hit_test(s,panel.x+32.0,panel.y+54.0) is .None
+        assert hit_test(s,panel.x+32.0,panel.y+60.0) is .Some(_)
+        let cam=s.cam
+        scroll(mut s,Input{x:panel.x-4.0,y:200.0,dy:16.0})
+        assert s.cam.y==cam.y
+        action(mut s,"focus",0)
+        assert area(s).x==0.0 && area(s).w==s.w && area(s).h==s.h
+        action(mut s,"focus",0)
+        action(mut s,"right",0)
+        assert canvas_rect(s).w==r.w+248.0 && s.cam.x==cam.x+124.0
+        action(mut s,"right",0)
+        assert s.cam.x==cam.x && s.cam.y==cam.y && s.cam.z==cam.z
+    }
+}

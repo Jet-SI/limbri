@@ -1,0 +1,46 @@
+# Local builds, pinned Blood SDK and generated app bundles
+/target/
+*.app/
+*.dSYM/
+*.dmg
+*.log
+
+# Personal maps, imports and custom templates
+*.limbri
+*.limbri.bak
+*.xmind
+*.limbri-template.json
+!/assets/templates/*.limbri-template.json
+!/src/tests/fixtures/**/*.limbri
+!/src/tests/fixtures/**/*.xmind
+
+# Local configuration, credentials and signing material
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# macOS and editor state
+.DS_Store
+._*
+# Keep local editor databases out of the project and documentation tree.
+/.*/
+!/.github/
+!/.claude/
+/docs/**/.*/
+.claude/settings.local.json
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Research and verification tools
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/

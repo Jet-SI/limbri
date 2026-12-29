@@ -1,0 +1,92 @@
+namespace limbri
+
+// Window colours and document colours have different lifetimes. Never
+// persist an appearance-dependent value into a .limbri file.
+@derive(Copy)
+struct Ink {
+    bg:u32,side:u32,plate:u32,card:u32,control:u32,active:u32,
+    fg:u32,dim:u32,selected:u32,accent:u32
+}
+fn colors(dark:bool) -> Ink {
+    if dark {
+        Ink{bg:0x141416,side:0x1b1b1e,plate:0x29292e,card:0x1f1f23,control:0x232327,active:0x36363c,
+            fg:0xf2f2f5,dim:0xa0a0a8,selected:0x333339,accent:0x75b2ff}
+    }else{
+        Ink{bg:0xffffff,side:0xf3f4f6,plate:0xffffff,card:0xf6f6f8,control:0xededf0,active:0xffffff,
+            fg:0x1d1d21,dim:0x66666e,selected:0xe1e2e7,accent:0x2575d5}
+    }
+}
+
+@derive(Copy)
+struct BranchInk {line:u32,fill:u32,text:u32}
+struct MapInk {paper:u32,root:u32,title:u32,leaf:u32,spine:u32,branches:Vec<BranchInk>}
+fn tint(line:u32,fill:u32,text:u32) -> BranchInk {BranchInk{line,fill,text}}
+
+// Resolve the document palette once per frame, not once per node.
+fn palette_ink(name:str) -> MapInk {
+    match name {
+        "Ink" => MapInk{paper:0xffffff,root:0x242427,title:0xffffff,leaf:0x35353a,spine:0x3a3a40,
+            branches:[tint(0x77777d,0xf1f1f3,0x242427),tint(0x95959c,0xf1f1f3,0x242427),
+                      tint(0xababaf,0xf1f1f3,0x242427),tint(0x85858b,0xf1f1f3,0x242427)]},
+        "Mist" => MapInk{paper:0xf8fafc,root:0x1f2d3d,title:0xffffff,leaf:0x334155,spine:0x475569,
+            branches:[tint(0x5b7fa6,0xebf2fa,0x234060),tint(0x4c9196,0xe7f4f5,0x1c5156),
+                      tint(0x7a80a8,0xf0f1f8,0x363b61),tint(0x648777,0xebf3ef,0x26483a)]},
+        "Terracotta" => MapInk{paper:0xfcf9f2,root:0x3b2a22,title:0xffffff,leaf:0x473830,spine:0x6b4f3f,
+            branches:[tint(0xc96f4b,0xfbeee8,0x733018),tint(0xb8893a,0xfaf3e3,0x664812),
+                      tint(0x768c58,0xf0f5e9,0x35471f),tint(0xa66e64,0xf8ecea,0x632f27)]},
+        "Forest" => MapInk{paper:0xf7faf8,root:0x1b382c,title:0xffffff,leaf:0x2c4238,spine:0x2f5a47,
+            branches:[tint(0x3f8f6b,0xe6f5ee,0x164e36),tint(0x689151,0xedf5e8,0x2d4d1c),
+                      tint(0x438a85,0xe6f4f3,0x184c48),tint(0x8a7d52,0xf5f2e8,0x4a4122)]},
+        "Coral" => MapInk{paper:0xfffafa,root:0x3b202b,title:0xffffff,leaf:0x4a333c,spine:0x783e54,
+            branches:[tint(0xd96b6b,0xfdecec,0x7f2525),tint(0x9e6398,0xf6edf5,0x572652),
+                      tint(0xd6854d,0xfdf0e6,0x783c14),tint(0xc75f85,0xfcebf1,0x752140)]},
+        "Ocean" => MapInk{paper:0xf7fbff,root:0x162d4c,title:0xffffff,leaf:0x283e59,spine:0x255387,
+            branches:[tint(0x3b78c2,0xe8f1fc,0x194173),tint(0x2d94a6,0xe5f5f8,0x124f5a),
+                      tint(0x5a68ba,0xedeffa,0x2a3475),tint(0x39899c,0xe7f4f7,0x174a57)]},
+        "Amber" => MapInk{paper:0xf7f7f5,root:0x1d1d20,title:0xffffff,leaf:0x333338,spine:0x52525b,
+            branches:[tint(0xc48a24,0xfbf4e4,0x6b4708),tint(0x5e6978,0xedf0f4,0x293340),
+                      tint(0xa67044,0xf8efe8,0x613817),tint(0x73737a,0xf0f0f2,0x303036)]},
+        _ => MapInk{paper:0xffffff,root:0x1d1d21,title:0xffffff,leaf:0x2c2c31,spine:0x2c2c31,
+            branches:[tint(0x8779c8,0xf2effb,0x3f3173),tint(0x489a8d,0xe8f5f1,0x195348),
+                      tint(0xd18a52,0xfdf1e5,0x733c16),tint(0x5b86c4,0xecf2fc,0x23487d)]}
+    }
+}
+fn branch_ink(name:str,k:u64) -> u32 {palette_ink(name).branches[k%4].line}
+fn channel(a:u32,b:u32,pct:u32) -> u32 {((a&255)*(100-pct)+(b&255)*pct+50)/100}
+fn blend(a:u32,b:u32,pct:u32) -> u32 {
+    (channel(a>>16,b>>16,pct)<<16) | (channel(a>>8,b>>8,pct)<<8) | channel(a,b,pct)
+}
+fn map_ink(c:Canvas,dark:bool) -> MapInk {
+    let m=palette_ink(if c.monochrome {"Ink"}else{c.palette.clone()})
+    if c.background!="Auto" {
+        m.paper=match c.background {"Paper"=>0xfcf8efu32,"Gray"=>0xf1f2f5u32,_=>0xffffffu32}
+    }else if dark {
+        m.paper=blend(0x141416,m.root,20)
+        m.title=m.root;m.root=blend(0xffffff,m.spine,8)
+        m.leaf=0xe6e6eb;m.spine=0xb1b1bc
+        for b in mut m.branches {
+            b.fill=blend(m.paper,b.line,30)
+            b.text=blend(0xffffff,b.line,32)
+            b.line=blend(b.line,0xffffff,22)
+        }
+    }
+    move m
+}
+fn topic_colors(it:Item,m:MapInk) -> BranchInk {
+    let b=m.branches[it.branch%4]
+    match it.fill {
+        "Graphite"=>tint(b.line,0x242427,0xffffff),
+        "Violet"=>tint(b.line,0xf2effb,0x3f3173),
+        "Mint"=>tint(b.line,0xe8f5f1,0x195348),
+        "Peach"=>tint(b.line,0xfdf1e5,0x733c16),
+        "Blue"=>tint(b.line,0xecf2fc,0x23487d),
+        _=>if it.depth==0 {tint(b.line,m.root,m.title)}else if it.depth==1 {b}else{tint(b.line,m.paper,m.leaf)}
+    }
+}
+fn topic_radius(it:Item,sk:str,z:f64) -> f64 {
+    let auto=it.shape=="Auto"
+    if it.shape=="Rectangle" || (auto && (sk=="OrgDown" || sk=="OrgUp")) {return 4.0*z}
+    if it.shape=="Capsule" || (auto && ((it.depth<=1 && (sk=="MindMapClockwise" || sk=="OrgDownCurve")) ||
+        (it.depth==0 && (sk=="MindMapStar" || sk.starts_with("Timeline"))))) {return it.rect.h*z/2.0}
+    (if it.depth==0 {14.0f64}else if it.depth==1 {11.0f64}else{7.0f64})*z
+}

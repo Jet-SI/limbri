@@ -1,0 +1,60 @@
+namespace limbri
+
+fn main_app() -> u8 needs { Mac } {
+    let arg=take_text(Mac.arg(1))
+    if arg=="--xmind" {
+        let .Some(d)=xmind(take_text(Mac.arg(2))) else {return 1}
+        if valid(d) && Mac.write(take_text(Mac.arg(3)),std.json.encode(d),false) {return 0}
+        return 2
+    }
+    if arg=="--roundtrip" {
+        let .Some(d)=decode(take_text(Mac.read(take_text(Mac.arg(2))))) else {return 1}
+        if Mac.write(take_text(Mac.arg(3)),std.json.encode(d),false) {return 0}
+        return 2
+    }
+    let folder=take_text(Mac.path())
+    let s=initial(folder)
+    if arg=="--bench" {bench(mut s);return 0}
+    if arg=="--preview" {
+        Mac.prepare("../assets")
+        start_document(mut s,"MindMapClassic",true)
+        s.right=240.0;s.cam=center(s.map.bounds,area(s),true)
+        let out=take_text(Mac.arg(2))
+        if !out.ends_with(".png") || Mac.exists(out) {return 2}
+        Mac.begin();paint(mut s)
+        if Mac.render(out,s.w,s.h) {return 0}
+        return 3
+    }
+    Mac.start("../assets")
+    if !Mac.lock(folder) {alert("请使用已打开的 Limbri 窗口");return 1}
+    defer Mac.flush()
+    s.templates=template_list()
+    menus()
+    if arg=="--smoke" {return smoke(mut s)}
+    Mac.window(2,s.prefs.look)
+    let recovery=take_text(Mac.read("${s.folder}/recovery.limbri"))
+    if recovery!="" {
+        if decode(recovery) is .Some(doc) {
+            if Mac.ask("恢复未保存的导图？","","恢复|保留副本") == 0 {
+                open_doc(mut s,doc.clone(),"","");s.now.rev=1;s.serial=1
+            }else {
+                if !Mac.write("${s.folder}/recovered-${uid()}.limbri",recovery,false) {alert("无法备份恢复文件");return 1}
+                Mac.recover("${s.folder}/recovery.limbri","")
+            }
+        }else {alert("恢复文件损坏，已停止写入");return 1}
+    }
+    if arg!="" {load_file(mut s,arg)}
+    while !s.quit {
+        let ev=Input{}
+        Mac.poll(mut ev)
+        let now=std.perf.now_ns()/1000000
+        s.motion.now=now
+        if ev.kind==1 {s.motion.reduced=Mac.reduced()}
+        if event(mut s,ev) {
+            Mac.begin();paint(mut s);Mac.end()
+            Mac.wake(frame_delay(s.motion))
+        }
+    }
+    0
+}
+pub fn main() -> u8 {provide { Mac } {main_app()}}

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "example-product-roadmap-timeline",
+  "name": "年度产品路线图（上下交替时间轴）",
+  "description": "上下交替时间轴与暖砂秋叶配色组合",
+  "category": "时间轴",
+  "skeleton": "TimelineAlternating",
+  "palette": "Terracotta",
+  "canvas": {
+    "skeleton": "TimelineAlternating",
+    "palette": "Terracotta"
+  },
+  "root": {
+    "id": "33333333-3333-4333-8333-333333333301",
+    "title": "2026 路线图",
+    "collapsed": false,
+    "children": [
+      {
+        "id": "33333333-3333-4333-8333-333333333302",
+        "title": "Q1 · 基础架构",
+        "collapsed": false,
+        "branch_color": 0,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333303",
+            "title": "多画布与本地恢复",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333304",
+        "title": "Q2 · 模板系统",
+        "collapsed": false,
+        "branch_color": 1,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333305",
+            "title": "18 款骨架与 8 套配色",
+            "collapsed": false,
+            "children": []
+          },
+          {
+            "id": "33333333-3333-4333-8333-333333333306",
+            "title": "JSON 模板导入导出",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333307",
+        "title": "Q3 · 生态互通",
+        "collapsed": false,
+        "branch_color": 2,
+        "children": [
+          {
+            "id": "33333333-3333-4333-8333-333333333308",
+            "title": "图片与 PDF 导出",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

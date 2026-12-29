@@ -1,0 +1,375 @@
+namespace limbri
+
+// Use an isolated data directory. Exercise the real AppKit host without raising a window.
+fn smoke(mut s:App) -> u8 needs { Mac } {
+    let output="${s.folder}/smoke-${uid()}"
+    let e=Input{}
+    Mac.poll(mut e)
+    let _=event(mut s,e)
+    assert s.templates.len()==4
+    let filtered=s.clone()
+    filtered.home=true;filtered.prefs.grid=false;filtered.section=0
+    for i in 1..32u64 {filtered.prefs.recent.push("/tmp/demo-$i.limbri")}
+    scroll(mut filtered,Input{dy: -3000.0})
+    assert filtered.home_scroll>0.0
+    filtered.search="DEMO-22"
+    Mac.begin();paint(mut filtered);Mac.end()
+    assert filtered.home_scroll==0.0 && home_items(filtered).len()==1
+    Mac.begin();paint(mut filtered)
+    assert Mac.render("$output-filter.png",filtered.w,filtered.h)
+    keyboard(mut filtered,53,0)
+    assert filtered.search=="" && home_limit(filtered)>0.0
+    filtered.section=1
+    assert home_limit(filtered)==0.0
+    for t in s.templates {
+        let template=t.clone()
+        use_template(mut s,template)
+        assert valid(s.now.doc)
+        assert s.now.doc.sheets[0].canvas.skeleton==t.skeleton
+        action(mut s,"home",0)
+    }
+    Mac.begin();paint(mut s);Mac.end()
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-home.png",s.w,s.h)
+    show_settings(mut s,0)
+    Mac.begin();paint(mut s);Mac.end()
+    settings_event(mut s,Input{kind:2,x:60.0,y:104.0})
+    assert s.settings_tab==1
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-settings.png",640.0,480.0)
+    let original_prefs=s.prefs.clone()
+    let scale=control_rect(s,"zoom",4)
+    settings_event(mut s,Input{kind:2,x:scale.x+8.0,y:scale.y+16.0})
+    assert s.prefs.zoom==150
+    let structure=control_rect(s,"defSkeleton",8)
+    settings_event(mut s,Input{kind:2,x:structure.x+8.0,y:structure.y+16.0})
+    assert s.prefs.skeleton=="LogicRightElbow"
+    let pal=control_rect(s,"defPalette",6)
+    settings_event(mut s,Input{kind:2,x:pal.x+8.0,y:pal.y+16.0})
+    assert s.prefs.palette=="Ocean"
+    s.prefs=move original_prefs
+    s.settings_tab=2;Mac.begin();paint(mut s)
+    assert Mac.render("$output-keys.png",640.0,480.0)
+    s.settings_tab=3;Mac.begin();paint(mut s)
+    assert Mac.render("$output-aiSettings.png",640.0,480.0)
+    settings_event(mut s,Input{kind:16})
+    assert !s.settings
+    start_document(mut s,"MindMapClassic",true)
+    s.ai=true
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-sidebar.png",s.w,s.h)
+    let ai_button=control_rect(s,"extend",0)
+    point(mut s,2,ai_button.x+16.0,ai_button.y+16.0,0)
+    assert s.settings && s.settings_tab==3 && s.token==0
+    settings_event(mut s,Input{kind:16})
+    s.ai=false
+    assert s.map.items.len()==13
+    let design=s.clone()
+    design_smoke(mut design,output)
+    let demo=s.clone()
+    floating_smoke(mut demo,output)
+    let controls=s.clone()
+    inspector_smoke(mut controls,output)
+    let parity=s.clone()
+    parity_smoke(mut parity,output)
+    let root=selected(s)
+    let path="$output.limbri"
+    assert Mac.write(path,std.json.encode(s.now.doc),false)
+    load_file(mut s,path)
+    Mac.begin();paint(mut s);Mac.end()
+    pointer_smoke(mut s)
+    paste_text(mut s,"一行\r\n\n第二行")
+    assert s.map.items.len()==15 && s.now.selected.len()==2
+    history(mut s,false)
+    assert s.map.items.len()==13 && !dirty(s)
+    let original=std.json.encode(s.now.doc)
+    keyboard(mut s,48,0)
+    Mac.begin();paint(mut s);Mac.end()
+    let idx=index_of(s.map,s.editing)
+    for h in s.hits {assert h.key!="sheet" && h.key!="child" && h.key!="plusZoom"}
+    let rect=s.cam.project(s.map.items[idx].rect)
+    for h in s.hits {assert h.key!="add" || h.arg!=idx}
+    assert Mac.editor_test("$output-new.png",rect.x+rect.w/2.0,rect.y+rect.h/2.0)
+    text_smoke(mut s,"",false)
+    assert std.json.encode(s.now.doc)==original
+    rename(mut s,false)
+    Mac.begin();paint(mut s);Mac.end()
+    let center=s.cam.project(s.map.items[0].rect)
+    assert Mac.editor_test("$output-rename.png",center.x+center.w/2.0,center.y+center.h/2.0)
+    text_smoke(mut s,"",false)
+    keyboard(mut s,48,0)
+    assert s.pending && s.editing!=""
+    text_smoke(mut s,"中文输入 🌱",true)
+    assert s.map.items.len()==14 && dirty(s)
+    Mac.flush()
+    assert take_text(Mac.read("${s.folder}/recovery.limbri")).contains("中文输入 🌱")
+    assert save(mut s,false)
+    assert !dirty(s)
+    let key=s.prefs.archives.get(path) ?? ""
+    assert key!="" && take_text(Mac.list(s.folder,"v-$key-"))!=""
+    let text=take_text(Mac.read(path))
+    assert text.contains("中文输入 🌱")
+    keyboard(mut s,6,1)
+    assert s.map.items.len()==13 && dirty(s)
+    keyboard(mut s,6,3)
+    assert s.map.items.len()==14 && !dirty(s)
+    keyboard(mut s,0,1)
+    assert s.now.selected.len()==14
+    keyboard(mut s,51,0)
+    assert s.map.items.len()==1 && selected(s)==root
+    history(mut s,false)
+    assert s.map.items.len()==14
+    add_sheet(mut s)
+    assert s.now.page==1 && s.map.items.len()==1
+    history(mut s,false)
+    assert s.now.page==0 && s.map.items.len()==14
+    s.now.selected=[root.clone()]
+    keyboard(mut s,48,0);text_smoke(mut s,"",false)
+    assert s.map.items.len()==14 && !dirty(s)
+    assert (s.prefs.previews.get(path) ?? Preview{palette:""}).nodes.len()==14
+    s.dark=true;s.right=240.0;refresh(mut s,true)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-dark.png",s.w,s.h)
+    Mac.begin();canvas(mut s,true)
+    assert Mac.render("$output.pdf",s.w,s.h)
+    Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+    assert Mac.render("$output.svg",s.w,s.h)
+    assert take_text(Mac.read("$output.svg")).contains("中文输入")
+    assert Mac.read("${s.folder}/recovery.limbri")==0
+    0
+}
+
+fn bench(mut s:App) needs { Mac } {
+    Mac.prepare("../assets")
+    for size in [13u64,101u64,1001u64] {
+        let root=node("Limbri")
+        let branches=if size==13 {4u64}else{10u64}
+        for i in 0..branches {
+            let c=node("主题 $i")
+            for j in 1..((size-1)/branches) {c.children.push(node("分支 $j"))}
+            root.children.push(move c)
+        }
+        open_doc(mut s,document(move root),"","")
+        s.cam=center(s.map.bounds,area(s),false)
+        for phase in 0..4u64 {
+            if phase==3 {keyboard(mut s,0,1)}
+            let samples:Vec<u64> = []
+            let cpu:Vec<u64> = []
+            for i in 0..26u64 {
+                let start=Mac.cpu_us()
+                let now=std.perf.now_ns()
+                if phase==1 {s.cam.zoom(550.0,320.0,1.0+i.to_f64()*0.012)}
+                else if phase==2 {
+                    s.drag="marquee";s.start_x=260.0;s.start_y=120.0
+                    s.px=750.0+i.to_f64();s.py=500.0
+                    drag(mut s,Input{kind:3,x:s.px,y:s.py})
+                }else {s.drag="";s.cam.y+=1.0}
+                Mac.begin();paint(mut s);let _=Mac.frame(s.w,s.h)
+                let us=(std.perf.now_ns()-now)/1000
+                if i>=5 {samples.push(us);cpu.push(Mac.cpu_us()-start)}
+            }
+            samples.sort();cpu.sort()
+            Mac.log("nodes=$size case=$phase median_us=${samples[10]} p95_us=${samples[19]} thread_median_us=${cpu[10]}")
+        }
+    }
+}
+
+fn point(mut s:App,phase:u64,x:f64,y:f64,mods:u64) needs { Mac } {
+    Mac.point(phase,x,y,mods)
+    let e=Input{}
+    while e.kind!=phase {Mac.poll(mut e)}
+    let _=event(mut s,e)
+    Mac.begin();paint(mut s);Mac.end()
+}
+fn check_trays(s:App) {
+    let r=canvas_rect(s)
+    let trays:Vec<Rect> = []
+    for h in s.hits {
+        if h.key!="tray" {continue}
+        let t=h.rect
+        assert r.has(t.x,t.y) && r.has(t.x+t.w,t.y+t.h)
+        for other in trays {assert !other.crosses(t)}
+        trays.push(t)
+    }
+    assert trays.len()==5
+}
+fn floating_smoke(mut s:App,output:str) needs { Mac } {
+    action(mut s,"right",0)
+    Mac.begin();paint(mut s);Mac.end()
+    assert Mac.controls_test(s.left-24.0,toolbar_center())
+    let r=inspector_rect(s)
+    let x=r.x-3.0
+    let original=s.cam
+    let width=s.right
+    // A mouse down and up anywhere in the gutter must not move the panel.
+    point(mut s,2,x,200.0,0);point(mut s,4,x,200.0,0)
+    assert s.right==width && s.cam.x==original.x
+    point(mut s,2,x,200.0,0);point(mut s,3,x+16.0,200.0,0);point(mut s,4,x+16.0,200.0,0)
+    assert s.right==width-16.0 && s.cam.x==original.x+8.0
+    point(mut s,2,r.x+r.w-48.0,r.y+28.0,0)
+    assert s.panel==1
+    let left=s.left+6.0
+    point(mut s,2,left,200.0,0);point(mut s,3,64.0,200.0,0);point(mut s,4,64.0,200.0,0)
+    assert s.left==0.0
+    assert Mac.controls_test(116.0,toolbar_center())
+    s.w=1024.0;s.h=640.0;s.right=240.0;s.dark=false
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-inset.png",s.w,s.h)
+
+    s.w=840.0;s.h=500.0;s.left=216.0
+    s.now.doc.sheets.push(sheet("第二页",node("示例")))
+    constrain_panels(mut s);refresh(mut s,true)
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-compact.png",s.w,s.h)
+    // Move the root behind the space between the save and history buttons.
+    let a=canvas_rect(s)
+    let px=a.x+a.w-126.0
+    let py=a.y+28.0
+    let root=s.cam.project(s.map.items[0].rect)
+    s.cam.x+=px-root.x-root.w/2.0;s.cam.y+=py-root.y-root.h/2.0
+    Mac.begin();paint(mut s);Mac.end()
+    assert hit_test(s,px,py) is .Some(hit) && hit.key=="tray"
+    down(mut s,Input{kind:2,x:px,y:py})
+    assert s.drag=="" && !dirty(s)
+    s.left=0.0;s.right=360.0
+    Mac.begin();paint(mut s);check_trays(s);Mac.end()
+}
+fn pointer_smoke(mut s:App) needs { Mac } {
+    let first=s.cam.project(s.map.items[1].rect)
+    point(mut s,2,first.x+8.0,first.y+12.0,0)
+    point(mut s,4,first.x+8.0,first.y+12.0,0)
+    assert selected(s)==s.map.items[1].id
+    let second=s.cam.project(s.map.items[2].rect)
+    point(mut s,2,second.x+8.0,second.y+12.0,1)
+    point(mut s,4,second.x+8.0,second.y+12.0,1)
+    assert s.now.selected.len()==2
+    action(mut s,"relation",0)
+    assert s.now.doc.sheets[0].root.annotations.len()==1
+    Mac.begin();paint(mut s);Mac.end()
+    let clickable=false
+    for hit in s.hits {if hit.key=="mark" {clickable=true}}
+    assert clickable
+    history(mut s,false)
+    let child_id=s.map.items[2].id.clone()
+    let dest_id=s.map.items[4].id.clone()
+    let dest=s.cam.project(s.map.items[4].rect)
+    point(mut s,2,second.x+12.0,second.y+12.0,0)
+    point(mut s,3,dest.x+16.0,dest.y+dest.h/2.0,0)
+    point(mut s,4,dest.x+16.0,dest.y+dest.h/2.0,0)
+    assert location(s.now.doc.sheets[0].root,child_id).0==dest_id
+    history(mut s,false)
+    assert !dirty(s)
+    let a=area(s)
+    point(mut s,2,a.x+10.0,a.y+10.0,0)
+    point(mut s,3,a.x+a.w-2.0,a.y+a.h-2.0,0)
+    point(mut s,4,a.x+a.w-2.0,a.y+a.h-2.0,0)
+    assert s.now.selected.len()==13
+    let origin=s.cam
+    point(mut s,2,a.x+10.0,a.y+10.0,4)
+    point(mut s,3,a.x+30.0,a.y+40.0,4)
+    point(mut s,4,a.x+30.0,a.y+40.0,4)
+    assert s.cam.x==origin.x+20.0 && s.cam.y==origin.y+30.0
+    s.cam=origin
+    reset_selection(mut s)
+}
+fn text_smoke(mut s:App,t:str,accept:bool) needs { Mac } {
+    assert Mac.input_test(t,accept)
+    let e=Input{}
+    while e.kind!=7 && e.kind!=8 {Mac.poll(mut e)}
+    let _=event(mut s,e)
+    assert s.editing==""
+}
+
+fn click_control(mut s:App,key:str,index:u64,mods:u64) needs { Mac } {
+    let hit=control_rect(s,key,index)
+    let x=hit.x+hit.w/2.0;let y=hit.y+hit.h/2.0
+    assert hit_test(s,x,y) is .Some(h) && h.key==key && h.arg==index
+    point(mut s,2,x,y,mods);point(mut s,4,x,y,mods)
+}
+fn control_rect(s:App,key:str,index:u64) -> Rect {
+    for h in s.hits {if h.key==key && h.arg==index {return h.rect}}
+    assert false
+    Rect{x:0.0,y:0.0,w:0.0,h:0.0}
+}
+fn inspector_smoke(mut s:App,output:str) needs { Mac } {
+    s.left=0.0;s.right=240.0
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    click_control(mut s,"shape",3,0)
+    click_control(mut s,"fill",4,0)
+    click_control(mut s,"scale",2,0)
+    click_control(mut s,"weight",1,0)
+    let st=selected_style(s)
+    assert st.shape=="Capsule" && st.fill=="Peach" && st.weight=="Regular" && st.scale=="Large"
+    assert s.past.len()==4
+    click_control(mut s,"scale",2,0)
+    assert s.past.len()==4
+    s.dark=false;Mac.begin();paint(mut s)
+    assert Mac.render("$output-topic.png",s.w,s.h)
+    click_control(mut s,"node",4,1)
+    assert s.now.selected.len()==2 && selected_style(s).fill==""
+    click_control(mut s,"fill",3,0)
+    assert s.map.items[1].fill=="Mint" && s.map.items[4].fill=="Mint"
+    assert s.map.items[1].shape=="Capsule" && s.map.items[4].shape=="Auto"
+    assert s.past.len()==5
+    history(mut s,false)
+    assert s.map.items[1].fill=="Peach" && s.map.items[4].fill=="Auto"
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"resetTopic",0,0)
+    assert style_default(selected_style(s))
+    let a=area(s)
+    point(mut s,2,a.x+12.0,a.y+12.0,0);point(mut s,4,a.x+12.0,a.y+12.0,0)
+    assert s.now.selected.is_empty() && s.panel==1
+    click_control(mut s,"layoutGroup",1,0)
+    click_control(mut s,"layoutPreset",8,0)
+    click_control(mut s,"palettePreset",6,0)
+    assert s.now.doc.sheets[0].canvas.skeleton=="LogicRightElbow"
+    assert s.now.doc.sheets[0].canvas.palette=="Ocean"
+    scroll(mut s,Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -800.0})
+    assert s.inspector_scroll==s.inspector_limit
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"paper",2,0)
+    click_control(mut s,"spacing",1,0)
+    assert s.now.doc.sheets[0].canvas.compact && s.now.doc.sheets[0].canvas.background=="Paper"
+    click_control(mut s,"resetCanvas",0,0)
+    assert canvas_default(s.now.doc.sheets[0].canvas)
+    click_control(mut s,"node",0,0)
+    assert s.panel==0 && s.inspector_scroll==0.0
+    let root=s.cam.project(s.map.items[0].rect)
+    point(mut s,2,root.x+16.0,root.y+16.0,0)
+    assert s.drag=="" && !s.connecting
+    let rev=s.now.rev
+    action(mut s,"relation",0)
+    assert s.connecting
+    action(mut s,"relation",0)
+    assert !s.connecting && s.now.rev==rev
+    action(mut s,"relation",0);keyboard(mut s,53,0)
+    assert !s.connecting
+    action(mut s,"relation",0);action(mut s,"right",0)
+    assert !s.connecting && s.now.rev==rev
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"relation",0,0)
+    assert s.connecting
+    let motion=Input{kind:11,x:root.x+120.0,y:root.y-80.0,w:s.w,h:s.h}
+    let _=event(mut s,motion)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-connection.png",s.w,s.h)
+    point(mut s,2,a.x+12.0,a.y+12.0,0)
+    assert !s.connecting && s.now.rev==rev
+    click_control(mut s,"relation",0,0)
+    click_control(mut s,"node",0,0)
+    assert !s.connecting && s.now.rev==rev
+    click_control(mut s,"relation",0,0)
+    let resign=Input{kind:17,w:s.w,h:s.h}
+    let _=event(mut s,resign)
+    assert !s.connecting && s.now.rev==rev
+    click_control(mut s,"relation",0,0)
+    click_control(mut s,"node",1,0)
+    assert !s.connecting && s.mark==1 && s.now.doc.sheets[0].root.annotations.len()==1
+    history(mut s,false)
+    assert s.now.rev==rev && s.now.doc.sheets[0].root.annotations.is_empty()
+    while !s.past.is_empty() {history(mut s,false)}
+    assert !dirty(s)
+}

@@ -1,0 +1,99 @@
+namespace limbri
+
+// Summary topics participate in normal selection, editing, hit testing and export.
+// The parent sentinel keeps their brace separate from ordinary branch wires.
+fn attach_summaries(mut l:Layout,root:Node) needs { Mac } {
+    for m in root.annotations {
+        if m.kind!="summary" {continue}
+        let .Some(sub)=m.summary_topic else {continue}
+        let .Some(bounds)=mark_bounds(l,m) else {continue}
+        let k=index_of(l,m.members[0])
+        let side=l.items[k].side
+        let branch=l.items[k].branch
+        let j=measure(mut l,sub,root,"",1,l.items.len(),branch,side)
+        let x=bounds.x+bounds.w/2.0
+        let y=bounds.y+bounds.h/2.0
+        if l.vertical {arrange(mut l,j,y+side*(bounds.h/2.0+56.0),x)}
+        else {arrange(mut l,j,x+side*(bounds.w/2.0+56.0),y)}
+    }
+}
+fn subtree_bounds(l:Layout,k:u64) -> Rect {
+    let r=l.items[k].rect
+    for c in l.items[k].children {r=union_rect(r,subtree_bounds(l,c))}
+    r
+}
+fn mark_bounds(l:Layout,m:Mark) -> Option<Rect> {
+    let first=true
+    let r=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
+    for id in m.members {
+        let i=index_of(l,id)
+        if i==l.items.len() {return .None}
+        let b=if m.kind=="relation" {l.items[i].rect}else{subtree_bounds(l,i)}
+        r=if first {b}else{union_rect(r,b)}
+        first=false
+    }
+    if first {.None}else{.Some(r)}
+}
+fn handle(mut s:App,key:str,i:u64,x:f64,y:f64) needs { Mac } {
+    let p=colors(s.dark)
+    let r=Rect{x:x-5.0,y:y-5.0,w:10.0,h:10.0}
+    solid(r,5.0,p.accent)
+    s.hits.push(Hit{key:key.clone(),rect:r.grow(4.0),arg:i})
+}
+fn replace_member(mut root:Node,i:u64,id:str,first:bool) -> bool {
+    if i>=root.annotations.len() {return false}
+    let m=root.annotations[i].clone()
+    let other=if first {m.members[m.members.len()-1].clone()}else{m.members[0].clone()}
+    if m.kind=="relation" {
+        if id==other {return false}
+        root.annotations[i].members[if first {0u64}else{1u64}]=id.clone()
+        return true
+    }
+    let a=location(root,id)
+    let b=location(root,other)
+    if a.0=="" || a.0!=b.0 {return false}
+    let .Some(parent)=lookup(root,a.0) else {return false}
+    let start=if a.1<b.1 {a.1}else{b.1}
+    let end=if a.1>b.1 {a.1}else{b.1}
+    let members:Vec<str> = []
+    for j in start..=end {members.push(parent.children[j].id.clone())}
+    root.annotations[i].members=move members
+    true
+}
+fn drag_mark(mut s:App,e:Input) needs { Mac } {
+    if s.mark==0 || e.kind!=4 {return}
+    let i=s.mark-1
+    let page=s.now.page
+    let before=s.now.clone()
+    if s.drag=="bend" {
+        if norm(e.y-s.start_y)<2.0 {return}
+        let st=if s.now.doc.sheets[page].root.annotations[i].style is .Some(v) {v.clone()}else{Stroke{}}
+        let base=if st.bend==0 {-64.0f64}else{st.bend.to_f64()}
+        st.bend=high(-2048.0,low(2048.0,base+(e.y-s.start_y)/s.cam.z/0.75)).to_i16()
+        s.now.doc.sheets[page].root.annotations[i].style=.Some(move st)
+    }else{
+        let .Some(h)=hit_test(s,e.x,e.y) else {return}
+        if h.key!="node" {return}
+        if !replace_member(mut s.now.doc.sheets[page].root,i,s.map.items[h.arg].id,s.drag=="first") {return}
+    }
+    commit(mut s,move before)
+}
+fn arrow(x:f64,y:f64,sign:f64,w:f64,c:u32) needs { Mac } {
+    segment(x-5.0,y+sign*7.0,x,y,w,c)
+    segment(x+5.0,y+sign*7.0,x,y,w,c)
+}
+
+// Approximate the displayed cubic in view coordinates for picking a thin rule.
+fn relation_hits(mut s:App,i:u64,x:f64,y:f64,u:f64,v:f64,mid:f64) {
+    let steps=low(512.0,high(12.0,(norm(u-x)+norm(y-mid)+norm(v-mid))/6.0)).to_u64()
+    let px=x;let py=y
+    for k in 1..=steps {
+        let t=k.to_f64()/steps.to_f64()
+        let q=1.0-t
+        let a=x+(u-x)*t*t*(3.0-2.0*t)
+        let b=q*q*q*y+3.0*q*t*mid+t*t*t*v
+        let r=span(px,py,a,b).grow(4.0)
+        if r.crosses(area(s)) {s.hits.push(Hit{key:"mark",arg:i,rect:r})}
+        px=a;py=b
+    }
+}

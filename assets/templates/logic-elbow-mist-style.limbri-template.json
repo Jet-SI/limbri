@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "example-logic-elbow-style-only",
+  "name": "清晨薄雾 · 向右折线（仅样式）",
+  "description": "不含节点内容的纯样式模板，导入后直接套用于当前画布并保留所有主题与局部样式",
+  "category": "逻辑图",
+  "skeleton": "LogicRightElbow",
+  "palette": "Mist",
+  "canvas": {
+    "skeleton": "LogicRightElbow",
+    "palette": "Mist",
+    "compact": false,
+    "thin": false
+  }
+}

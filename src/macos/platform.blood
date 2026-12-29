@@ -1,0 +1,94 @@
+namespace limbri
+
+@repr(C)
+struct Input {
+    x:f64=0.0, y:f64=0.0, dx:f64=0.0, dy:f64=0.0, w:f64=0.0, h:f64=0.0,
+    kind:u64=0, key:u64=0, mods:u64=0, count:u64=0, dark:u64=0
+}
+
+extern service Mac {
+    fn caption(t:[u8],x:f64,y:f64,w:f64,h:f64,size:f64,c:u32,bold:bool,center:bool) = "lb_caption"
+    fn fade(x:f64,y:f64,w:f64,h:f64,c:u32,right:bool) = "lb_fade"
+    fn query(mode:u64,t:[u8],x:f64,y:f64,w:f64) -> u64 = "lb_query"
+    fn match_text(text:[u8],q:[u8]) -> u64 = "lb_match_text"
+    fn tag_entry(mode:u64,x:f64,y:f64) -> u64 = "lb_tag_entry"
+    fn find_test(text:[u8]) -> bool = "lb_find_test"
+    fn tag_test(text:[u8]) -> bool = "lb_tag_test"
+    fn details(data:[u8]) -> u64 = "lb_details"
+    fn checks(rows:[u8],bits:u64) -> u64 = "lb_checks"
+    fn asset(name:[u8]) -> u64 = "lb_asset"
+    fn input_test(t:[u8],accept:bool) -> bool = "lb_input_test"
+    fn editor_test(file:[u8],cx:f64,cy:f64) -> bool = "lb_editor_test"
+    fn controls_test(x:f64,y:f64) -> bool = "lb_controls_test"
+    fn point(phase:u64,x:f64,y:f64,mods:u64) = "lb_point"
+    fn frame(w:f64,h:f64) -> f64 = "lb_frame"
+    fn cpu_us() -> u64 = "lb_cpu_us"
+    fn log(text:[u8]) = "lb_log"
+    fn lock(folder:[u8]) -> bool = "lb_lock"
+    fn recover(file:[u8],body:[u8]) = "lb_recover"
+    fn flush() = "lb_flush"
+    fn trim(folder:[u8],name:[u8]) -> bool = "lb_trim"
+    fn key(endpoint:[u8]) -> bool = "lb_key"
+    fn request(endpoint:[u8],body:[u8]) -> u64 = "lb_request"
+    fn response() -> u64 = "lb_response"
+    fn list(dir:[u8],prefix:[u8]) -> u64 = "lb_list"
+    fn zip(file:[u8],entry:[u8],image:bool) -> u64 = "lb_zip"
+    fn xml(text:[u8]) -> u64 = "lb_xml"
+    fn prepare(folder:[u8]) = "lb_prepare"
+    fn options(list:[u8],x:f64,y:f64) -> u64 = "lb_options"
+    fn document() -> u64 = "lb_document"
+    fn settings(open:bool) = "lb_settings"
+    fn start(folder:[u8]) = "lb_start"
+    fn poll(mut ev:Input) = "lb_poll"
+    fn wake(ms:u64) = "lb_wake"
+    fn reduced() -> bool = "lb_reduced"
+    fn pane(side:u64,phase:u64,alpha:f64) = "lb_pane"
+    fn fade_group(start:bool,alpha:f64) = "lb_fade_group"
+    fn menu(i:u64,t:[u8],key:[u8],code:u64,mods:u64) = "lb_menu"
+    fn begin() = "lb_begin"
+    fn end() = "lb_end"
+    fn svg(w:f64,h:f64) = "lb_svg"
+    fn render(file:[u8],w:f64,h:f64) -> bool = "lb_render"
+    fn box(x:f64,y:f64,w:f64,h:f64,r:f64,c:u32,stroke:f64) = "lb_box"
+    fn titlebar(center:f64) = "lb_titlebar"
+    fn backdrop(w:f64,h:f64,c:u32) = "lb_backdrop"
+    fn plate(x:f64,y:f64,w:f64,h:f64,r:f64,c:u32,blur:f64,opacity:f64) = "lb_plate"
+    fn round_clip(x:f64,y:f64,w:f64,h:f64,r:f64) = "lb_round_clip"
+    fn clip(x:f64,y:f64,w:f64,h:f64) = "lb_clip"
+    fn line(x:f64,y:f64,a:f64,b:f64,d:f64,e:f64,u:f64,v:f64,width:f64,c:u32,dash:bool) = "lb_line"
+    fn wrap(t:[u8],size:f64,bold:bool,width:f64) -> u64 = "lb_wrap"
+    fn measure(t:[u8],size:f64,bold:bool) -> f64 = "lb_measure"
+    fn text(t:[u8],x:f64,y:f64,w:f64,h:f64,size:f64,c:u32,bold:bool,center:bool) = "lb_text"
+    fn image(t:[u8],x:f64,y:f64,w:f64,h:f64,c:u32,data:bool) = "lb_image"
+    fn edit(t:[u8],x:f64,y:f64,w:f64,h:f64,size:f64,bold:bool,color:u32,begin:bool) = "lb_edit"
+    fn type_char() = "lb_type"
+    fn edited() -> u64 = "lb_edited"
+    fn prompt(t:[u8],value:[u8],secret:bool) -> u64 = "lb_prompt"
+    fn ask(t:[u8],detail:[u8],buttons:[u8]) -> u64 = "lb_ask"
+    fn choose(save:bool,ext:[u8],name:[u8]) -> u64 = "lb_choose"
+    fn window(op:u64,value:[u8]) = "lb_window"
+    fn paste() -> u64 = "lb_paste"
+    fn clipboard(t:[u8]) = "lb_clipboard"
+    fn arg(n:u64) -> u64 = "lb_arg"
+    fn path() -> u64 = "lb_path"
+    fn read(file:[u8]) -> u64 = "lb_read"
+    fn exists(file:[u8]) -> bool = "lb_exists"
+    fn write(file:[u8],text:[u8],replace:bool) -> bool = "lb_write"
+    fn uuid() -> u64 = "lb_uuid"
+    fn thumbnail(file:[u8]) -> u64 = "lb_thumbnail"
+    fn copy(mut bytes:[u8]) = "lb_copy"
+}
+
+fn take_text(n:u64) -> str needs { Mac } {
+    if n==0 {return ""}
+    let buf1=Vec.filled(n,0u8)
+    Mac.copy(mut buf1.slice_mut(0,n))
+    std.text.from_utf8_slice(buf1.view_of()) ?? ""
+}
+fn uid() -> str needs { Mac } { take_text(Mac.uuid()) }
+fn prompt(title:str,value:str) -> Option<str> needs { Mac } {
+    let n=Mac.prompt(title,value,false)
+    if n==0 {return .None}
+    .Some(take_text(n-1))
+}
+fn alert(t:str) needs { Mac } {let _=Mac.ask("Limbri",t,"好")}

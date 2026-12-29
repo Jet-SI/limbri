@@ -1,0 +1,135 @@
+namespace limbri
+
+fn sheet_tags(n:Node,mut out:Vec<str>) {
+    for tag in n.details.tags {if !out.contains(tag) {out.push(tag.clone())}}
+    for c in n.children {sheet_tags(c,mut out)}
+    for m in n.annotations {if m.summary_topic is .Some(sub) {sheet_tags(sub,mut out)}}
+}
+
+struct TagPicker {
+    open:bool=false,x:f64=0.0,y:f64=0.0,offset:f64=0.0,
+    list:Vec<str> = [],chosen:u64=0,partial: Set<str> = Set.new()
+}
+fn tag_list(mut s:App) {
+    let current:Vec<str> = []
+    let all:Vec<str> = []
+    let counts:Map<str,u64> = Map.new()
+    let ids:Set<str> = Set.new()
+    for id in s.now.selected {let _=ids.insert(id.clone())}
+    for it in s.map.items {
+        if ids.contains(it.id) {
+            let seen:Set<str> = Set.new()
+            for tag in it.tag_list {
+                if seen.contains(tag) {continue}
+                let _=seen.insert(tag.clone())
+                let count=counts.get(tag) ?? 0u64
+                if count==0 {current.push(tag.clone())}
+                counts.insert(tag.clone(),count+1)
+            }
+        }
+    }
+    sheet_tags(s.now.doc.sheets[s.now.page].root,mut all)
+    if s.prefs.sorted_tags {current.sort();all.sort()}
+    s.picker.chosen=current.len()
+    s.picker.partial=Set.new()
+    for pair in counts.entries() {
+        if pair.1<s.now.selected.len() {let _=s.picker.partial.insert(pair.0.clone())}
+    }
+    for t in all {if !current.contains(t) {current.push(t.clone())}}
+    s.picker.list=move current
+    if !s.picker.list.contains(s.highlight) {s.highlight=""}
+}
+fn tag_menu(mut s:App) needs { Mac } {
+    if s.now.selected.is_empty() {return}
+    s.drag="";s.hint="";s.connecting=false
+    s.picker=TagPicker{open:true,x:s.px,y:s.py}
+    tag_list(mut s)
+}
+fn close_tags(mut s:App) needs { Mac } {
+    if !s.picker.open {return}
+    s.picker=TagPicker{};s.hint="";s.hover=""
+    let _=Mac.tag_entry(0,0.0,0.0)
+}
+fn change_tags(mut n:Node,ids:Set<str>,incoming:Vec<str>,remove:bool) -> bool {
+    let changed=false
+    if ids.contains(n.id) {
+        let count=n.details.tags.len()
+        if remove {n.details.tags.retain {t=>!incoming.contains(t)}}
+        else {for t in incoming {if !n.details.tags.contains(t) {n.details.tags.push(t.clone())}}}
+        changed=count!=n.details.tags.len()
+    }
+    for child in mut n.children {if change_tags(mut child,ids,incoming,remove) {changed=true}}
+    for mark in mut n.annotations {
+        if mark.summary_topic is .Some(t) {
+            let copy=t.clone()
+            if change_tags(mut copy,ids,incoming,remove) {mark.summary_topic=.Some(move copy);changed=true}
+        }
+    }
+    changed
+}
+fn set_tags(mut s:App,items:Vec<str>,remove:bool) needs { Mac } {
+    if items.is_empty() {return}
+    let ids:Set<str> = Set.new()
+    for id in s.now.selected {let _=ids.insert(id.clone())}
+    let before=s.now.clone()
+    if change_tags(mut s.now.doc.sheets[s.now.page].root,ids,items,remove) {
+        commit(mut s,move before)
+        tag_list(mut s)
+    }
+}
+fn tag_panel(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    let n=s.picker.list.len()
+    let height=low(224.0,high(32.0,32.0*n.to_f64()))
+    let h=height+104.0
+    let x=high(12.0,low(s.w-292.0,s.picker.x-140.0))
+    let y=high(56.0,low(s.h-h-12.0,if s.picker.y+h+24.0<s.h {s.picker.y+16.0}else{s.picker.y-h-16.0}))
+    s.hits.clear()
+    Mac.plate(x,y,280.0,h,16.0,p.plate,24.0,0.16)
+    s.hits.push(Hit{key:"tray",rect:Rect{x,y,w:280.0,h},radius:16.0})
+    Mac.text("标签",x+16.0,y+8.0,72.0,32.0,14.0,p.fg,true,false)
+    button(mut s,"sortTags",0,Rect{x:x+148.0,y:y+8.0,w:80.0,h:32.0},"自动排序",s.prefs.sorted_tags)
+    button(mut s,"closeTags",0,Rect{x:x+236.0,y:y+8.0,w:32.0,h:32.0},"×",false)
+    Mac.box(x+12.0,y+48.0,192.0,32.0,8.0,p.side,0.0)
+    let _=Mac.tag_entry(1,x+20.0,y+54.0)
+    button(mut s,"addTags",0,Rect{x:x+212.0,y:y+48.0,w:56.0,h:32.0},"添加",true)
+    let top=y+92.0
+    s.picker.offset=high(0.0,low(s.picker.offset,n.to_f64()*32.0-height))
+    Mac.clip(x,top,280.0,height)
+    if n==0 {Mac.text("暂无标签",x+16.0,top,212.0,32.0,12.0,p.dim,false,false)}
+    for i in 0..n {
+        let yy=top+i.to_f64()*32.0-s.picker.offset
+        if yy+32.0<=top {continue}
+        if yy>=top+height {break}
+        let t=s.picker.list[i]
+        let active=s.highlight==t
+        let partial=s.picker.partial.contains(t)
+        let chosen=i<s.picker.chosen && !partial
+        let row=Rect{x:x+8.0,y:yy,w:224.0,h:32.0}
+        if s.hover=="tagHighlight:$i" || active {solid(row,8.0,p.selected)}
+        if partial {Mac.text("部分",x+196.0,yy,32.0,32.0,11.0,p.dim,false,true)}
+        Mac.text("#$t",x+16.0,yy,if partial {176.0}else{208.0},32.0,13.0,if active {p.accent}else if chosen {p.fg}else{p.dim},chosen,false)
+        let target=Rect{x:x+8.0,y:high(yy,top),w:224.0,h:low(yy+32.0,top+height)-high(yy,top)}
+        s.hits.push(Hit{key:"tagHighlight",arg:i,rect:target})
+        let tail=Rect{x:x+236.0,y:yy,w:32.0,h:32.0}
+        if s.hover=="tagToggle:$i" {solid(tail,8.0,p.selected)}
+        label(tail,if chosen {"−"}else{"+"},16.0,p.fg,false)
+        s.hits.push(Hit{key:"tagToggle",arg:i,rect:Rect{x:tail.x,y:target.y,w:32.0,h:target.h}})
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+}
+fn tag_action(mut s:App,key:str,i:u64) needs { Mac } {
+    if key=="closeTags" {close_tags(mut s)}
+    else if key=="sortTags" {s.prefs.sorted_tags=!s.prefs.sorted_tags;prefs(mut s);tag_list(mut s)}
+    else if key=="addTags" {
+        let input=take_text(Mac.tag_entry(2,0.0,0.0))
+        set_tags(mut s,tags(input),false)
+    }else if i<s.picker.list.len() {
+        let t=s.picker.list[i].clone()
+        if key=="tagHighlight" {s.highlight=if s.highlight==t {""}else{t.clone()}}
+        else if key=="tagToggle" {
+            let remove=i<s.picker.chosen && !s.picker.partial.contains(t)
+            set_tags(mut s,[t.clone()],remove)
+        }
+    }
+}

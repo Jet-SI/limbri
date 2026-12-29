@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "example-org-structure",
+  "name": "产品研发组织结构图",
+  "description": "向下组织结构图与海洋蓝调配色组合",
+  "category": "组织结构图",
+  "skeleton": "OrgDown",
+  "palette": "Ocean",
+  "canvas": {
+    "skeleton": "OrgDown",
+    "palette": "Ocean"
+  },
+  "root": {
+    "id": "22222222-2222-4222-8222-222222222201",
+    "title": "产品研发中心",
+    "collapsed": false,
+    "children": [
+      {
+        "id": "22222222-2222-4222-8222-222222222202",
+        "title": "产品设计组",
+        "collapsed": false,
+        "branch_color": 0,
+        "children": [
+          {
+            "id": "22222222-2222-4222-8222-222222222203",
+            "title": "交互设计",
+            "collapsed": false,
+            "children": []
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222204",
+            "title": "视觉系统",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222205",
+        "title": "客户端工程组",
+        "collapsed": false,
+        "branch_color": 1,
+        "children": [
+          {
+            "id": "22222222-2222-4222-8222-222222222206",
+            "title": "核心引擎",
+            "collapsed": false,
+            "children": []
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222207",
+            "title": "画布渲染",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222208",
+        "title": "质量保障组",
+        "collapsed": false,
+        "branch_color": 2,
+        "children": [
+          {
+            "id": "22222222-2222-4222-8222-222222222209",
+            "title": "自动化测试",
+            "collapsed": false,
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+}

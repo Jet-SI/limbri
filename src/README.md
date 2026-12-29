@@ -1,0 +1,52 @@
+# 开发 Limbri
+
+[返回项目](../README.md) · [使用指南](../docs/guide.md) · [架构](../docs/architecture.md) · [设计规范](../DESIGN.md) · [macOS 打包](../docs/macos-packaging.md)
+
+在项目根目录运行 `./scripts/blood run`。脚本从 `src/` 构建单个 Blood 包。子目录按功能分组，源码共用 `limbri` 命名空间。
+
+## 首次安装
+
+运行 `./scripts/blood -V` 即可单独安装并检查工具链。脚本先尝试 GitHub Releases 下载地址，连接失败时改用同一发布文件的 GitHub API 地址。网络重试耗尽时，已下载的部分会保存在 `target/blood-sdk/` 的 `.part` 文件里。重新运行即可续传。下载完成后校验 SHA-256，通过后才解压到项目目录。
+
+如果网络不稳定，可先下载 [Blood 0.0.26 的 macOS arm64 压缩包](https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz)，保持原文件名，无需解压。
+
+```sh
+LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts/blood run
+```
+
+本地压缩包使用同一个校验值。工具链已安装时会复用 `target/blood-sdk/checked/`。应用版本以 [package.blood](package.blood) 的 `version` 为准，打包时自动写入 `CFBundleShortVersionString`。工具链版本和导图格式版本各自独立。
+
+## 源码导航
+
+包配置见 [package.blood](package.blood)，启动和事件循环见 [main.blood](main.blood)。
+
+| 目录 | 职责 | 入口 |
+| --- | --- | --- |
+| [model](model/) | 文档结构、主题树、标注、布局和配色目录 | [文档](model/document.blood) · [树操作](model/tree.blood) |
+| [editor](editor/) | 编辑会话、键鼠命令、撤销、拖拽和查找 | [会话](editor/session.blood) · [事件](editor/events.blood) · [布局](editor/layout.blood) |
+| [ui](ui/) | 主页、画布、工具栏、属性面板和设置 | [主页](ui/paint.blood) · [画布](ui/canvas.blood) · [样式面板](ui/inspector.blood) |
+| [io](io/) | 本地存储、格式转换与可选 AI 接口 | [存储](io/storage.blood) · [导入导出](io/exchange.blood) · [XMind](io/xmind.blood) · [AI](io/ai.blood) |
+| [macos](macos/) | 原生窗口、输入、绘制、网络和钥匙串 | [Blood 接口](macos/platform.blood) · [AppKit 实现](macos/host.m) |
+| [tests](tests/) | 仅在测试时编译的单元测试 | [文档](tests/document_tests.blood) · [外观与动效](tests/design_tests.blood) |
+| [diagnostics](diagnostics/) | 可执行文件的 `--smoke` 和 `--bench` 入口 | [窗口测试与性能测量](diagnostics/smoke.blood) |
+
+[assets](../assets/) 中的品牌、图标和内置模板随应用打包。[scripts](../scripts/) 提供构建、兼容性验证和打包入口。[third_party](../third_party/) 保存图标许可。生成的 SDK、应用和测试产物请放在 `target/` 中。
+
+## 测试与性能
+
+在仓库根目录运行以下命令。
+
+```sh
+./scripts/blood lint
+./scripts/blood verify
+python3 scripts/verify-blood-compat.py
+./target/limbri-blood --bench
+```
+
+`verify` 依次运行检查、单测、编译和隐藏 AppKit 窗口测试。需要可用的 macOS 图形会话。终端的 `Test files` 行会给出隔离目录，里面有测试导图、窗口截图、PDF 和 SVG。
+
+界面回归用例见 [design_smoke](diagnostics/design_smoke.blood) 和 [parity_smoke](diagnostics/parity_smoke.blood)。[设计核对记录](../docs/design-review.md) 列出了窗口尺寸、操作路径和待人工检查的项目。
+
+Python 脚本只使用标准库，在临时目录生成旧格式和双画布 XMind 样例。可以传入打包后的可执行文件路径复测。命令行转换 `--roundtrip INPUT OUTPUT` 和 `--xmind INPUT OUTPUT` 拒绝覆盖已有输出。
+
+`--bench` 对 13、101、1001 节点测量平移、缩放、框选和全选后平移，依次对应 case 0–3。每组预热 5 帧，统计 21 帧的中位和 P95 微秒数，另列渲染线程 CPU 时间中位数。测量包含 Blood 绘制命令和 AppKit 位图绘制，未覆盖真实窗口合成、触控板延迟和显示器刷新率。

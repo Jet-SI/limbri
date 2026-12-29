@@ -1,0 +1,74 @@
+namespace limbri
+
+fn skeleton(n:u64) -> str {
+    match n {
+        0 => "MindMapClassic",
+        1 => "MindMapClockwise",
+        2 => "MindMapBracket",
+        3 => "MindMapCompact",
+        4 => "MindMapUnderline",
+        5 => "MindMapStar",
+        6 => "LogicRight",
+        7 => "LogicLeft",
+        8 => "LogicRightElbow",
+        9 => "LogicLeftElbow",
+        10 => "LogicRightUnderline",
+        11 => "LogicRightBracket",
+        12 => "OrgDown",
+        13 => "OrgUp",
+        14 => "OrgDownCurve",
+        15 => "TimelineHorizontal",
+        16 => "TimelineAlternating",
+        17 => "TimelineVertical",
+        _ => "MindMapClassic"
+    }
+}
+fn skeleton_name(n:u64) -> str {
+    match n {
+        0 => "经典导图",
+        1 => "顺时针发散",
+        2 => "括弧导图",
+        3 => "紧凑导图",
+        4 => "下划线导图",
+        5 => "星放射状",
+        6 => "向右逻辑图",
+        7 => "向左逻辑图",
+        8 => "向右折线",
+        9 => "向左折线",
+        10 => "向右列表",
+        11 => "向右括弧",
+        12 => "向下组织图",
+        13 => "向上组织图",
+        14 => "柔和组织图",
+        15 => "水平时间轴",
+        16 => "上下交替轴",
+        17 => "垂直时间轴",
+        _ => "经典导图"
+    }
+}
+fn palette(n:u64) -> str {
+    match n {
+        0 => "Limbri",
+        1 => "Ink",
+        2 => "Mist",
+        3 => "Terracotta",
+        4 => "Forest",
+        5 => "Coral",
+        6 => "Ocean",
+        7 => "Amber",
+        _ => "Limbri"
+    }
+}
+fn palette_name(n:u64) -> str {
+    match n {
+        0 => "枝间默认",
+        1 => "石墨黑白",
+        2 => "清晨薄雾",
+        3 => "暖砂秋叶",
+        4 => "森林苔藓",
+        5 => "浆果珊瑚",
+        6 => "海洋蓝调",
+        7 => "极简琥珀",
+        _ => "枝间默认"
+    }
+}

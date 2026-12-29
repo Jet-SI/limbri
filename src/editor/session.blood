@@ -1,0 +1,162 @@
+namespace limbri
+
+@derive(std.Json)
+struct Prefs {
+    previews:Map<str,Preview> = Map.new(),
+    positions:Map<str,Position> = Map.new(), archives:Map<str,str> = Map.new(),
+    recent:Vec<str> = [], favorites:Vec<str> = [], sorted_tags:bool=false,zoom:u64=0,look:str="", skeleton:str="MindMapClassic",
+    palette:str="Limbri", grid:bool=true, sort_name:bool=false, endpoint:str="", model:str=""
+}
+struct Snapshot { doc:Doc,page:u64,selected:Vec<str>,rev:u64 }
+struct Hit { key:str,rect:Rect,arg:u64=0,hint:str="",radius:f64=0.0,inspector:bool=false,icon:bool=false }
+struct App {
+    motion:Motion=Motion{},
+    picker:TagPicker=TagPicker{},tabs:SheetStrip=SheetStrip{},
+    find:Find=Find{},highlight:str="",
+    settings:bool=false,settings_tab:u64=0,
+    templates:Vec<Template> = [],
+    now:Snapshot, past:Vec<Snapshot> = [], future:Vec<Snapshot> = [],
+    serial:u64=0, saved:u64=0, original:str="", path:str="", folder:str, prefs:Prefs,
+    home:bool=true, section:u64=0, search:str="", left:f64=216.0, right:f64=0.0,
+    outline_scroll:f64=0.0, inspector_scroll:f64=0.0, home_scroll:f64=0.0,
+    inspector_limit:f64=0.0,layout_group:u64=4,
+    focus:bool=false, panel:u64=0, ai:bool=false, dark:bool=false,
+    w:f64=1100.0,h:f64=720.0,cam:Camera=Camera{},map:Layout=Layout{},hits:Vec<Hit> = [],
+    hover:str="",hint:str="",drag:str="",source:str="",start_x:f64=0.0,start_y:f64=0.0,
+    px:f64=0.0,py:f64=0.0,origin:Camera=Camera{},editing:str="",pending:bool=false,
+    connecting:bool=false,mark:u64=0,clip:Option<Node> = .None,clip_text:str="",quit:bool=false, token:u64=0, ai_doc:str="", ai_page:str="",ai_title:str="", ai_target:str="", ai_new:bool=false
+}
+fn selected(s:App) -> str {if s.now.selected.is_empty() {""}else{s.now.selected[0].clone()}}
+fn primary(s:App) -> Option<Node> {
+    if s.now.selected.is_empty() {return .None}
+    lookup(s.now.doc.sheets[s.now.page].root,s.now.selected[0])
+}
+fn refresh(mut s:App,fit:bool) needs { Mac } {
+    s.motion.fold=0;s.motion.left=0;s.motion.right=0
+    s.find=Find{}
+    s.map=layout(s.now.doc.sheets[s.now.page])
+    if fit {s.cam=center(s.map.bounds,area(s),true)}
+}
+fn reset_selection(mut s:App) {
+    s.inspector_scroll=0.0;s.layout_group=4
+    s.highlight="";s.mark=0;s.connecting=false;s.editing="";s.pending=false;s.drag="";s.source=""
+    s.now.selected=[s.now.doc.sheets[s.now.page].root.id.clone()]
+}
+fn dirty(s:App) -> bool {s.now.rev!=s.saved}
+fn prefs(mut s:App) needs { Mac } {
+    if s.path!="" {
+        let path=s.path.clone()
+        s.prefs.recent.retain {p => p!=path}
+        s.prefs.recent.insert(0,s.path.clone()) ?? return
+        if s.prefs.recent.len()>32 {
+            if s.prefs.recent.try_pop() is .Some(old) {let _=s.prefs.previews.remove(old)}
+        }
+        if !dirty(s) && !s.map.items.is_empty() {
+            let v=preview(s);s.prefs.previews.insert(s.path.clone(),move v)
+        }
+    }
+    let _=Mac.write("${s.folder}/preferences.json",std.json.encode(s.prefs),true)
+}
+fn remember(s:App) needs { Mac } {
+    Mac.window(1,if dirty(s) {"1"}else{""})
+    let content=if dirty(s) {std.json.encode(s.now.doc)}else{""}
+    Mac.recover("${s.folder}/recovery.limbri",content)
+}
+fn open_doc(mut s:App,move doc:Doc,path:str,original:str) needs { Mac } {
+    if s.token!=0 {let _=Mac.request("","");s.token=0}
+    end_find(mut s,false)
+    s.now=Snapshot{doc:move doc,page:0,selected:[],rev:0}
+    s.past.clear();s.future.clear();s.saved=0;s.serial=0;s.tabs=SheetStrip{}
+    s.search="";s.path=path.clone();s.original=original.clone();s.home=false;s.focus=false
+    s.panel=0;s.outline_scroll=0.0;s.inspector_scroll=0.0
+    reset_selection(mut s);refresh(mut s,true)
+    if s.prefs.zoom>=75 && s.prefs.zoom<=150 {
+        let a=area(s)
+        s.cam.zoom(a.x+a.w/2.0,a.y+a.h/2.0,s.prefs.zoom.to_f64()/100.0)
+    }
+    resume_position(mut s);prefs(mut s)
+}
+fn commit(mut s:App,move before:Snapshot) needs { Mac } {
+    if !valid(s.now.doc) {
+        s.now=move before;s.mark=0;refresh(mut s,false)
+        alert("操作超出文档限制，已保留原内容")
+        return
+    }
+    s.serial+=1;s.now.rev=s.serial
+    s.past.push(move before)
+    if s.past.len()>80 {let _=s.past.try_remove(0)}
+    s.future.clear();refresh(mut s,false);remember(s)
+}
+fn history(mut s:App,redo:bool) needs { Mac } {
+    if redo {
+        let .Some(snapshot)=s.future.try_pop() else {return}
+        s.past.push(s.now.clone());s.now=snapshot.clone()
+    }else{
+        let .Some(snapshot)=s.past.try_pop() else {return}
+        s.future.push(s.now.clone());s.now=snapshot.clone()
+    }
+    s.mark=0;s.connecting=false;s.editing="";s.pending=false;s.layout_group=4;s.inspector_scroll=0.0
+    refresh(mut s,false);remember(s)
+}
+fn save(mut s:App,save_as:bool) -> bool needs { Mac } {
+    let path=s.path.clone()
+    if save_as || path=="" {path=take_text(Mac.choose(true,"limbri","导图.limbri"))}
+    if path=="" {return false}
+    let exists=Mac.exists(path)
+    let old=take_text(Mac.read(path))
+    if path==s.path && (!exists || old!=s.original) {
+        alert("原文件已被移动或更改，请另存为")
+        return false
+    }
+    if !valid(s.now.doc) {alert("文档无效，未写入");return false}
+    let data=std.json.encode(s.now.doc)
+    if exists && old!=data {
+        if old=="" {alert("无法备份目标文件，请另存为");return false}
+        if !backup(mut s,path,old) {alert("历史备份写入失败");return false}
+        if (std.json.decode<Legacy>(old) ?? Legacy{title:"",children:[],collapsed:false}).title!="" || !old.contains("\"schema_version\"") {
+            if take_text(Mac.read("${path}.bak"))!=old && !Mac.write("${path}.bak",old,false) {alert("旧版备份已存在，请另存为");return false}
+        }
+        if take_text(Mac.read(path))!=old {alert("文件已更改，请另存为");return false}
+    }
+    if data.len>134217728 {alert("导图超过 128 MB，请减少图片后保存");return false}
+    if !Mac.write(path,data,exists) {alert("保存失败");return false}
+    s.path=move path;s.original=move data;s.saved=s.now.rev
+    store_position(mut s);remember(s);trim_versions(s)
+    true
+}
+fn leave(mut s:App) -> bool needs { Mac } {
+    store_position(mut s)
+    if s.home || !dirty(s) {return true}
+    let a=Mac.ask("要存储更改吗？","","保存|取消|不保存")
+    if a==0 {return save(mut s,false)}
+    if a!=2 {return false}
+    s.saved=s.now.rev;remember(s)
+    true
+}
+fn load_file(mut s:App,file:str) needs { Mac } {
+    if file=="" || (!s.home && file==s.path) {return}
+    let text=take_text(Mac.read(file))
+    let .Some(d)=decode(text) else {alert("无法打开导图，请检查文件或版本");return}
+    if leave(mut s) {open_doc(mut s,d.clone(),file,text)}
+}
+fn start_document(mut s:App,sk:str,example:bool) needs { Mac } {
+    if !leave(mut s) {return}
+    let n=node(if example {"Limbri"}else{"中心主题"})
+    if example {
+        let titles:Vec<str> = ["灵感","梳理","创作","分享"]
+        let leaves:Vec<str> = ["随手记录","收集素材","提炼主题","关联想法","展开分支","调整顺序","讲述故事","收集反馈"]
+        for i in 0..4u64 {
+            let branch=node(titles[i])
+            branch.children=[node(leaves[2*i]),node(leaves[2*i+1])]
+            n.children.push(move branch)
+        }
+    }
+    let doc=document(move n)
+    doc.sheets[0].canvas.skeleton=sk.clone()
+    doc.sheets[0].canvas.palette=s.prefs.palette.clone()
+    open_doc(mut s,move doc,"","")
+}
+fn initial(folder:str) -> App needs { Mac } {
+    let settings=std.json.decode<Prefs>(take_text(Mac.read("$folder/preferences.json"))) ?? Prefs{}
+    App{folder:folder.clone(),prefs:move settings,now:Snapshot{doc:document(node("中心主题")),page:0,selected:[],rev:0}}
+}

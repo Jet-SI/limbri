@@ -1,0 +1,113 @@
+namespace limbri
+
+fn template_list() -> Vec<Template> needs { Mac } {
+    let entries:Vec<Template> = []
+    for file in ["weekly-review-mindmap","logic-elbow-mist-style","org-structure","product-roadmap-timeline"] {
+        let data=take_text(Mac.asset("templates/$file.limbri-template.json"))
+        let template=std.json.decode<Template>(data) ?? continue
+        entries.push(move template)
+    }
+    move entries
+}
+fn use_template(mut s:App,t:Template) needs { Mac } {
+    if t.name.trim()=="" || t.id.trim()=="" {alert("无效模板");return}
+    if t.root is .Some(source) {
+        if !valid(document(source.clone())) {alert("模板中的主题无效");return}
+    }
+    let root=if t.root is .Some(n) {duplicate(n)}else{node("中心主题")}
+    let doc=document(move root)
+    doc.sheets[0].title=t.name.clone()
+    doc.sheets[0].canvas=t.canvas.clone()
+    doc.sheets[0].canvas.palette=t.palette.clone()
+    doc.sheets[0].canvas.skeleton=t.skeleton.clone()
+    if t.schema_version!=1 || !valid(doc) {alert("无效模板");return}
+    if leave(mut s) {open_doc(mut s,move doc,"","")}
+}
+// Use the same edge routing and palette as the editor. A second level
+// distinguishes underlines and branch direction without text in the card.
+fn template_mini(r:Rect,sk:str,palette_id:str,dark:bool) needs { Mac } {
+    let c=Canvas{skeleton:sk.clone(),palette:palette_id.clone()}
+    let m=map_ink(c,dark)
+    let group=family_index(sk)
+    let cx=r.x+r.w/2.0
+    let cy=r.y+r.h/2.0
+    let sign=if sk.starts_with("LogicLeft") || sk=="OrgUp" {-1.0f64}else{1.0f64}
+    if group==3 {
+        let vertical=sk=="TimelineVertical"
+        if vertical {segment(cx-16.0,cy-36.0,cx-16.0,cy+36.0,1.5,m.spine)}
+        else {segment(cx-72.0,cy,cx+72.0,cy,1.5,m.spine)}
+        for i in 0..4u64 {
+            let x=if vertical {cx-16.0}else{cx-40.0+36.0*i.to_f64()}
+            let y=if vertical {cy-16.0+16.0*i.to_f64()}else{cy}
+            let u=if vertical {x+40.0}else{x}
+            let v=if vertical {y}else if sk=="TimelineAlternating" && i%2==0 {y-24.0}else{y+24.0}
+            let b=m.branches[i]
+            segment(x,y,u,v,1.25,b.line)
+            Mac.box(x-3.0,y-3.0,6.0,6.0,3.0,b.line,0.0)
+            Mac.box(u-12.0,v-4.0,24.0,8.0,4.0,blend(b.fill,b.line,32),0.0)
+        }
+        Mac.box(if vertical {cx-30.0}else{cx-84.0},if vertical {cy-44.0}else{cy-7.0},28.0,14.0,7.0,m.root,0.0)
+        return
+    }
+    if group==1 {cx-=sign*52.0}
+    if group==2 {cy-=sign*24.0}
+    let root=Rect{x:cx-16.0,y:cy-8.0,w:32.0,h:16.0}
+    let capsule=sk=="MindMapClockwise" || sk=="OrgDownCurve"
+    for i in 0..4u64 {
+        let side=if group==0 && i<2 {-1.0f64}else{sign}
+        let u=cx+side*44.0
+        let v=cy+(if i%2==0 {-1.0}else{1.0})*(if sk=="MindMapCompact" {11.0}else{24.0})
+        if group==1 {u=cx+sign*68.0;v=cy-30.0+i.to_f64()*20.0}
+        if group==2 {u=cx-60.0+i.to_f64()*40.0;v=cy+sign*44.0}
+        let b=m.branches[if sk=="MindMapClockwise" {(i+2)%4}else{i}]
+        let box=Rect{x:u-12.0,y:v-5.0,w:24.0,h:10.0}
+        wire(root,box,group==2,side,c,b.line,1.5)
+        if group!=2 {
+            for offset in [-5.0f64,5.0f64] {
+                let leaf=Rect{x:u+side*32.0-9.0,y:v+offset-2.0,w:18.0,h:4.0}
+                wire(box,leaf,false,side,c,b.line,1.0)
+                if sk.contains("Underline") {segment(leaf.x,v+offset,leaf.x+leaf.w,v+offset,1.0,b.line)}
+                else {solid(leaf,2.0,blend(b.fill,b.line,56))}
+            }
+        }
+        solid(box,if capsule {5.0}else if group==2 {1.0}else{3.0},blend(b.fill,b.line,32))
+    }
+    solid(root,if capsule || sk=="MindMapStar" {8.0}else{4.0},m.root)
+}
+
+// Persist geometry only. Recent cards draw without reopening the user's files.
+@derive(std.Json, Copy)
+struct MiniNode {x:f64,y:f64,w:f64,h:f64,branch:u64,parent:u64}
+@derive(std.Json)
+struct Preview {palette:str,nodes:Vec<MiniNode> = []}
+fn preview(s:App) -> Preview {
+    let c=s.now.doc.sheets[s.now.page].canvas
+    let p=Preview{palette:if c.monochrome {"Ink"}else{c.palette.clone()}}
+    let b=s.map.bounds
+    let z=low(148.0/b.w,80.0/b.h)
+    for it in s.map.items {
+        if p.nodes.len()==128 {break}
+        let r=it.rect
+        p.nodes.push(MiniNode{x:(r.x+r.w/2.0-b.x-b.w/2.0)*z,y:(r.y+r.h/2.0-b.y-b.h/2.0)*z,w:r.w*z,h:r.h*z,branch:it.branch,parent:it.parent})
+    }
+    move p
+}
+fn recent_mini(v:Preview,cx:f64,cy:f64,p:Ink,dark:bool) needs { Mac } {
+    if v.nodes.is_empty() {
+        Mac.image("icons/kubai/list-tree.svg",cx-12.0,cy-12.0,24.0,24.0,p.dim,false)
+        return
+    }
+    let m=map_ink(Canvas{palette:v.palette.clone()},dark)
+    for a in v.nodes {
+        if a.parent>=v.nodes.len() {continue}
+        let b=v.nodes[a.parent]
+        let mx=cx+(a.x+b.x)/2.0
+        Mac.line(cx+a.x,cy+a.y,mx,cy+a.y,mx,cy+b.y,cx+b.x,cy+b.y,1.0,m.branches[a.branch%4].line,false)
+    }
+    for i in 0..v.nodes.len() {
+        let a=v.nodes[i]
+        let color=if i==0 {m.root}else{blend(m.branches[a.branch%4].fill,m.branches[a.branch%4].line,32)}
+        let w=high(2.0,a.w);let h=high(1.5,a.h)
+        Mac.box(cx+a.x-w/2.0,cy+a.y-h/2.0,w,h,low(4.0,h/3.0),color,0.0)
+    }
+}

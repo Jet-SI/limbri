@@ -1,0 +1,227 @@
+namespace limbri
+
+@derive(std.Json)
+struct Message { role:str="",content:str }
+@derive(std.Json)
+struct Request { model:str,messages:Vec<Message> }
+@derive(std.Json)
+struct Answer { choices:Vec<Choice> }
+@derive(std.Json)
+struct Choice { message:Message }
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Suggestion { title:str,children:Vec<Suggestion> = [] }
+
+fn ai_is_loopback(url:str) -> bool {
+    let u=url.trim()
+    u.starts_with("http://localhost/") || u.starts_with("http://localhost:") || u=="http://localhost" ||
+    u.starts_with("http://127.0.0.1/") || u.starts_with("http://127.0.0.1:") || u=="http://127.0.0.1" ||
+    u.starts_with("http://[::1]/") || u.starts_with("http://[::1]:") || u=="http://[::1]"
+}
+
+fn ai_endpoint_valid(url:str) -> bool {
+    let u=url.trim()
+    if u=="" || u.contains(" ") {return false}
+    u.starts_with("https://") || ai_is_loopback(u)
+}
+
+fn ai_endpoint_hint(url:str) -> str {
+    let u=url.trim()
+    if u=="" {"支持 OpenAI 兼容 /chat/completions 接口"}
+    else if ai_is_loopback(u) {"本地回环：允许 HTTP 与无密钥"}
+    else if u.starts_with("https://") && !u.contains(" ") {"远端 HTTPS：需在 macOS 钥匙串保存密钥"}
+    else {"远端服务仅允许 HTTPS，本地回环允许 HTTP"}
+}
+
+fn ai_ready(s:App) -> bool {
+    s.prefs.endpoint.trim()!="" && s.prefs.model.trim()!="" && ai_endpoint_valid(s.prefs.endpoint)
+}
+
+fn edit_ai_endpoint(mut s:App) needs { Mac } {
+    let .Some(url)=prompt("聊天接口完整地址（留空则关闭 AI）",s.prefs.endpoint) else {return}
+    let trimmed=url.trim()
+    if trimmed=="" {
+        s.prefs.endpoint="";s.prefs.model=""
+        prefs(mut s);return
+    }
+    if !ai_endpoint_valid(trimmed) {
+        alert("地址格式无效：远端仅允许 HTTPS，本地回环允许 HTTP")
+        return
+    }
+    if s.prefs.endpoint!=trimmed {
+        s.prefs.endpoint=trimmed;prefs(mut s)
+    }
+}
+
+fn edit_ai_model(mut s:App) needs { Mac } {
+    let .Some(model)=prompt("模型名称（如 gpt-4o-mini）",s.prefs.model) else {return}
+    let trimmed=model.trim()
+    if s.prefs.model!=trimmed {
+        s.prefs.model=trimmed;prefs(mut s)
+    }
+}
+
+fn edit_ai_key(mut s:App) needs { Mac } {
+    let ep=s.prefs.endpoint.trim()
+    if ep=="" || !ai_endpoint_valid(ep) {
+        alert("请先填写有效的接口地址")
+        return
+    }
+    if !Mac.key(ep) {alert("钥匙串未更新")}
+}
+
+fn clear_ai_config(mut s:App) needs { Mac } {
+    if s.token!=0 {let _=Mac.request("","");s.token=0}
+    s.prefs.endpoint="";s.prefs.model=""
+    prefs(mut s)
+}
+
+fn configure_ai(mut s:App) needs { Mac } {
+    let .Some(url)=prompt("聊天接口完整地址",s.prefs.endpoint) else {return}
+    let trimmed=url.trim()
+    if trimmed=="" {s.prefs.endpoint="";s.prefs.model="";return}
+    if !ai_endpoint_valid(trimmed) {alert("远端仅允许 HTTPS，本地回环允许 HTTP");return}
+    let .Some(model)=prompt("模型名称",s.prefs.model) else {return}
+    if !Mac.key(trimmed) {alert("钥匙串未更新");return}
+    s.prefs.endpoint=trimmed;s.prefs.model=model.trim()
+}
+
+fn ai_sidebar(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    let x=12.0
+    let w=high(40.0,s.left-24.0)
+    let y=104.0
+    if !ai_ready(s) {
+        let card=Rect{x,y,w,h:140.0}
+        solid(card,10.0,p.plate)
+        Mac.image("icons/kubai/diagram-flow-horizontal.svg",x+12.0,y+14.0,16.0,16.0,p.dim,false)
+        Mac.text("AI 助手默认关闭",x+34.0,y+12.0,w-46.0,20.0,13.0,p.fg,true,false)
+        Mac.text("配置自有模型接口后，可",x+12.0,y+40.0,w-24.0,18.0,12.0,p.dim,false,false)
+        Mac.text("扩展分支或生成新导图。",x+12.0,y+58.0,w-24.0,18.0,12.0,p.dim,false,false)
+        Mac.text("发送前均需确认，不上传文件。",x+12.0,y+78.0,w-24.0,18.0,11.0,p.dim,false,false)
+        let btn=Rect{x:x+12.0,y:y+100.0,w:w-24.0,h:32.0}
+        let bg=if s.hover=="extend:0" {p.selected}else{pref_control_bg(s.dark)}
+        solid(btn,8.0,bg)
+        label(btn,"前往 AI 设置",12.0,p.fg,true)
+        s.hits.push(Hit{key:"extend",arg:0,rect:btn})
+        return
+    }
+
+    if s.token!=0 {
+        let card=Rect{x,y,w,h:112.0}
+        solid(card,10.0,p.plate)
+        let title=if s.ai_new {"正在生成新导图…"}else{"正在扩展主题…"}
+        Mac.text(title,x+12.0,y+12.0,w-24.0,20.0,13.0,p.fg,true,false)
+        let target_label=if s.ai_new {s.prefs.model.clone()}else{"目标：${s.ai_title}"}
+        Mac.text(target_label,x+12.0,y+36.0,w-24.0,18.0,12.0,p.dim,false,false)
+        Mac.text("后台请求中，可随时取消",x+12.0,y+56.0,w-24.0,18.0,11.0,p.dim,false,false)
+        let cancel_r=Rect{x:x+12.0,y:y+76.0,w:w-24.0,h:28.0}
+        solid(cancel_r,8.0,if s.hover=="extend:0" {p.selected}else{pref_control_bg(s.dark)})
+        label(cancel_r,"取消生成",12.0,p.fg,true)
+        s.hits.push(Hit{key:"extend",arg:0,rect:cancel_r})
+        return
+    }
+
+    // 已配置且空闲：展示当前选中目标、扩展与生成入口以及设置入口
+    let card=Rect{x,y,w,h:84.0}
+    solid(card,10.0,p.plate)
+    Mac.text("当前主题",x+12.0,y+10.0,w-24.0,18.0,11.0,p.dim,true,false)
+    let k=index_of(s.map,selected(s))
+    let has_target=k<s.map.items.len() && s.now.selected.len()==1
+    let topic_title=if has_target {s.map.items[k].title.clone()}else{"请选择一个主题"}
+    Mac.text(topic_title,x+12.0,y+30.0,w-24.0,22.0,13.0,p.fg,true,false)
+    Mac.text("模型：${s.prefs.model}",x+12.0,y+56.0,w-24.0,18.0,11.0,p.dim,false,false)
+
+    let r1=Rect{x,y:y+96.0,w,h:32.0}
+    solid(r1,8.0,if has_target && s.hover=="extend:0" {p.selected}else if has_target {p.plate}else{pref_control_bg(s.dark)})
+    label(r1,"扩展选中主题",12.0,if has_target {p.fg}else{p.dim},has_target)
+    s.hits.push(Hit{key:if has_target {"extend"}else{"disabled"},arg:0,rect:r1})
+
+    let r2=Rect{x,y:y+136.0,w,h:32.0}
+    solid(r2,8.0,if s.hover=="generate:0" {p.selected}else{pref_control_bg(s.dark)})
+    label(r2,"文本生成新导图",12.0,p.fg,false)
+    s.hits.push(Hit{key:"generate",arg:0,rect:r2})
+
+    let r3=Rect{x,y:y+180.0,w,h:28.0}
+    if s.hover=="aiSettings:0" {solid(r3,8.0,p.selected)}
+    Mac.image("icons/kubai/palette.svg",x+10.0,r3.y+6.0,16.0,16.0,p.dim,false)
+    Mac.text("AI 接口设置…",x+32.0,r3.y,w-40.0,28.0,12.0,p.dim,false,false)
+    s.hits.push(Hit{key:"aiSettings",arg:0,rect:r3})
+
+    Mac.text("发送前均预览确认范围",x+4.0,y+220.0,w-8.0,18.0,11.0,p.dim,false,false)
+    Mac.text("不上传整份导图文件",x+4.0,y+238.0,w-8.0,18.0,11.0,p.dim,false,false)
+}
+
+fn run_ai(mut s:App,new_map:bool) needs { Mac } {
+    if s.token!=0 {let _=Mac.request("","");s.token=0;return}
+    if !ai_ready(s) {show_settings(mut s,3);return}
+    let k=if new_map {0u64}else{index_of(s.map,selected(s))}
+    if k>=s.map.items.len() || (!new_map && s.now.selected.len()!=1) {return}
+    let target_node=s.map.items[k]
+    let .Some(q)=prompt(if new_map {"根据文本生成导图"}else{"扩展主题 · ${target_node.title}"},"") else {return}
+    if q.trim()=="" || q.len>16000 {return}
+    let text=if new_map {q.clone()}else{"${target_node.title}\n$q"}
+    if Mac.ask("发送至 ${s.prefs.endpoint}",text,"生成|取消")!=0 {return}
+    let req=Request{model:s.prefs.model.clone(),messages:[
+        Message{role:"system",content:"仅输出 JSON，格式为 {\"title\":\"主题\",\"children\":[]}。子主题结构相同，最多三层，共不超过40个节点。"},
+        Message{role:"user",content:move text}]}
+    s.token=Mac.request(s.prefs.endpoint,std.json.encode(req))
+    if s.token==0 {alert("请检查 HTTPS 地址、模型和 API Key");return}
+    s.ai_page=s.now.doc.sheets[s.now.page].id.clone();s.ai_title=target_node.title.clone();s.ai_doc=s.now.doc.id.clone();s.ai_target=target_node.id.clone();s.ai_new=new_map
+}
+
+fn suggestion(x:Suggestion,depth:u64,mut count:u64) -> Option<Node> needs { Mac } {
+    count+=1
+    if depth>3 || count>40 || x.title.trim()=="" || x.title.len>300 {return .None}
+    let n=node(x.title.trim())
+    for c in x.children {
+        let .Some(child)=suggestion(c,depth+1,mut count) else {return .None}
+        n.children.push(child.clone())
+    }
+    .Some(move n)
+}
+
+fn apply_ai(mut s:App,token:u64) needs { Mac } {
+    if s.token!=token {return}
+    s.token=0
+    if s.home || s.now.doc.id!=s.ai_doc || s.editing!="" {return}
+    let answer=std.json.decode<Answer>(take_text(Mac.response())) ?? {alert("请求失败或响应过大");return}
+    if answer.choices.is_empty() {alert("没有生成结果");return}
+    let x=std.json.decode<Suggestion>(answer.choices[0].message.content) ?? {alert("生成结果格式无效");return}
+    let count=0u64
+    let .Some(n)=suggestion(x,0,mut count) else {alert("生成结果超出限制");return}
+    let page=s.now.page
+    let .Some(target)=lookup(s.now.doc.sheets[page].root,s.ai_target) else {return}
+    if s.now.doc.sheets[page].id!=s.ai_page || (!s.ai_new && target.title!=s.ai_title) {return}
+    if s.ai_new {
+        let text=""
+        outline(n,0,false,mut text)
+        if Mac.ask("预览",text,"应用|取消")!=0 {return}
+        if !leave(mut s) {return}
+        open_doc(mut s,document(n.clone()),"","");s.now.rev=1;s.serial=1;remember(s);return
+    }
+    if n.children.is_empty() {alert("没有生成可插入的分支");return}
+    let used:Vec<str> = []
+    for c in target.children {used.push(c.title.clone())}
+    let bits=0u64
+    let labels:Vec<str> = []
+    for i in 0..n.children.len() {
+        let c=n.children[i]
+        if !used.contains(c.title) {bits|=1u64<<i}
+        used.push(c.title.clone())
+        let ids:Set<str> = Set.new()
+        gather(c,mut ids)
+        labels.push("${safe_label(c.title)} · ${ids.len()}")
+    }
+    let chosen=Mac.checks(join(labels,"\n"),bits)
+    if chosen==0 {return}
+    let before=s.now.clone()
+    for i in 0..n.children.len() {
+        if (chosen & (1u64<<i))!=0 {
+            let child=n.children[i].clone()
+            if s.ai_target==s.now.doc.sheets[page].root.id {assign_branch(mut s.now.doc.sheets[page].root,mut child,"")}
+            let _=change(mut s.now.doc.sheets[page].root,s.ai_target,.Insert(move child,9999999))
+        }
+    }
+    commit(mut s,move before)
+}

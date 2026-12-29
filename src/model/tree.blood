@@ -1,0 +1,245 @@
+namespace limbri
+
+// UUID is the editing identity. Indices only live for the duration of a command.
+fn lookup(n:Node,id:str) -> Option<Node> {
+    if n.id==id {return .Some(n.clone())}
+    for c in n.children {
+        if lookup(c,id) is .Some(found) {return .Some(found.clone())}
+    }
+    for m in n.annotations {
+        if m.summary_topic is .Some(c) {
+            if lookup(c,id) is .Some(found) {return .Some(found.clone())}
+        }
+    }
+    .None
+}
+fn contains_node(n:Node,id:str) -> bool {
+    if n.id==id {return true}
+    for c in n.children {if contains_node(c,id) {return true}}
+    false
+}
+fn location(n:Node,id:str) -> (str,u64) {
+    for i in 0..n.children.len() {
+        if n.children[i].id==id {return (n.id.clone(),i)}
+        let pos=location(n.children[i],id)
+        if pos.0!="" {return move pos}
+    }
+    for m in n.annotations {
+        if m.summary_topic is .Some(c) {
+            let pos=location(c,id)
+            if pos.0!="" {return move pos}
+        }
+    }
+    ("",0)
+}
+enum Change {
+    Title(str), Toggle, Insert(Node,u64), Drop(u64), Info(Details),
+    Rate(u64,u64,u8), Unfold
+}
+fn change(mut n:Node,id:str,op:Change) -> bool {
+    if n.id==id {
+        match op {
+            .Title(t) => n.title=t.clone(),
+            .Info(info) => n.details=info.clone(),
+            .Toggle => {if n.children.is_empty() {return false}; n.collapsed=!n.collapsed},
+            .Unfold => n.collapsed=false,
+            .Insert(c,i) => {
+                if i>=n.children.len() {n.children.push(c.clone())}
+                else {n.children.insert(i,c.clone()) ?? return false}
+                n.collapsed=false
+            },
+            .Drop(i) => {if n.children.try_remove(i) is .None {return false}; if n.children.is_empty() {n.collapsed=false}},
+            .Rate(p,i,v) => n.ratings[p][i]=v
+        }
+        return true
+    }
+    for c in mut n.children {if change(mut c,id,op) {return true}}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(sub) {
+            let c=sub.clone()
+            if change(mut c,id,op) {
+                m.label=c.title.clone()
+                m.summary_topic=.Some(move c)
+                return true
+            }
+        }
+    }
+    false
+}
+fn detach(mut root:Node,id:str) -> bool {
+    let pos=location(root,id)
+    if pos.0!="" {return change(mut root,pos.0,.Drop(pos.1))}
+    for i in 0..root.annotations.len() {
+        if root.annotations[i].summary_topic is .Some(n) {
+            if n.id==id {let _=root.annotations.try_remove(i);return true}
+        }
+    }
+    false
+}
+fn gather(n:Node,mut ids:Set<str>) {
+    let _=ids.insert(n.id.clone())
+    for c in n.children {gather(c,mut ids)}
+}
+fn prune(mut root:Node) {
+    if root.annotations.is_empty() {return}
+    while true {
+        let ids:Set<str> = Set.new()
+        gather(root,mut ids)
+        for m in root.annotations {if m.summary_topic is .Some(c) {gather(c,mut ids)}}
+        for m in mut root.annotations {m.members.retain { k => ids.contains(k) }}
+        let before=root.annotations.len()
+        root.annotations.retain { m => !m.members.is_empty() && (m.kind!="relation" || m.members.len()==2) }
+        if before==root.annotations.len() {return}
+    }
+}
+// Old documents can omit both attributes. Freeze their displayed order before
+// changing root children so neighbouring branches stay put and keep their ink.
+fn pin_branches(mut root:Node) {
+    let count=root.children.len()
+    for i in 0..count {
+        if root.children[i].branch_side is .None {
+            root.children[i].branch_side=.Some(if i<count/2 {"Left"}else{"Right"})
+        }
+        if root.children[i].branch_color is .None {root.children[i].branch_color=.Some(i)}
+    }
+}
+fn assign_branch(mut root:Node,mut child:Node,beside:str) {
+    pin_branches(mut root)
+    let left=0u64
+    let side=""
+    let used:Set<u64> = Set.new()
+    for c in root.children {
+        let current=c.branch_side ?? "Right"
+        if current=="Left" {left+=1}
+        if c.id==beside {side=current.clone()}
+        if c.branch_color is .Some(color) {let _=used.insert(color)}
+    }
+    if side=="" {side=if left*2>root.children.len() {"Right"}else{"Left"}}
+    child.branch_side=.Some(move side)
+    if child.branch_color is .Some(previous) && !used.contains(previous) {return}
+    let color=0u64
+    while used.contains(color) {color+=1}
+    child.branch_color=.Some(color)
+}
+fn place(mut root:Node,id:str,target:str,where_to:u64) -> bool {
+    if id==root.id || id==target {return false}
+    let .Some(branch)=lookup(root,id) else {return false}
+    if contains_node(branch,target) || location(root,id).0=="" {return false}
+    if lookup(root,target) is .None || (where_to!=0 && location(root,target).0=="") {return false}
+    let original=location(root,id)
+    let dest=location(root,target)
+    if where_to!=0 && original.0==dest.0 &&
+        ((where_to==1 && original.1+1==dest.1) || (where_to==2 && original.1==dest.1+1)) {return false}
+    if original.0==root.id {pin_branches(mut root)}
+    let moved=if original.0==root.id {root.children[original.1].clone()}else{branch.clone()}
+    if !detach(mut root,id) {return false}
+    if where_to==0 {
+        if target==root.id {assign_branch(mut root,mut moved,"")}
+        return change(mut root,target,.Insert(move moved,9999999))
+    }
+    let pos=location(root,target)
+    if pos.0==root.id {assign_branch(mut root,mut moved,target)}
+    change(mut root,pos.0,.Insert(move moved,pos.1+where_to-1))
+}
+fn rekey(mut n:Node,mut ids:Map<str,str>) needs { Mac } {
+    let fresh=uid()
+    let _=ids.insert(n.id.clone(),fresh.clone())
+    n.id=move fresh
+    for c in mut n.children {rekey(mut c,mut ids)}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(t) {
+            let child=t.clone()
+            rekey(mut child,mut ids)
+            m.summary_topic=.Some(move child)
+        }
+    }
+}
+fn duplicate(n:Node) -> Node needs { Mac } {
+    let c=n.clone()
+    let ids:Map<str,str> = Map.new()
+    rekey(mut c,mut ids)
+    for m in mut c.annotations {
+        for id in mut m.members {id=ids.get(id) ?? ""}
+    }
+    prune(mut c)
+    move c
+}
+fn groups(n:Node,selected:Vec<str>,mut out:Vec<Vec<str>>) {
+    let run:Vec<str> = []
+    for c in n.children {
+        if selected.contains(c.id) {run.push(c.id.clone())}
+        else if !run.is_empty() {out.push(move run);run=[]}
+        groups(c,selected,mut out)
+    }
+    if !run.is_empty() {out.push(move run)}
+}
+fn annotate(mut root:Node,selected:Vec<str>,kind:str) -> bool needs { Mac } {
+    if kind=="relation" {
+        if selected.len()!=2 || selected[0]==selected[1] {return false}
+        root.annotations.push(Mark {kind:"relation",members:selected.clone(),label:""})
+        return true
+    }
+    let runs:Vec<Vec<str>> = []
+    groups(root,selected,mut runs)
+    if runs.is_empty() {return false}
+    for run in runs {
+        let m=Mark {kind:kind.clone(),members:run.clone(),label:""}
+        if kind=="summary" {m.label="概要";m.summary_topic=.Some(node("概要"))}
+        root.annotations.push(move m)
+    }
+    true
+}
+fn points(n:Node,c:Compare) -> u64 {
+    let p=if c.profile=="General" {0u64}else{1u64}
+    let score=0u64
+    for i in 0..3u64 {
+        let v=n.ratings[p][i]
+        if v==0 {return 0}
+        score+=v.to_u64()*c.weights[i].to_u64()
+    }
+    score
+}
+fn winner(n:Node) -> str {
+    let .Some(c)=n.comparison else {return ""}
+    leading(n,c)
+}
+fn leading(n:Node,c:Compare) -> str {
+    if n.children.len()<2 {return ""}
+    let best=0u64
+    let id=""
+    for child in n.children {
+        let score=points(child,c)
+        if score==0 {return ""}
+        if score>best {best=score;id=child.id.clone()}
+        else if score==best {id=""}
+    }
+    move id
+}
+fn outline(n:Node,level:u64,markdown:bool,mut text:str) {
+    for _i in 0..level {text.push("  ")}
+    if markdown {text.push("- ")}
+    text.push(n.title)
+    text.push("\n")
+    for c in n.children {outline(c,level+1,markdown,mut text)}
+}
+fn has_folds(n:Node) -> bool {
+    if n.collapsed {return true}
+    for c in n.children {if has_folds(c) {return true}}
+    false
+}
+fn expand_all(mut n:Node) {
+    n.collapsed=false
+    for c in mut n.children {expand_all(mut c)}
+}
+
+fn copy_branch(root:Node,n:Node) -> Node {
+    if n.id==root.id {return n.clone()}
+    let branch=n.clone()
+    let inside:Set<str> = Set.new()
+    gather(n,mut inside)
+    for m in root.annotations {
+        let keep=for id in m.members {if !inside.contains(id) {break false}}else{true}
+        if keep {branch.annotations.push(m.clone())}
+    }
+    move branch
+}

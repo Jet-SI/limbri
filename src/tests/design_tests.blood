@@ -1,0 +1,60 @@
+namespace limbri
+
+test "appearance follows the paper and preserves local fills" {
+    let app=colors(true)
+    assert app.bg==0x141416 && app.active==0x36363c && app.fg==0xf2f2f5
+    assert colors(false).card==0xf6f6f8 && colors(false).dim==0x66666e
+    for i in 0..8u64 {
+        let c=Canvas{palette:palette(i)}
+        let light=map_ink(c,false)
+        let dark=map_ink(c,true)
+        assert light.paper!=dark.paper && dark.title==light.root
+        assert light.branches.len()==4 && dark.branches[0].text!=light.branches[0].text
+        c.background="White"
+        let literal=map_ink(c,true)
+        assert literal.paper==0xffffff && literal.root==light.root
+        assert literal.branches[1].fill==light.branches[1].fill
+    }
+    let ocean=map_ink(Canvas{palette:"Ocean"},false)
+    assert ocean.paper==0xf7fbff && ocean.root==0x162d4c && ocean.branches[0].line==0x3b78c2
+}
+test "long titles retain joined emoji, newlines and the final suffix" {
+    assert file_label("计划👩🏽‍💻-2026-v2.limbri",true)=="计划👩🏽‍💻-2026-v2"
+    assert file_label("计划.limbri",false)=="计划.limbri"
+    assert file_label(".limbri",true)==".limbri"
+    assert file_label("计划.limbri-旧稿",true)=="计划.limbri-旧稿"
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let title=""
+        for i in 0..64u64 {title.push("枝间👩🏽‍💻年度报告 $i · ")}
+        title.push("最终版")
+        let l=layout(sheet("主图",node(title)))
+        let lines=l.items[0].lines
+        assert lines.len()>16 && join(lines,"")==title
+        for line in lines {
+            if line.contains("👩") {assert line.contains("👩🏽‍💻")}
+            assert !line.starts_with("🏽") && !line.starts_with("‍") && !line.starts_with("💻")
+        }
+        let hard=layout(sheet("主图",node("第一行\n第二行")))
+        assert hard.items[0].lines.len()==2 && hard.items[0].lines[1]=="第二行"
+    }
+}
+test "a quick pointer sweep does not start a chain of icon animations" {
+    provide { Mac } {
+        let s=App{now:Snapshot{doc:document(node("根")),page:0,selected:[],rev:0},prefs:Prefs{},folder:""}
+        let hit=Hit{key:"testIcon",icon:true,rect:Rect{x:0.0,y:0.0,w:32.0,h:32.0}}
+        s.motion.now=1000;start_hover(mut s,hit)
+        assert frame_delay(s.motion)==90
+        s.motion.now=1020;clear_hover(mut s)
+        assert frame_delay(s.motion)==0
+        start_hover(mut s,hit)
+        assert frame_delay(s.motion)==90
+        s.motion.now=1120;clear_hover(mut s)
+        start_hover(mut s,hit)
+        assert frame_delay(s.motion)==45
+        clear_hover(mut s);s.motion.now=1521;start_hover(mut s,hit)
+        assert frame_delay(s.motion)==90
+        s.motion.reduced=true;s.motion.now=1612
+        assert frame_delay(s.motion)==0
+    }
+}

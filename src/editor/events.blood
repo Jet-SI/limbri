@@ -1,0 +1,287 @@
+namespace limbri
+
+fn menus() needs { Mac } {
+    Mac.menu(0,"Limbri","",0,0)
+    Mac.menu(0,"设置…",",",43,1)
+    Mac.menu(0,"退出 Limbri","q",12,1)
+    Mac.menu(1,"文件","",0,0)
+    Mac.menu(1,"新建","n",45,1)
+    Mac.menu(1,"打开…","o",31,1)
+    Mac.menu(1,"打开最近文件…","",206,0)
+    Mac.menu(1,"恢复未保存的导图…","",207,0)
+    Mac.menu(1,"打开模板…","",208,0)
+    Mac.menu(1,"打开示例导图","",201,0)
+    Mac.menu(1,"导入导图…","",202,0)
+    Mac.menu(1,"保存","s",1,1)
+    Mac.menu(1,"另存为…","s",1,3)
+    Mac.menu(1,"历史版本…","",203,0)
+    Mac.menu(1,"分享…","",204,0)
+    Mac.menu(1,"返回主页","",205,0)
+    Mac.menu(1,"关闭窗口","w",13,1)
+    Mac.menu(2,"编辑","",0,0)
+    Mac.menu(2,"撤销","z",6,1);Mac.menu(2,"重做","z",6,3)
+    Mac.menu(2,"剪切","x",7,1);Mac.menu(2,"复制","c",8,1)
+    Mac.menu(2,"粘贴","v",9,1);Mac.menu(2,"全选","a",0,1)
+    Mac.menu(2,"查找","f",3,1)
+    Mac.menu(2,"下一个","g",5,1)
+    Mac.menu(2,"上一个","g",5,3)
+    Mac.menu(2,"主题详情…","k",40,1)
+    Mac.menu(3,"视图","",0,0)
+    Mac.menu(3,"大纲","1",18,1);Mac.menu(3,"属性","2",19,1)
+    Mac.menu(3,"适应画布","0",29,3);Mac.menu(3,"专注模式","f",3,3)
+}
+fn keyboard(mut s:App,k:u64,mods:u64) needs { Mac } {
+    let shift=(mods&2)!=0
+    if k==53 && s.home && s.search!="" {action(mut s,"clearSearch",0);return}
+    if k==53 && s.connecting {s.connecting=false;s.hint="";return}
+    if s.find.active {
+        if k==53 {end_find(mut s,true);return}
+        if k==36 || k==76 || (k==5 && (mods&1)!=0) {next_match(mut s,shift);return}
+        if (mods&1)==0 && k<200 {return}
+    }
+    if (mods&1)!=0 {
+        let key=match k {
+            40=>"details",45=>if shift {"newSheet"}else{"new"},31=>"open",43=>"settings",
+            1=>if shift {"saveAs"}else{"save"},6=>if shift {"redo"}else{"undo"},
+            0=>"all",7=>"cut",8=>"copy",9=>"paste",12|13=>"quit",18=>"left",19=>"right",
+            24|69=>"plusZoom",27|78=>"minus",29=>if shift {"fit"}else{"actual"},
+            3=>if shift {"focus"}else{"search"},15=>if shift {"relation"}else{""},
+            11=>if shift {"boundary"}else{""},_=>""
+        }
+        action(mut s,key,0);return
+    }
+    if k==53 {
+        if s.focus {action(mut s,"focus",0)}
+        s.drag="";s.connecting=false;s.mark=0;s.highlight=""
+        if s.now.selected.len()>1 {s.now.selected=[selected(s)]}
+        return
+    }
+    if k>=123 && k<=126 && !s.home {navigate(mut s,k);return}
+    let key=match k {
+        201=>"example",202=>"import",203=>"versions",204=>"share",205=>"home",206=>"recents",207=>"recover",208=>"templateFile",
+        48=>"child",36|76=>"sibling",120=>"rename",51|117=>"delete",_=>""
+    }
+    if key!="" {action(mut s,key,0)}
+}
+fn hit_test(s:App,x:f64,y:f64) -> Option<Hit> {
+    for j in 0..s.hits.len() {
+        let h=s.hits[s.hits.len()-1-j]
+        if !h.rect.rounded_has(x,y,h.radius) {continue}
+        if s.home && y<96.0 && (h.key=="recent"||h.key=="template"||h.key=="star"||h.key=="new") {continue}
+        if h.key=="jump" && y<96.0 {continue}
+        if h.inspector || h.key=="inspect" {
+            let r=inspector_rect(s)
+            if y<r.y+56.0 || !r.rounded_has(x,y,corners()) {continue}
+        }
+        let topic=match h.key {
+            "node" | "fold" | "mark" | "tagChip" | "add" | "first" | "last" | "bend"=>true,
+            _=>false
+        }
+        if topic && !on_canvas(s,x,y) {continue}
+        return .Some(h.clone())
+    }
+    .None
+}
+fn context(mut s:App) needs { Mac } {
+    let root=s.now.doc.sheets[s.now.page].root.id
+    let single=s.now.selected.len()==1
+    let has_root=s.now.selected.contains(root)
+    let names:Vec<str> = []
+    let keys:Vec<str> = []
+    if single {
+        names.push("子主题");keys.push("child")
+        if !has_root {names.push("同级主题");keys.push("sibling")}
+        names.push("改名");keys.push("rename")
+        names.push("复制");keys.push("copy")
+        if !has_root {names.push("剪切");keys.push("cut")}
+        names.push("粘贴");keys.push("paste")
+    }
+    names.push("样式");keys.push("styles")
+    if s.now.selected.len()<=2 {names.push("关联线");keys.push("relation")}
+    if !has_root {names.push("概要");keys.push("summary");names.push("外框");keys.push("boundary")}
+    names.push("标签…");keys.push("tags")
+    if single {
+        names.push("主题详情…");keys.push("details")
+        names.push("分享分支…");keys.push("branchShare")
+    }
+    if !single || !has_root {names.push("删除");keys.push("delete")}
+    let k=choose(s,join(names,"|"))
+    if k==0 || k>keys.len() {return}
+    if keys[k-1]=="branchShare" {share(mut s,true)}
+    else {action(mut s,keys[k-1],0)}
+}
+fn down(mut s:App,e:Input) needs { Mac } {
+    s.start_x=e.x;s.start_y=e.y;s.origin=s.cam;s.drag="";s.hint=""
+    let add=(e.mods&1)!=0
+    if s.find.active {
+        if hit_test(s,e.x,e.y) is .Some(hit) && (hit.key=="scope" || hit.key=="back" || hit.key=="next" || hit.key=="dismiss" || hit.key=="tray") {
+            if hit.key!="tray" {action(mut s,hit.key,0)}
+            return
+        }
+        end_find(mut s,false)
+    }
+    if s.connecting && e.kind==10 {s.connecting=false;return}
+    if hit_test(s,e.x,e.y) is .Some(h) {
+        if s.connecting && (h.key=="node" || h.key=="jump" || h.key=="tagChip") {
+            let id=s.map.items[h.arg].id.clone()
+            if s.now.selected.is_empty() {
+                select_item(mut s,h.arg,Selection{reveal:h.key=="jump"})
+                s.connecting=true
+            }else{
+                s.connecting=false
+                if id!=selected(s) {s.now.selected.push(move id);mark(mut s,"relation")}
+            }
+            return
+        }
+        if h.key!="relation" {s.connecting=false}
+        if h.key=="filename" {Mac.window(3,"");return}
+        if h.key=="tray" || h.key=="disabled" {return}
+        if h.key=="tagChip" {select_item(mut s,h.arg,Selection{});tag_menu(mut s);return}
+        if h.key=="node" || h.key=="jump" {
+            let id=s.map.items[h.arg].id.clone()
+            if !(e.kind==10 && s.now.selected.contains(id)) {select_item(mut s,h.arg,Selection{add,reveal:h.key=="jump"})}
+            if e.kind==10 {context(mut s);return}
+            if e.count==2 {rename(mut s,false);return}
+            if !add && h.key=="node" && s.map.items[h.arg].parent!=h.arg {s.drag="node";s.source=move id}
+        }else if h.key=="sheet" && e.kind==10 {sheet_menu(mut s,h.arg)}
+        else if h.key=="resizeLeft" || h.key=="resizeRight" {
+            let left=h.key=="resizeLeft"
+            if e.count==2 {resize_panel(mut s,left,if left {216.0}else{240.0})}
+            else{
+                s.drag=h.key.clone()
+                // Keep the grab point anywhere within the gutter, even after collapse.
+                s.start_x=if left {e.x-s.left}else{e.x+s.right}
+            }
+        }else if h.key=="first" || h.key=="last" || h.key=="bend" {s.drag=h.key.clone()}
+        else if h.key=="mark" {
+            action(mut s,h.key,h.arg)
+            let m=s.now.doc.sheets[s.now.page].root.annotations[h.arg]
+            let empty_label=m.kind=="boundary" && m.label=="" && h.rect.h==24.0 && h.rect.w>8.0
+            if e.count==2 || (empty_label && e.kind!=10) {rename(mut s,false)}
+            else if e.kind==10 {
+                let k=choose(s,if m.kind=="relation" {"编辑标题|删除|反转方向"}else{"编辑标题|删除"})
+                if k==1 {inspect(mut s,0)}
+                if k==2 {erase(mut s)}
+                if k==3 {stroke_action(mut s,"reverse",0)}
+            }
+        }else if e.kind!=10 {action(mut s,h.key,h.arg)}
+        return
+    }
+    if s.connecting {s.connecting=false;return}
+    if e.y<42.0 {Mac.window(3,"");return}
+    if s.home || !on_canvas(s,e.x,e.y) {return}
+    if (e.mods&4)!=0 {s.drag="pan"}
+    else {s.drag="marquee";s.now.selected.clear();s.mark=0}
+}
+fn drag(mut s:App,e:Input) needs { Mac } {
+    let dx=e.x-s.start_x
+    let dy=e.y-s.start_y
+    match s.drag {
+        "first" | "last" | "bend"=>drag_mark(mut s,e),
+        "pan"=>{s.cam.x=s.origin.x+dx;s.cam.y=s.origin.y+dy},
+        "resizeLeft"=>resize_panel(mut s,true,dx),
+        "resizeRight"=>resize_panel(mut s,false,-dx),
+        "marquee"=>{
+            let a=canvas_rect(s)
+            s.px=high(a.x,low(e.x,a.x+a.w))
+            s.py=high(a.y,low(e.y,a.y+a.h))
+            let r=span(s.px,s.py,s.start_x,s.start_y)
+            s.now.selected.clear()
+            for it in s.map.items {if r.crosses(s.cam.project(it.rect)) {s.now.selected.push(it.id.clone())}}
+            if e.kind==4 && !s.now.selected.is_empty() && s.panel!=2 {s.panel=0;s.inspector_scroll=0.0}
+        },
+        "node"=>{
+            if e.kind==4 && drop_at(s,e.x,e.y) is .Some(dest) {
+                let target=s.map.items[dest.index].id.clone()
+                let before=s.now.clone()
+                if place(mut s.now.doc.sheets[s.now.page].root,s.source,target,dest.slot) {commit(mut s,move before)}
+                else {s.now=move before}
+            }
+        },
+        _=>{}
+    }
+    if e.kind==4 {s.drag=""}
+}
+fn scroll(mut s:App,e:Input) needs { Mac } {
+    if s.home {
+        s.home_scroll=high(0.0,low(home_limit(s),s.home_scroll-e.dy))
+    }else if !s.focus && s.tabs.limit>0.0 && s.tabs.track.grow(4.0).has(e.x,e.y) {
+        let delta=if norm(e.dx)>norm(e.dy) {e.dx}else{e.dy}
+        s.tabs.offset=high(0.0,low(s.tabs.limit,s.tabs.offset-delta))
+    }else if !s.focus && e.x<s.left {
+        s.outline_scroll=high(0.0,low(s.map.items.len().to_f64()*32.0+112.0-s.h,s.outline_scroll-e.dy))
+    }else if !s.focus && s.right>0.0 && inspector_rect(s).rounded_has(e.x,e.y,corners()) {
+        s.inspector_scroll=high(0.0,low(s.inspector_limit,s.inspector_scroll-e.dy))
+    }
+    else if !on_canvas(s,e.x,e.y) {return}
+    else if (e.mods&1)!=0 {s.cam.zoom(e.x,e.y,high(low(0.5,s.cam.z),s.cam.z+e.dy*0.008))}
+    else {s.cam.x+=e.dx;s.cam.y+=e.dy}
+}
+fn event(mut s:App,e:Input) -> bool needs { Mac } {
+    if e.kind==21 {clear_hover(mut s);return true}
+    if e.kind==20 {return true}
+    if e.kind!=11 && e.kind!=4 {
+        clear_hover(mut s)
+        if e.kind==1 || e.kind==17 {s.motion.left=0;s.motion.right=0;s.motion.fold=0}
+    }
+    if e.w!=s.w || e.h!=s.h {
+        let old=canvas_rect(s)
+        s.inspector_scroll=low(s.inspector_scroll,high(0.0,s.inspector_limit+s.h-e.h))
+        s.w=e.w;s.h=e.h
+        constrain_panels(mut s)
+        shift_camera(mut s,old)
+    }
+    s.dark=e.dark==1
+    if s.picker.open {
+        if e.kind==2 || e.kind==10 {
+            if hit_test(s,e.x,e.y) is .Some(h) && e.kind==2 {tag_action(mut s,h.key,h.arg)}
+            else {close_tags(mut s)}
+            return true
+        }
+        if e.kind==5 {s.picker.offset-=e.dy;return true}
+        if e.kind==18 {tag_action(mut s,"addTags",0);return true}
+        if e.kind==6 || e.kind==14 {
+            if e.kind==6 && e.key==53 {close_tags(mut s)}
+            return true
+        }
+        if e.kind!=1 && e.kind!=3 && e.kind!=4 && e.kind!=11 {close_tags(mut s)}
+    }
+    if s.settings && (e.kind==12 || e.kind==13) {Mac.settings(false);s.settings=false}
+    if s.settings {
+        if e.kind==9 || e.kind==15 || (e.kind==6 && e.key==12 && e.mods==1) {
+            Mac.settings(false);s.settings=false
+        }else{settings_event(mut s,e);return true}
+    }
+    if e.kind==2 || e.kind==3 || e.kind==10 || e.kind==11 {s.px=e.x;s.py=e.y}
+    match e.kind {
+        2|10=>down(mut s,e),
+        3|4=>{if s.drag=="" {return false};drag(mut s,e)},
+        5=>if s.editing=="" {scroll(mut s,e)},
+        6=>keyboard(mut s,e.key,e.mods),
+        7|8=>{
+            let text=take_text(Mac.edited())
+            let again=s.pending && e.kind==7 && e.key!=0 && primary(s) is .Some(n) && text==n.title
+            finish(mut s,text,e.kind==7)
+            if again {keyboard(mut s,e.key,0)}
+        },
+        19=>if s.find.active {
+            s.search=take_text(Mac.query(2,"",0.0,0.0,0.0))
+            let all=s.find.all
+            begin_find(mut s,all)
+        },
+        14=>{if !s.home && !s.find.active && s.now.selected.len()==1 {rename(mut s,false);Mac.type_char()}},
+        9=>action(mut s,"quit",0),
+        11=>{
+            let old=s.hover.clone()
+            if hit_test(s,e.x,e.y) is .Some(h) {start_hover(mut s,h)}else{clear_hover(mut s)}
+            return s.connecting || old!=s.hover
+        },
+        12=>apply_ai(mut s,e.key),
+        15=>load_file(mut s,take_text(Mac.document())),
+        13=>alert("恢复副本写入失败，请及时保存"),
+        17=>{s.drag="";s.connecting=false;s.hover="";s.hint=""},
+        _=>{}
+    }
+    constrain_panels(mut s)
+    !s.quit
+}

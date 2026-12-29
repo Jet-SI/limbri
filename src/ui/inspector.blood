@@ -1,0 +1,263 @@
+namespace limbri
+
+fn inspector_title(r:Rect,t:str,p:Ink) needs { Mac } {
+    Mac.text(t,r.x,r.y,r.w,24.0,13.0,p.fg,true,false)
+}
+fn group_label(r:Rect,y:f64,t:str,p:Ink) needs { Mac } {
+    Mac.text(t,r.x,y,r.w,20.0,12.0,p.dim,true,false)
+}
+fn control_label(r:Rect,y:f64,t:str,p:Ink) needs { Mac } {
+    Mac.text(t,r.x,y,40.0,32.0,13.0,p.fg,false,false)
+}
+fn choice_index(key:str,value:str) -> u64 {
+    let options=style_choices(key)
+    for i in 0..options.len() {if options[i]==value {return i}}
+    options.len()
+}
+fn segments(mut s:App,r:Rect,y:f64,name:str,key:str,options:Vec<str>,current:u64) needs { Mac } {
+    let p=colors(s.dark)
+    let offset=if name=="" {0.0f64}else{44.0f64}
+    if name!="" {control_label(r,y,name,p)}
+    let x=r.x+offset
+    let width=(r.w-offset-8.0)/options.len().to_f64()
+    Mac.box(x,y,r.w-offset,32.0,16.0,p.control,0.0)
+    for i in 0..options.len() {
+        let t=Rect{x:x+4.0+i.to_f64()*width,y:y+4.0,w:width,h:24.0}
+        let active=i==current
+        if active {solid(t,12.0,p.active)}
+        else if s.hover=="$key:$i" {solid(t,12.0,p.selected)}
+        let ink=if active {p.fg}else{p.dim}
+        if key=="shape" && i>0 {
+            let radius=if i==1 {3.0f64}else if i==2 {0.0f64}else{6.0f64}
+            Mac.box(t.x+(width-20.0)/2.0,y+10.0,20.0,12.0,radius,ink,1.5)
+        }else{
+            let size=if key=="scale" && i==2 {14.0f64}else if key=="scale" && i==0 {11.0f64}else{12.0f64}
+            label(t,options[i],size,ink,if key=="weight" {i==2}else{active})
+        }
+        s.hits.push(Hit{key:key.clone(),arg:i,rect:Rect{x:t.x,y,w:width,h:32.0},hint:if key=="shape" {options[i].clone()}else{""}})
+    }
+}
+fn color_row(mut s:App,r:Rect,y:f64,fill:str,key:str,row:u64) needs { Mac } {
+    let p=colors(s.dark)
+    let rule=key=="tagRule"
+    let inset=if rule {0.0f64}else{40.0f64}
+    if !rule {control_label(r,y,if key=="fill" {"填充"}else{"颜色"},p)}
+    let values=style_choices("fill")
+    let width=(r.w-inset)/values.len().to_f64()
+    for i in 0..values.len() {
+        let x=r.x+inset+i.to_f64()*width
+        let arg=row*values.len()+i
+        let cx=x+width/2.0
+        let chosen=values[i]==fill
+        if chosen || s.hover=="$key:$arg" {
+            Mac.box(cx-11.0,y+5.0,22.0,22.0,11.0,if chosen {p.fg}else{p.dim},1.5)
+        }
+        if i==0 {
+            Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,p.plate,0.0)
+            Mac.text(if rule {"无"}else{"A"},cx-8.0,y,16.0,32.0,11.0,p.fg,true,true)
+        }else{
+            Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,topic_fill(values[i]),0.0)
+            if s.dark && i==1 {Mac.box(cx-8.0,y+8.0,16.0,16.0,8.0,p.dim,1.0)}
+        }
+        s.hits.push(Hit{key:key.clone(),arg,hint:if rule && i==0 {"移除配色"}else{inspector_value(values[i])},rect:Rect{x,y,w:width,h:32.0}})
+    }
+}
+fn reset_control(mut s:App,r:Rect,y:f64,key:str,title:str,enabled:bool) needs { Mac } {
+    let p=colors(s.dark)
+    let box=Rect{x:r.x,y,w:r.w,h:32.0}
+    if enabled && s.hover=="$key:0" {solid(box,8.0,p.selected)}
+    label(box,title,12.0,if enabled {p.fg}else{p.dim},false)
+    if enabled {s.hits.push(Hit{key:key.clone(),rect:box})}
+}
+fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
+    let p=colors(s.dark)
+    let count=s.now.selected.len()
+    let k=index_of(s.map,selected(s))
+    if k>=s.map.items.len() {return r.y}
+    let item=s.map.items[k]
+    let st=selected_style(s)
+    inspector_title(r,if count==1 {item.title.clone()}else{"已选 $count 个主题"},p)
+    let y=r.y+40.0
+    group_label(r,y,"外观",p)
+    segments(mut s,r,y+24.0,"形状","shape",["自动","圆角","矩形","胶囊"],choice_index("shape",st.shape))
+    color_row(mut s,r,y+64.0,st.fill,"fill",0)
+    y+=120.0
+    group_label(r,y,"文本",p)
+    segments(mut s,r,y+24.0,"字号","scale",["小","标准","大"],choice_index("scale",st.scale))
+    segments(mut s,r,y+64.0,"字重","weight",["自动","常规","粗体"],choice_index("weight",st.weight))
+    y+=120.0
+    if count==1 {
+        group_label(r,y,"内容",p)
+        y+=24.0
+        let labels:Vec<str> = ["备注","链接","标签","图片"]
+        let values:Vec<str> = [if item.note {"已添加"}else{""},if item.link {"已添加"}else{""},
+            if item.tag_list.is_empty() {""}else{"${item.tag_list.len()}"},if item.image is .Some(_) {"已添加"}else{""}]
+        Mac.box(r.x,y,r.w,144.0,12.0,p.plate,0.0)
+        for i in 0..4u64 {
+            let box=Rect{x:r.x,y,w:r.w,h:36.0}
+            if s.hover=="inspect:${i+4}" {solid(box,8.0,p.selected)}
+            Mac.text(labels[i],box.x+12.0,y,56.0,36.0,13.0,p.fg,false,false)
+            if values[i]!="" {Mac.text(values[i],box.x+r.w-80.0,y,48.0,36.0,12.0,p.dim,false,true)}
+            Mac.image(if values[i]=="" {"icons/kubai/plus.svg"}else{"icons/kubai/pencil-line.svg"},box.x+r.w-28.0,y+10.0,16.0,16.0,p.dim,false)
+            s.hits.push(Hit{key:"inspect",arg:i+4,rect:box})
+            y+=36.0
+        }
+        y+=16.0
+    }
+    reset_control(mut s,r,y,"resetTopic","还原主题样式",!style_default(st))
+    y+32.0
+}
+
+// Small structural previews use the same line routing as the document.
+fn skeleton_sample(r:Rect,id:u64,p:Ink) needs { Mac } {
+    let sk=skeleton(id)
+    let group=family_index(sk)
+    let c=Canvas{skeleton:sk.clone()}
+    let cx=r.x+r.w/2.0;let cy=r.y+r.h/2.0
+    let reverse=sk.starts_with("LogicLeft") || sk=="OrgUp"
+    let direction=if reverse {-1.0f64}else{1.0f64}
+    if group==3 {
+        let vertical=id==17
+        if vertical {segment(cx,cy-14.0,cx,cy+14.0,1.0,p.dim)}
+        else {segment(cx-32.0,cy,cx+32.0,cy,1.0,p.dim)}
+        for i in 0..4u64 {
+            let side=if id==16 && i%2==0 {-1.0f64}else{1.0f64}
+            let x=if vertical {cx}else{cx-27.0+18.0*i.to_f64()}
+            let y=if vertical {cy-12.0+8.0*i.to_f64()}else{cy}
+            Mac.box(x-2.0,y-2.0,4.0,4.0,2.0,p.fg,0.0)
+            Mac.box(if vertical {x+6.0}else{x-6.0},if vertical {y-2.0}else{y+side*8.0-2.0},12.0,4.0,2.0,p.dim,0.0)
+        }
+        return
+    }
+    if group==1 {cx-=direction*20.0}
+    if group==2 {cy-=direction*10.0}
+    let root=Rect{x:cx-9.0,y:cy-4.0,w:18.0,h:8.0}
+    for i in 0..4u64 {
+        let side=if group==0 && i<2 {-1.0f64}else{direction}
+        let x=cx+side*26.0
+        let y=cy+(if i%2==0 {-1.0}else{1.0})*(if id==3 {6.0}else{11.0})
+        if group==1 {x=cx+direction*40.0;y=cy-12.0+8.0*i.to_f64()}
+        if group==2 {x=cx-24.0+16.0*i.to_f64();y=cy+direction*20.0}
+        let b=Rect{x:x-6.0,y:y-2.5,w:12.0,h:5.0}
+        let color=if id==1 {branch_ink("Limbri",if i==0 {3u64}else if i==1 {2u64}else{i-2})}else{p.dim}
+        wire(root,b,group==2,side,c,color,1.0)
+        if sk.contains("Underline") {segment(b.x,y,b.x+b.w,y,1.0,color)}
+        else {solid(b,2.0,color)}
+    }
+    solid(root,3.0,p.fg)
+}
+fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
+    let p=colors(s.dark)
+    let sh=s.now.doc.sheets[s.now.page]
+    let c=sh.canvas
+    let group=if s.layout_group<4 {s.layout_group}else{family_index(c.skeleton)}
+    let y=r.y
+    inspector_title(r,"结构",p)
+    segments(mut s,r,y+32.0,"","layoutGroup",["导图","逻辑","组织","时间轴"],group)
+    let start=if group==3 {15u64}else{group*6}
+    let count=if group<2 {6u64}else{3u64}
+    let w=(r.w-8.0)/2.0
+    y+=72.0
+    for i in 0..count {
+        let j=i+start
+        let t=Rect{x:r.x+(i%2).to_f64()*(w+8.0),y:y+(i/2).to_f64()*64.0,w,h:56.0}
+        let active=c.skeleton==skeleton(j)
+        solid(t,8.0,if s.hover=="layoutPreset:$j" {p.selected}else{p.plate})
+        if active {Mac.box(t.x,t.y,w,t.h,8.0,p.fg,1.5)}
+        skeleton_sample(Rect{x:t.x,y:t.y+4.0,w,h:28.0},j,p)
+        Mac.text(skeleton_name(j),t.x+4.0,t.y+32.0,w-8.0,20.0,11.0,if active {p.fg}else{p.dim},active,true)
+        s.hits.push(Hit{key:"layoutPreset",arg:j,rect:t})
+    }
+    y+=((count+1)/2).to_f64()*64.0+12.0
+    let pal=if c.monochrome {"Ink"}else{c.palette.clone()}
+    Mac.text("配色",r.x,y,64.0,24.0,13.0,p.fg,true,false)
+    let width=(r.w-12.0)/4.0
+    for j in 0..8u64 {
+        let t=Rect{x:r.x+(j%4).to_f64()*(width+4.0),y:y+32.0+(j/4).to_f64()*36.0,w:width,h:32.0}
+        let active=pal==palette(j)
+        solid(t,8.0,if s.hover=="palettePreset:$j" {p.selected}else{p.plate})
+        if active {
+            Mac.box(t.x,t.y,t.w,t.h,8.0,p.fg,1.5)
+            Mac.text(palette_name(j),r.x+r.w-56.0,y,56.0,24.0,12.0,p.dim,false,true)
+        }
+        let sw=low(14.0,(width-12.0)/4.0)
+        Mac.round_clip(t.x+width/2.0-sw*2.0,t.y+10.0,sw*4.0,12.0,6.0)
+        for k in 0..4u64 {
+            let color=if j==1 {if k==0 {0x333438u32}else if k==1 {0x636468u32}else if k==2 {0x909397u32}else{0xbec1c5u32}}else{branch_ink(palette(j),k)}
+            Mac.box(t.x+width/2.0+sw*(k.to_f64()-2.0),t.y+10.0,sw+0.5,12.0,0.0,color,0.0)
+        }
+        Mac.clip(0.0,0.0,0.0,0.0)
+        s.hits.push(Hit{key:"palettePreset",arg:j,rect:t,hint:palette_name(j)})
+    }
+    y+=120.0
+    segments(mut s,r,y,"背景","paper",["跟随","白色","暖纸","浅灰"],choice_index("paper",c.background))
+    segments(mut s,r,y+40.0,"间距","spacing",["舒展","紧凑"],if c.compact {1}else{0})
+    segments(mut s,r,y+80.0,"线型","edgeStyle",["骨架","直线"],if c.straight {1}else{0})
+    segments(mut s,r,y+120.0,"线宽","edgeWidth",["标准","纤细"],if c.thin {1}else{0})
+    y+=172.0
+    let box=Rect{x:r.x,y,w:r.w,h:32.0}
+    if s.hover=="inspect:6" {solid(box,8.0,p.selected)}
+    Mac.text("标签配色",r.x,y,100.0,32.0,13.0,p.fg,true,false)
+    Mac.image("icons/kubai/plus.svg",r.x+r.w-24.0,y+8.0,16.0,16.0,p.fg,false)
+    s.hits.push(Hit{key:"inspect",arg:6,rect:box,hint:"添加标签配色"})
+    let rules=visible_rules(s)
+    y+=36.0
+    if rules.is_empty() {Mac.text("选中带标签的主题设置配色",r.x,y,r.w,20.0,12.0,p.dim,false,false);y+=24.0}
+    for j in 0..rules.len() {
+        if y+56.0>=64.0 && y<s.h {
+            let tag=rules[j]
+            Mac.text("#$tag",r.x,y,r.w,20.0,12.0,p.dim,false,false)
+            color_row(mut s,r,y+20.0,sh.root.tag_colors.get(tag) ?? "Auto","tagRule",j)
+        }
+        y+=60.0
+    }
+    y+=16.0
+    control_label(r,y,"模板",p)
+    for i in 0..2u64 {
+        let t=Rect{x:r.x+r.w-68.0+i.to_f64()*36.0,y,w:32.0,h:32.0}
+        if s.hover=="inspect:${i+7}" {solid(t,8.0,p.selected)}
+        Mac.image(if i==0 {"icons/kubai/import.svg"}else{"icons/kubai/export.svg"},t.x+8.0,y+8.0,16.0,16.0,p.fg,false)
+        s.hits.push(Hit{key:"inspect",arg:i+7,rect:t,hint:if i==0 {"导入模板"}else{"导出模板"}})
+    }
+    reset_control(mut s,r,y+48.0,"resetCanvas","还原画布设置",!canvas_default(c))
+    y+80.0
+}
+
+fn object_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
+    if s.panel==2 {return compare_controls(mut s,r)}
+    let root=s.now.doc.sheets[s.now.page].root
+    if s.mark==0 || s.mark>root.annotations.len() {return r.y}
+    let mark=root.annotations[s.mark-1]
+    let st=if mark.style is .Some(v) {v.clone()}else{Stroke{}}
+    let p=colors(s.dark)
+    let relation=mark.kind=="relation"
+    inspector_title(r,if relation {"关联线"}else if mark.kind=="boundary" {"外框"}else{"概要"},p)
+    let y=r.y+36.0
+    let title=Rect{x:r.x,y,w:r.w,h:32.0}
+    solid(title,8.0,if s.hover=="inspect:0" {p.selected}else{p.plate})
+    Mac.text(if mark.label=="" {"添加标题"}else{mark.label.clone()},r.x+12.0,y,r.w-44.0,32.0,13.0,if mark.label=="" {p.dim}else{p.fg},false,false)
+    Mac.image("icons/kubai/pencil-line.svg",r.x+r.w-28.0,y+8.0,16.0,16.0,p.dim,false)
+    s.hits.push(Hit{key:"inspect",arg:0,rect:title})
+    y+=56.0
+    color_row(mut s,r,y,st.color ?? "Auto","strokeColor",0)
+    segments(mut s,r,y+40.0,"线型","strokeDash",["实线","虚线"],if st.dashed {1}else{0})
+    segments(mut s,r,y+80.0,"线宽","strokeWidth",["标准","加粗"],if st.thick {1}else{0})
+    y+=136.0
+    if relation {
+        segments(mut s,r,y,"箭头","arrows",["终点","双向","无"],if st.arrows=="end" {0}else if st.arrows=="both" {1}else{2})
+        reset_control(mut s,r,y+40.0,"reverse","反转方向",true)
+        reset_control(mut s,r,y+76.0,"unbend","重置弯曲",st.bend!=0)
+        y+=132.0
+    }
+    reset_control(mut s,r,y,"delete","删除标注",true)
+    y+32.0
+}
+fn inspector_value(v:str) -> str {
+    match v {
+        "Rounded"=>"圆角","Rectangle"=>"矩形","Capsule"=>"胶囊",
+        "Graphite"=>"石墨","Mint"=>"薄荷","Peach"=>"蜜桃","Blue"=>"蓝","Violet"=>"紫罗兰",
+        "Normal"=>"标准","Small"=>"小","Large"=>"大","Regular"=>"常规","Bold"=>"加粗",
+        "White"=>"白色","Paper"=>"暖纸","Gray"=>"灰色",
+        "both"=>"双向","end"=>"单向","none"=>"无",_=>"自动"
+    }
+}

@@ -1,0 +1,129 @@
+namespace limbri
+
+@derive(std.Json)
+struct Relationship { end1Id:str="",end2Id:str="",title:str="" }
+@derive(std.Json)
+struct XmPage {title:str="画布",rootTopic:XmTopic,relationships:Vec<Relationship> = []}
+@derive(std.Json)
+struct XmText {content:str=""}
+@derive(std.Json)
+struct XmNote {plain:XmText=XmText{}}
+@derive(std.Json)
+struct XmImage {src:str=""}
+@derive(std.Json)
+struct XmRange {range:str="",title:str="",topicId:str=""}
+@derive(std.Json)
+struct XmTopic {
+    id:str="",title:str="",branch:str="",href:str="",labels:Vec<str> = [],
+    structureClass:str="",notes:XmNote=XmNote{},image:XmImage=XmImage{},
+    boundaries:Vec<XmRange> = [],summaries:Vec<XmRange> = [],
+    @std.Json(raw:true) children:str="{}"
+}
+@derive(std.Json)
+struct XmChildren {detached:Vec<IgnoredTopic> = [],attached:Vec<XmTopic> = [], summary:Vec<XmTopic> = []}
+@derive(std.Json)
+struct IgnoredTopic {title:str=""}
+struct Conversion {
+    skipped_images:u64=0, skipped_marks:u64=0, floating:u64=0,
+    path:str, ids:Map<str,str> = Map.new(),marks:Vec<Mark> = [],size:u64=0, count:u64=0,images:u64=0
+}
+fn members(n:Node,r:str) -> Vec<str> {
+    if !r.starts_with("(") || !r.ends_with(")") || r.len<5 {return []}
+    let interior=r[1..r.len-1].clone();let parts=interior.split(",")
+    if parts.len()!=2 {return []}
+    let start=std.num.parse_u64(parts[0].trim()) ?? return []
+    let end=std.num.parse_u64(parts[1].trim()) ?? return []
+    if start>end || end>=n.children.len() {return []}
+    let ids:Vec<str> = []
+    for i in start..=end {ids.push(n.children[i].id.clone())}
+    move ids
+}
+fn safe_label(t:str) -> str {
+    let text=""
+    let i=0u64
+    for c in t.chars() {
+        if c>=32 && (c<127 || c>159) {text.push(std.text.from_scalar(c));i+=1}
+        if i==80 {break}
+    }
+    move text
+}
+fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac } {
+    ctx.count+=1
+    if depth>60 || ctx.count>20000 {return .None}
+    let n=node(if t.title.trim()=="" {"未命名主题"}else{t.title.clone()})
+    if t.id!="" {ctx.ids.insert(t.id.clone(),n.id.clone())}
+    n.collapsed=t.branch=="folded"
+    n.details.tags=t.labels.clone()
+    n.details.note=t.notes.plain.content.clone()
+    if t.href.starts_with("https://") || t.href.starts_with("http://") {n.details.link=t.href.clone()}
+    if t.image.src!="" {ctx.skipped_images+=1}
+    if t.image.src!="" && ctx.size<32000000 && ctx.images<128 {
+        let key=t.image.src.replace("xap:","").replace("xmind:","")
+        while key.starts_with("/") {key=key[1..key.len].clone()}
+        if key.starts_with("resources/") && !key.contains("..") && !key.contains("\\") {
+            ctx.images+=1
+            let data=take_text(Mac.zip(ctx.path,key,true))
+            if data!="" {ctx.skipped_images-=1;ctx.size+=data.len;n.details.image=.Some(move data)}
+        }
+    }
+    let group=std.json.decode<XmChildren>(t.children) ?? return .None
+    ctx.floating+=group.detached.len()
+    ctx.skipped_marks+=t.boundaries.len()+t.summaries.len()
+    for c in group.attached {
+        let .Some(child)=xm_node(c,depth+1,mut ctx) else {return .None}
+        n.children.push(child.clone())
+    }
+    for b in t.boundaries {
+        let ids=members(n,b.range)
+        if !ids.is_empty() {ctx.skipped_marks-=1;ctx.marks.push(Mark{kind:"boundary",members:move ids,label:safe_label(b.title)})}
+    }
+    for b in t.summaries {
+        let ids=members(n,b.range)
+        if ids.is_empty() {continue}
+        for sub in group.summary {
+            if sub.id!=b.topicId {continue}
+            let .Some(child)=xm_node(sub,depth+1,mut ctx) else {return .None}
+            ctx.skipped_marks-=1
+            ctx.marks.push(Mark{kind:"summary",members:ids.clone(),label:safe_label(child.title),summary_topic:.Some(child.clone())})
+            break
+        }
+    }
+    .Some(move n)
+}
+fn xmind(file:str) -> Option<Doc> needs { Mac } {
+    let report=""
+    xmind_report(file,mut report)
+}
+fn xmind_report(file:str,mut report:str) -> Option<Doc> needs { Mac } {
+    let manifest=take_text(Mac.zip(file,"manifest.json",false))
+    if manifest.contains("encryption") || take_text(Mac.zip(file,"manifest.xml",false)).contains("encryption") {return .None}
+    let text=take_text(Mac.zip(file,"content.json",false))
+    let pages=std.json.decode<Vec<XmPage>>(text) ?? return .None
+    let d=Doc{id:uid(),schema_version:1,sheets:[]}
+    let ctx=Conversion{path:file.clone()}
+    for page in pages {
+        ctx.ids=Map.new()
+        ctx.floating=0;ctx.skipped_marks=page.relationships.len();ctx.skipped_images=0
+        let old_count=ctx.count
+        let .Some(n)=xm_node(page.rootTopic,1,mut ctx) else {return .None}
+        let sh=sheet(if page.title=="" {"画布 ${d.sheets.len()+1}"}else{page.title.clone()},n.clone())
+        for rel in page.relationships {
+            let a=ctx.ids.get(rel.end1Id) ?? continue
+            let b=ctx.ids.get(rel.end2Id) ?? continue
+            if a!=b {ctx.skipped_marks-=1;ctx.marks.push(Mark{kind:"relation",members:[a.clone(),b.clone()],label:safe_label(rel.title)})}
+        }
+        report.push("${sh.title} · ${ctx.count-old_count} 个主题 · ${ctx.marks.len()} 个标注\n")
+        if ctx.floating+ctx.skipped_marks+ctx.skipped_images>0 {
+            report.push("跳过自由主题 ${ctx.floating}、标注 ${ctx.skipped_marks}、图片 ${ctx.skipped_images}\n")
+        }
+        sh.root.annotations=move ctx.marks
+        ctx.marks=[]
+        let kind=page.rootTopic.structureClass
+        if kind.contains("logic.right") {sh.canvas.skeleton="LogicRight"}
+        if kind.contains("logic.left") {sh.canvas.skeleton="LogicLeft"}
+        if kind.contains("org-chart") {sh.canvas.skeleton="OrgDown"}
+        if kind.contains("timeline") {sh.canvas.skeleton="TimelineHorizontal"}
+        d.sheets.push(move sh)
+    }
+    .Some(move d)
+}

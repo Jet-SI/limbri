@@ -1,0 +1,113 @@
+namespace limbri
+
+fn versions(mut s:App) needs { Mac } {
+    let key=s.prefs.archives.get(s.path) ?? {alert("没有历史版本");return}
+    let text=take_text(Mac.list(s.folder,"v-$key-"))
+    if text=="" {alert("没有历史版本");return}
+    let files:Vec<str> = []
+    let labels:Vec<str> = []
+    for row in text.split("\n") {
+        let parts=row.split("\t")
+        if parts.len()>=2 {files.push(parts[0].clone());labels.push(parts[1].clone())}
+        if files.len()==20 {break}
+    }
+    let k=choose(s,join(labels,"|"))
+    if k==0 || k>files.len() {return}
+    let .Some(doc)=decode(take_text(Mac.read("${s.folder}/${files[k-1]}"))) else {alert("备份无效");return}
+    let before=s.now.clone()
+    s.now.doc=doc.clone();s.now.page=0;reset_selection(mut s)
+    commit(mut s,move before);refresh(mut s,true)
+}
+@derive(std.Json)
+struct Line {depth:u64,title:str,note:str="",link:str=""}
+fn markdown(text:str) -> Vec<Line> {
+    let out:Vec<Line> = []
+    let heading=0u64
+    for line in text.split("\n") {
+        let title=line.trim()
+        if title=="" {continue}
+        let n=0u64
+        while n<title.len && title.byte(n)==35 {n+=1}
+        let depth=1u64
+        if n>0 {
+            heading=n;depth=n
+            title=title[n..title.len].trim()
+        }else if title.starts_with("- ") || title.starts_with("* ") || title.starts_with("+ ") {
+            let indent=0u64
+            while indent<line.len && (line.byte(indent)==32||line.byte(indent)==9) {indent+=1}
+            depth=heading+1+indent/2
+            title=title[2..title.len].trim()
+        }else{depth=heading+1}
+        if depth>60 || out.len()>20000 {return []}
+        if title!="" {out.push(Line{depth,title:move title})}
+    }
+    move out
+}
+fn read_level(rows:Vec<Line>,mut pos:u64) -> Node needs { Mac } {
+    let d=rows[pos].depth
+    let n=node(rows[pos].title)
+    n.details.note=rows[pos].note.clone();n.details.link=rows[pos].link.clone()
+    pos+=1
+    while pos<rows.len() && rows[pos].depth>d {n.children.push(read_level(rows,mut pos))}
+    move n
+}
+fn from_lines(rows:Vec<Line>) -> Option<Doc> needs { Mac } {
+    if rows.is_empty() {return .None}
+    let i=0u64
+    let root=node("导入导图")
+    while i<rows.len() {root.children.push(read_level(rows,mut i))}
+    if root.children.len()==1 {return .Some(document(root.children[0].clone()))}
+    .Some(document(move root))
+}
+fn import_file(mut s:App) needs { Mac } {
+    let f=take_text(Mac.choose(false,"xmind|md|opml",""))
+    if f=="" {return}
+    let report=""
+    let imported=if f.ends_with(".xmind") {xmind_report(f,mut report)}
+    else if f.ends_with(".opml") {from_lines(std.json.decode<Vec<Line>>(take_text(Mac.xml(take_text(Mac.read(f))))) ?? [])}
+    else {from_lines(markdown(take_text(Mac.read(f))))}
+    let .Some(d)=imported else {alert("格式无效或文件超出限制");return}
+    if !valid(d) {alert("无法导入");return}
+    if report=="" {for sh in d.sheets {
+        let ids:Set<str> = Set.new()
+        gather(sh.root,mut ids)
+        report.push("${sh.title} · ${ids.len()} 个主题 · ${sh.root.annotations.len()} 个标注\n")
+    }}
+    if f.ends_with(".xmind") {report.push("评论、原样式和部分资源可能被忽略。")}
+    if Mac.ask("导入 ${d.sheets.len()} 张画布",report,"导入|取消")!=0 || !leave(mut s) {return}
+    open_doc(mut s,d.clone(),"","")
+    s.now.rev=1;s.serial=1;remember(s)
+}
+fn share(mut s:App,branch:bool) needs { Mac } {
+    let kind=choose(s,"复制 Markdown|复制文本|导出 Markdown|导出 PNG|导出 PDF|复制图片|导出 SVG")
+    if kind==0 {return}
+    let sh=s.now.doc.sheets[s.now.page].clone()
+    if branch {let .Some(n)=primary(s) else {return};sh.root=copy_branch(sh.root,n)}
+    if kind<=3 {
+        let text=""
+        outline(sh.root,0,kind!=2,mut text)
+        if kind<3 {Mac.clipboard(text);return}
+        let f=take_text(Mac.choose(true,"md","导图.md"))
+        if f!="" && !Mac.write(f,text,true) {alert("导出失败")}
+        return
+    }
+    let ext=if kind==5 {"pdf"}else if kind==7 {"svg"}else{"png"}
+    let f=if kind==6 {""}else{take_text(Mac.choose(true,ext,"导图.$ext"))}
+    if f=="" && kind!=6 {return}
+    if has_folds(sh.root) {
+        let k=choose(s,"保持折叠|全部展开")
+        if k==0 {return}
+        if k==2 {expand_all(mut sh.root)}
+    }
+    let temp=App{now:Snapshot{doc:Doc{id:uid(),sheets:[sh.clone()],schema_version:1},page:0,selected:[],rev:0},folder:"",prefs:Prefs{},left:0.0}
+    temp.map=layout(sh)
+    let margin=if sh.root.annotations.is_empty() {32.0f64}else{180.0f64}
+    let bounds=temp.map.bounds.grow(margin)
+    let z=if kind==5 || kind==7 {1.0f64}else{2.0f64}
+    while (bounds.w*bounds.h*z*z>30000000.0 || high(bounds.w,bounds.h)*z>14000.0) && z>0.05 {z*=0.8}
+    temp.w=bounds.w*z;temp.h=bounds.h*z;temp.cam=Camera{x: -bounds.x*z,y: -bounds.y*z,z}
+    Mac.begin()
+    if kind==7 {Mac.svg(temp.w,temp.h)}
+    canvas(mut temp,true)
+    if !Mac.render(f,temp.w,temp.h) {alert("导出失败，请尝试导出分支")}
+}

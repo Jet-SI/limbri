@@ -1,0 +1,91 @@
+#!/bin/bash
+# Private, pinned toolchain, no changes to the login shell or global install.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SDK="$ROOT/target/blood-sdk"
+BLOOD="$SDK/checked/blood"
+VERSION=0.0.26
+ASSET_ID=960371957
+ARCHIVE_BYTES=139697893
+SHA256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+
+download_sdk() {
+    local release="https://github.com/anomalyco/blood/releases/download/v$VERSION"
+    local api="https://api.github.com/repos/anomalyco/blood/releases/assets/$ASSET_ID"
+    local options=(-fSL --proto '=https' --connect-timeout 12 --speed-limit 128 --speed-time 60 --continue-at -)
+    if [ -t 2 ]; then options+=(--progress-bar); else options+=(--silent); fi
+    echo "Downloading Blood $VERSION from GitHub…" >&2
+    if curl "${options[@]}" "$release/blood-$VERSION-macos-arm64.tar.gz" -o "$1"; then
+        return 0
+    fi
+    # Restart curl so every retry resumes at the latest byte, even on macOS.
+    local attempt
+    for attempt in 1 2 3; do
+        echo "Retrying the same release via the GitHub API ($attempt/3)…" >&2
+        if curl "${options[@]}" -H 'Accept: application/octet-stream' "$api" -o "$1"; then
+            return 0
+        fi
+        if [ "$attempt" -lt 3 ]; then sleep "$attempt"; fi
+    done
+    return 1
+}
+
+cleanup() {
+    if [[ "$downloading" == yes && -s "$stage/sdk.tgz" ]]; then
+        mv "$stage/sdk.tgz" "$partial"
+    fi
+    rm -rf "$stage"
+}
+
+if [ "$(uname -sm)" != "Darwin arm64" ]; then
+    echo "Limbri requires Apple Silicon and macOS 15 or later." >&2
+    exit 1
+fi
+if [ ! -x "$BLOOD" ]; then
+    mkdir -p "$SDK"
+    stage="$(mktemp -d "$SDK/install.XXXXXX")"
+    partial="$SDK/blood-$VERSION-macos-arm64.tar.gz.part"
+    downloading=no
+    trap cleanup EXIT
+    if [ -n "${LIMBRI_BLOOD_ARCHIVE:-}" ]; then
+        cp "$LIMBRI_BLOOD_ARCHIVE" "$stage/sdk.tgz"
+    else
+        downloading=yes
+        if [[ -f "$partial" && ! -L "$partial" && -s "$partial" ]]; then
+            mv "$partial" "$stage/sdk.tgz"
+            echo "Resuming the previous download…" >&2
+        fi
+        if [[ ! -f "$stage/sdk.tgz" || $(stat -f%z "$stage/sdk.tgz") -lt $ARCHIVE_BYTES ]] && ! download_sdk "$stage/sdk.tgz"; then
+            echo "Download failed. Retry or set LIMBRI_BLOOD_ARCHIVE to a local blood-$VERSION-macos-arm64.tar.gz." >&2
+            exit 1
+        fi
+        downloading=no
+    fi
+    (cd "$stage"; echo "$SHA256  sdk.tgz" | shasum -a 256 -c -)
+    mkdir "$stage/checked"
+    tar -xzf "$stage/sdk.tgz" -C "$stage/checked"
+    test -x "$stage/checked/blood"
+    if [[ -e "$SDK/checked" ]]; then echo "Incomplete SDK at $SDK/checked" >&2; exit 1; fi
+    mv "$stage/checked" "$SDK/"
+    rm -f "$partial"
+    rm -f "$stage/sdk.tgz"
+    rmdir "$stage"
+    trap - EXIT
+fi
+CALLER="$PWD"
+cd "$ROOT/src"
+case "${1:-run}" in
+    run)
+        if [ "$#" -gt 0 ]; then shift; fi
+        "$BLOOD" build -o "$ROOT/target/limbri-blood"
+        cd "$CALLER"
+        exec "$ROOT/target/limbri-blood" "$@"
+        ;;
+    verify)
+        "$BLOOD" check
+        "$BLOOD" test
+        "$BLOOD" build -o "$ROOT/target/limbri-blood"
+        "$ROOT/target/limbri-blood" --smoke
+        ;;
+    *) exec "$BLOOD" "$@" ;;
+esac

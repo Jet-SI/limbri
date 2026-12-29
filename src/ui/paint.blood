@@ -1,0 +1,125 @@
+namespace limbri
+
+fn custom_fill(f:str,base:u32) -> u32 {
+    match f {"Graphite"=>0x62646a,"Violet"=>0x8c74cb,"Mint"=>0x48a58e,"Peach"=>0xe79557,"Blue"=>0x538acf,_=>base}
+}
+// Swatches use stronger tints so they stay distinct at 16 points.
+fn topic_fill(f:str) -> u32 {
+    match f {"Graphite"=>0x242427,"Violet"=>0xc8bff1,"Mint"=>0x94d6c4,"Peach"=>0xf8c697,"Blue"=>0xaccaf3,_=>0xffffff}
+}
+fn solid(r:Rect,radius:f64,color:u32) needs { Mac } {Mac.box(r.x,r.y,r.w,r.h,radius,color,0.0)}
+fn label(r:Rect,t:str,size:f64,c:u32,bold:bool) needs { Mac } {
+    Mac.text(t,r.x,r.y,r.w,r.h,size,c,bold,true)
+}
+fn button(mut s:App,key:str,arg:u64,r:Rect,t:str,active:bool) needs { Mac } {
+    let ink=colors(s.dark)
+    if active || (s.hover=="$key:$arg") {solid(r,8.0,ink.selected)}
+    label(r,t,13.0,ink.fg,active)
+    s.hits.push(Hit{key:key.clone(),arg,rect:r})
+}
+fn tool(mut s:App,x:f64,y:f64,key:str,icon:str,hint:str,enabled:bool) needs { Mac } {
+    let ink=colors(s.dark)
+    let r=Rect{x,y,w:32.0,h:32.0}
+    let bump=0.0f64
+    if enabled && s.hover=="$key:0" && s.motion.now>=s.motion.hover_due {
+        solid(r,12.0,ink.selected)
+        let t=progress(s.motion.now,s.motion.hover_due,180)
+        if !s.motion.reduced {bump=4.0*t*(1.0-t)}
+    }
+    Mac.image("icons/kubai/$icon.svg",x+8.0-bump,y+8.0-bump,16.0+2.0*bump,16.0+2.0*bump,if enabled {ink.fg}else{ink.dim|0x73000000},false)
+    s.hits.push(Hit{key:if enabled {key.clone()}else{"disabled"},rect:r,radius:12.0,hint:hint.clone(),icon:true})
+}
+fn path_name(path:str) -> str {
+    let parts=path.split("/")
+    parts[parts.len()-1].clone()
+}
+// Give dates and version numbers priority over a redundant file extension.
+fn file_label(name:str,compact:bool) -> str {
+    if compact && name.len>7 && name.ends_with(".limbri") {return name[0..name.len-7].clone()}
+    name.clone()
+}
+fn home(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    Mac.box(0.0,0.0,s.w,s.h,0.0,p.bg,0.0)
+    Mac.box(0.0,0.0,208.0,s.h,0.0,p.side,0.0)
+    Mac.image("brand/limbri.png",20.0,52.0,92.0,46.0,p.fg,false)
+    let nav:Vec<str> = ["最近","收藏","模板","打开文件","导入导图","设置"]
+    let icons:Vec<str> = ["list-tree","focus","layers","layers-plus","import","palette"]
+    for i in 0..6u64 {
+        let y=if i==5 {s.h-48.0}else{120.0+36.0*i.to_f64()}
+        let r=Rect{x:12.0,y,w:184.0,h:32.0}
+        let active=s.section==i
+        let hovered=s.hover=="nav:$i"
+        if active {solid(r,8.0,p.selected)}
+        else if hovered {solid(r,8.0,p.control)}
+        let ink=if active || hovered {p.fg}else{p.dim}
+        Mac.image("icons/kubai/${icons[i]}.svg",24.0,y+8.0,16.0,16.0,ink,false)
+        Mac.text(nav[i],48.0,y,140.0,32.0,13.0,ink,active,false)
+        s.hits.push(Hit{key:"nav",arg:i,rect:r,radius:8.0})
+    }
+    Mac.text(nav[s.section],232.0,48.0,104.0,32.0,20.0,p.fg,true,false)
+    home_search_pill(mut s,p)
+    tool(mut s,s.w-64.0,48.0,"search","search","搜索",true)
+    if s.section<2 {
+        tool(mut s,s.w-104.0,48.0,"grid",if s.prefs.grid {"list"}else{"layout-grid"},"切换视图",true)
+        tool(mut s,s.w-144.0,48.0,"sort","arrow-down-a-z","切换排序",true)
+    }
+    let cols=high(2.0,(s.w-256.0)/216.0).to_u64()
+    let grid=s.prefs.grid || s.section==2
+    let tw=if grid {(s.w-256.0-16.0*(cols-1).to_f64())/cols.to_f64()}else{s.w-256.0}
+    let th=if grid {160.0f64}else{44.0f64}
+    let step=if grid {176.0f64}else{48.0f64}
+    let items=home_items(s)
+    s.home_scroll=high(0.0,low(home_scroll_limit(s,items.len()),s.home_scroll))
+    Mac.clip(208.0,96.0,s.w-208.0,s.h-96.0)
+    for pos in 0..items.len() {
+        let item=items[pos]
+        let key=item.key.clone()
+        let i=item.arg
+        let title=item.title.clone()
+        let x=if grid {232.0+(pos%cols).to_f64()*(tw+16.0)}else{232.0}
+        let y=104.0+(if grid {pos/cols}else{pos}).to_f64()*step-s.home_scroll
+        if y+th<96.0 || y>s.h {continue}
+        let r=Rect{x,y,w:tw,h:th}
+        let radius=if grid {16.0f64}else{8.0f64}
+        solid(r,radius,if s.hover=="$key:$i" {p.selected}else{p.card})
+        if grid {
+            let pr=Rect{x:x+8.0,y:y+8.0,w:tw-16.0,h:108.0}
+            solid(pr,8.0,p.plate)
+            Mac.round_clip(pr.x,pr.y,pr.w,pr.h,8.0)
+            let cx=pr.x+pr.w/2.0
+            let cy=pr.y+pr.h/2.0
+            if key=="new" {Mac.image("icons/kubai/plus.svg",cx-14.0,cy-14.0,28.0,28.0,p.dim,false)}
+            else if key=="recent" {
+                let v=s.prefs.previews.get(item.path) ?? Preview{palette:"Limbri"}
+                recent_mini(v,cx,cy,p,s.dark)
+            }
+            else {
+                let bundled=s.section==2 && i<s.templates.len()
+                let sk=if bundled {s.templates[i].skeleton.clone()}else if s.section==2 {skeleton(i-s.templates.len())}else{s.prefs.skeleton.clone()}
+                let pal=if bundled {s.templates[i].palette.clone()}else{s.prefs.palette.clone()}
+                template_mini(pr,sk,pal,s.dark)
+            }
+            Mac.clip(0.0,0.0,0.0,0.0)
+            let text_w=if key=="recent" {tw-56.0}else{tw-24.0}
+            let hint=if Mac.measure(title,13.0,true)>text_w {title.clone()}else{""}
+            Mac.caption(file_label(title,key=="recent" && hint!=""),x+12.0,y+116.0,text_w,44.0,13.0,p.fg,true,false)
+            s.hits.push(Hit{key:key.clone(),arg:i,rect:r,radius:16.0,hint})
+            if key=="recent" {button(mut s,"star",i,Rect{x:x+tw-40.0,y:y+122.0,w:32.0,h:32.0},if s.prefs.favorites.contains(item.path) {"★"}else{"☆"},false)}
+        }else{
+            Mac.image(if key=="new" {"icons/kubai/plus.svg"}else{"icons/kubai/list-tree.svg"},x+12.0,y+14.0,16.0,16.0,p.dim,false)
+            let text_w=if key=="recent" {tw-84.0}else{tw-48.0}
+            let hint=if Mac.measure(title,13.0,key=="new")>text_w {title.clone()}else{""}
+            Mac.caption(file_label(title,key=="recent" && hint!=""),x+36.0,y,text_w,44.0,13.0,p.fg,key=="new",false)
+            s.hits.push(Hit{key:key.clone(),arg:i,rect:r,radius:8.0,hint})
+            if key=="recent" {button(mut s,"star",i,Rect{x:x+tw-40.0,y:y+6.0,w:32.0,h:32.0},if s.prefs.favorites.contains(item.path) {"★"}else{"☆"},false)}
+        }
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+    if items.is_empty() {home_empty_state(mut s,p)}
+    if tip_ready(s) {
+        let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+20.0)
+        let rect=Rect{x:low(s.w-w-4.0,high(4.0,s.px-w/2.0)),y:if s.py>100.0 {s.py-44.0}else{s.py+28.0},w,h:24.0}
+        solid(rect,8.0,p.fg);label(rect,s.hint,12.0,p.bg,false)
+    }
+}

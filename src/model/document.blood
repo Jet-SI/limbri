@@ -1,0 +1,138 @@
+namespace limbri
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Style {
+    shape:str="Auto", fill:str="Auto", scale:str="Normal", weight:str="Auto"
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Canvas {
+    skeleton:str="MindMapClassic", palette:str="Limbri", monochrome:bool=false,
+    compact:bool=false, background:str="Auto", straight:bool=false, thin:bool=false
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Details {
+    note:str="", link:str="", tags:Vec<str> = [], image:Option<str> = .None
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Compare { profile:str, weights:Vec<u8> }
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Stroke {
+    dashed:bool=false, thick:bool=false, color:Option<str> = .None, bend:i16=0, arrows:str="end"
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Mark {
+    kind:str, members:Vec<str>, label:str, summary_topic:Option<Node> = .None, style:Option<Stroke> = .None
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Node {
+    id:str, title:str, children:Vec<Node>, collapsed:bool,
+    branch_side:Option<str> = .None, branch_color:Option<u64> = .None,
+    style:Style=Style {}, details:Details=Details {},
+    @std.Json(omit_empty:true) annotations:Vec<Mark> = [],
+    @std.Json(omit_empty:true) tag_colors:Map<str,str> = Map.new(),
+    comparison:Option<Compare> = .None, ratings:Vec<Vec<u8>> = [[0,0,0],[0,0,0]]
+}
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Sheet { id:str, title:str, root:Node, canvas:Canvas=Canvas {} }
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Doc { schema_version:u64, id:str, sheets:Vec<Sheet> }
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct Legacy { title:str, children:Vec<Legacy>, collapsed:bool }
+
+fn node(title:str) -> Node needs { Mac } {
+    Node {id:uid(),title:title.clone(),children:[],collapsed:false}
+}
+fn sheet(name:str,move root:Node) -> Sheet needs { Mac } {
+    Sheet {id:uid(),title:name.clone(),root:move root}
+}
+fn document(move root:Node) -> Doc needs { Mac } {
+    Doc {schema_version:1,id:uid(),sheets:[sheet("画布 1",move root)]}
+}
+fn upgrade(old:Legacy) -> Node needs { Mac } {
+    let n=node(old.title)
+    n.collapsed=old.collapsed
+    for c in old.children {n.children.push(upgrade(c))}
+    move n
+}
+fn register(mut seen:Set<str>,id:str) -> bool {
+    let parsed=std.Uuid.parse(id) ?? std.Uuid.nil()
+    if parsed==std.Uuid.nil() || seen.contains(parsed.text()) {return false}
+    let _=seen.insert(parsed.text())
+    true
+}
+fn fill_ok(t:str) -> bool {
+    t=="Auto" || t=="Graphite" || t=="Violet" || t=="Mint" || t=="Peach" || t=="Blue"
+}
+fn valid_node(n:Node,depth:u64,root:bool,mut seen:Set<str>,mut local:Set<str>) -> bool {
+    if depth>60 || !register(mut seen,n.id) || (!root && !n.annotations.is_empty()) {return false}
+    let _=local.insert(n.id.clone())
+    if n.branch_side is .Some(side) {if side!="Left" && side!="Right" {return false}}
+    let st=n.style
+    if !fill_ok(st.fill) || !(st.shape=="Auto"||st.shape=="Rounded"||st.shape=="Rectangle"||st.shape=="Capsule") {return false}
+    if !(st.scale=="Normal"||st.scale=="Small"||st.scale=="Large") || !(st.weight=="Auto"||st.weight=="Regular"||st.weight=="Bold") {return false}
+    for pair in n.tag_colors.entries() {if pair.0.trim()=="" || pair.1=="Auto" || !fill_ok(pair.1) {return false}}
+    if n.ratings.len()!=2 {return false}
+    for row in n.ratings {
+        if row.len()!=3 {return false}
+        for r in row {if r>5 {return false}}
+    }
+    if n.comparison is .Some(c) {
+        if c.weights.len()!=3 || !(c.profile=="General"||c.profile=="Location") {return false}
+        for w in c.weights {if w<1 || w>5 {return false}}
+    }
+    for c in n.children {if !valid_node(c,depth+1,false,mut seen,mut local) {return false}}
+    true
+}
+fn valid(d:Doc) -> bool {
+    let seen:Set<str> = Set.new()
+    if d.schema_version!=1 || d.sheets.is_empty() || !register(mut seen,d.id) {return false}
+    for sh in d.sheets {
+        let local:Set<str> = Set.new()
+        if !register(mut seen,sh.id) || !valid_node(sh.root,1,true,mut seen,mut local) {return false}
+        let ok=false
+        for i in 0..18u64 {if skeleton(i)==sh.canvas.skeleton {ok=true}}
+        if !ok {return false}
+        ok=false
+        for i in 0..8u64 {if palette(i)==sh.canvas.palette {ok=true}}
+        let bg=sh.canvas.background
+        if !ok || !(bg=="Auto"||bg=="Paper"||bg=="White"||bg=="Gray") {return false}
+        for m in sh.root.annotations {
+            if m.summary_topic is .Some(sub) {
+                if m.kind!="summary" || !valid_node(sub,1,false,mut seen,mut local) {return false}
+            }
+        }
+        for m in sh.root.annotations {
+            if m.kind=="relation" {if m.members.len()!=2 {return false}}
+            else if !(m.kind=="boundary"||m.kind=="summary") || m.members.is_empty() {return false}
+            if m.kind=="summary" && m.summary_topic is .None && m.label.trim()=="" {return false}
+            let length=0u64
+            for ch in m.label.chars() {length+=1; if ch<32 || (ch>=127 && ch<=159) {return false}}
+            let ms=if m.style is .Some(custom) {custom.clone()}else{Stroke{}}; if length>80 || !(ms.arrows=="end"||ms.arrows=="both"||ms.arrows=="none") {return false}
+            if ms.color is .Some(c) {if !fill_ok(c) {return false}}
+            let members:Set<str> = Set.new()
+            for id in m.members {
+                if !local.contains(id) || members.contains(id) {return false}
+                let _=members.insert(id.clone())
+            }
+        }
+    }
+    true
+}
+fn decode(text:str) -> Option<Doc> needs { Mac } {
+    let d=std.json.decode<Doc>(text) ?? {
+        let old=std.json.decode<Legacy>(text) ?? return .None
+        document(upgrade(old))
+    }
+    if !valid(d) {return .None}
+    .Some(move d)
+}

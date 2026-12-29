@@ -1,0 +1,80 @@
+namespace limbri
+
+fn design_smoke(mut s:App,output:str) needs { Mac } {
+    // Real AppKit timer, no wall clock assumptions for intermediate frames.
+    Mac.wake(4)
+    let tick=Input{}
+    while tick.kind!=20 {Mac.poll(mut tick)}
+    Mac.wake(0)
+    s.motion.now=1000
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"left",0,0)
+    assert s.left==0.0 && pane_alpha(s.motion,true)==0.0
+    s.motion.now=1060
+    Mac.begin();paint(mut s);Mac.end()
+    assert pane_alpha(s.motion,true)==0.5
+    for h in s.hits {assert h.key!="jump" && h.key!="resizeLeft"}
+    click_control(mut s,"left",0,0)
+    assert s.left==216.0 && pane_alpha(s.motion,true)==0.0
+    s.motion.now=1130
+    Mac.begin();paint(mut s);Mac.end()
+    assert pane_alpha(s.motion,true)==0.5
+    let row=control_rect(s,"jump",1)
+    assert hit_test(s,row.x+16.0,row.y+16.0) is .Some(h) && h.key=="jump"
+    s.motion.now=1200
+    assert frame_delay(s.motion)==0
+    click_control(mut s,"fold",1,0)
+    assert s.map.items.len()==11 && s.motion.parent==1 && s.motion.end==2
+    s.motion.now=1230;click_control(mut s,"fold",1,0)
+    assert s.map.items.len()==13 && s.motion.end==4
+    s.motion.now=1300
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-unfold.png",s.w,s.h)
+    s.motion.now=1370
+    assert frame_delay(s.motion)==0
+    while !s.past.is_empty() {history(mut s,false)}
+    assert !dirty(s)
+    s.now.doc.sheets[0].canvas.palette="Ocean"
+    s.right=240.0;s.left=0.0;s.dark=true
+    s.path="/tmp/产品路线图-产品架构评审与反馈-👩🏽‍💻-2026-v2.limbri"
+    refresh(mut s,true)
+    Mac.begin();paint(mut s)
+    let label_rect=control_rect(s,"filename",0)
+    assert hit_test(s,label_rect.x+4.0,label_rect.y+16.0) is .Some(f) && f.hint==path_name(s.path)
+    assert Mac.render("$output-ocean.png",s.w,s.h)
+    s.now.doc.sheets[0].canvas.background="White"
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-whitePaper.png",s.w,s.h)
+    s.path="";s.dark=false;s.right=0.0
+    s.now.doc.sheets[0].canvas=Canvas{}
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);Mac.end()
+    let first=control_rect(s,"node",1)
+    let child=control_rect(s,"node",2)
+    let dest=control_rect(s,"node",4)
+    let parent_id=s.map.items[4].id.clone()
+    let moved=s.map.items[1].id.clone()
+    point(mut s,2,first.x+16.0,first.y+16.0,0)
+    let mx=dest.x+dest.w/2.0;let my=dest.y+dest.h/2.0
+    assert drop_at(s,child.x+8.0,child.y+12.0) is .None
+    assert drop_at(s,mx,dest.y+2.0) is .None
+    assert drop_at(s,mx,dest.y+dest.h-2.0) is .Some(after) && after.slot==2
+    let save=control_rect(s,"save",0)
+    assert drop_at(s,save.x+8.0,save.y+8.0) is .None
+    point(mut s,3,mx,my,0)
+    assert drop_at(s,mx,my) is .Some(inside) && inside.slot==0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-drag.png",s.w,s.h)
+    point(mut s,4,mx,my,0)
+    assert location(s.now.doc.sheets[0].root,moved).0==parent_id && s.drag==""
+    history(mut s,false)
+    assert !dirty(s) && s.map.items.len()==13
+    s.home=true;s.section=2
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-templates.png",s.w,s.h)
+    s.section=1
+    Mac.begin();paint(mut s);Mac.end()
+    assert home_items(s).is_empty()
+    down(mut s,Input{kind:2,x:208.0+(s.w-208.0)/2.0,y:248.0})
+    assert s.section==0
+}

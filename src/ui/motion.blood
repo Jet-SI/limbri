@@ -1,0 +1,70 @@
+namespace limbri
+
+// Times are monotonic milliseconds. Only visuals interpolate. State, camera
+// and hit regions switch immediately, including when a transition reverses.
+struct Motion {
+    now:u64=0,reduced:bool=false,
+    hover_due:u64=0,warm_until:u64=0,tip_due:u64=0,
+    left:u64=0,right:u64=0,left_width:f64=0.0,left_open:bool=false,right_open:bool=false,
+    fold:u64=0,parent:u64=0,end:u64=0
+}
+fn progress(now:u64,start:u64,duration:u64) -> f64 {
+    if start==0 || now>=start+duration {return 1.0}
+    if now<=start {return 0.0}
+    let t=(now-start).to_f64()/duration.to_f64()
+    t*t*(3.0-2.0*t)
+}
+fn frame_delay(m:Motion) -> u64 {
+    if !m.reduced && (progress(m.now,m.left,if m.left_open {140}else{120})<1.0 ||
+        progress(m.now,m.right,if m.right_open {140}else{120})<1.0 ||
+        progress(m.now,m.fold,140)<1.0) {return 16}
+    if m.hover_due>m.now {return m.hover_due-m.now}
+    if !m.reduced && progress(m.now,m.hover_due,180)<1.0 {return 16}
+    if m.tip_due>m.now {return m.tip_due-m.now}
+    0
+}
+fn clear_hover(mut s:App) {
+    if s.motion.hover_due!=0 && s.motion.now>=s.motion.hover_due {s.motion.warm_until=s.motion.now+400}
+    s.motion.hover_due=0;s.motion.tip_due=0
+    s.hover="";s.hint=""
+}
+fn start_hover(mut s:App,h:Hit) needs { Mac } {
+    let key="${h.key}:${h.arg}"
+    if key==s.hover {return}
+    clear_hover(mut s)
+    s.hover=move key
+    s.hint=h.hint.clone()
+    if h.key=="jump" && h.arg<s.map.items.len() {
+        let it=s.map.items[h.arg]
+        let width=s.left-low(s.left-64.0,20.0+it.depth.to_f64()*16.0)-38.0
+        if Mac.measure(it.title,13.0,h.arg==0)>width {s.hint=it.title.clone()}
+    }
+    if h.icon && h.key!="disabled" {
+        s.motion.hover_due=s.motion.now+if s.motion.now<s.motion.warm_until {45}else{90}
+    }
+    if s.hint!="" {s.motion.tip_due=s.motion.now+360}
+}
+fn tip_ready(s:App) -> bool {s.hint!="" && s.motion.now>=s.motion.tip_due && s.drag==""}
+fn pane_alpha(m:Motion,left:bool) -> f64 {
+    if m.reduced {return 1.0}
+    let opening=if left {m.left_open}else{m.right_open}
+    progress(m.now,if left {m.left}else{m.right},if opening {140}else{120})
+}
+fn closing_pane(m:Motion,side:u64,alpha:f64,h:f64,p:Ink) needs { Mac } {
+    if alpha>=1.0 {Mac.pane(side,0,1.0);return}
+    Mac.fade_group(true,1.0-alpha)
+    if side==0 {Mac.box(0.0,0.0,m.left_width,h,0.0,p.side,0.0)}
+    Mac.pane(side,3,1.0)
+    Mac.fade_group(false,1.0)
+}
+fn animate_fold(mut s:App,k:u64) {
+    if k>=s.map.items.len() || s.motion.reduced {return}
+    s.motion.fold=s.motion.now
+    s.motion.parent=k
+    // Descendants are contiguous in layout order. Never include a summary
+    // root or a following sibling when unfolding the final branch.
+    let end=k+1
+    while end<s.map.items.len() && s.map.items[end].depth>s.map.items[k].depth &&
+        s.map.items[end].parent!=end {end+=1}
+    s.motion.end=end
+}

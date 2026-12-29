@@ -1,0 +1,145 @@
+namespace limbri
+
+// All positions use map points. Rebuild only when the sheet changes.
+@derive(Copy)
+struct Rect { x:f64, y:f64, w:f64, h:f64 }
+fn Rect.has(r:Rect,x:f64,y:f64) -> bool {x>=r.x && x<=r.x+r.w && y>=r.y && y<=r.y+r.h}
+fn Rect.crosses(r:Rect,b:Rect) -> bool {r.x<=b.x+b.w && r.y<=b.y+b.h && r.x+r.w>=b.x && r.y+r.h>=b.y}
+fn Rect.grow(r:Rect,d:f64) -> Rect {Rect{x:r.x-d,y:r.y-d,w:r.w+d*2.0,h:r.h+d*2.0}}
+fn low(a:f64,b:f64) -> f64 {if a<b {a}else{b}}
+fn high(a:f64,b:f64) -> f64 {if a>b {a}else{b}}
+fn norm(x:f64) -> f64 {if x<0.0 {-x}else{x}}
+fn span(x:f64,y:f64,u:f64,v:f64) -> Rect {Rect{x:low(x,u),y:low(y,v),w:norm(x-u),h:norm(y-v)}}
+fn union_rect(a:Rect,b:Rect) -> Rect {span(low(a.x,b.x),low(a.y,b.y),high(a.x+a.w,b.x+b.w),high(a.y+a.h,b.y+b.h))}
+@derive(Copy)
+struct Camera { x:f64=0.0,y:f64=0.0,z:f64=1.0 }
+fn Camera.project(cam:Camera,r:Rect) -> Rect {Rect{x:cam.x+r.x*cam.z,y:cam.y+r.y*cam.z,w:r.w*cam.z,h:r.h*cam.z}}
+fn Camera.zoom(mut cam:Camera,x:f64,y:f64,scale:f64) {
+    let z=low(2.0,high(0.05,scale))
+    cam.x=x+(cam.x-x)*z/cam.z
+    cam.y=y+(cam.y-y)*z/cam.z
+    cam.z=z
+}
+fn center(bounds:Rect,area:Rect,fit:bool) -> Camera {
+    let z=if fit {high(0.05,low(1.0,low(area.w/(bounds.w+72.0),area.h/(bounds.h+72.0))))}else{1.0}
+    Camera{x:area.x+area.w/2.0-(bounds.x+bounds.w/2.0)*z,y:area.y+area.h/2.0-(bounds.y+bounds.h/2.0)*z,z}
+}
+
+struct Item {
+    id:str,title:str,lines:Vec<str>,depth:u64,parent:u64,branch:u64,side:f64,rect:Rect,
+    children:Vec<u64> = [], breadth:f64=0.0,
+    size:f64,bold:bool,folded:bool,has_child:bool,shape:str,fill:str,
+    style:Style,note:bool,link:bool,tag_list:Vec<str>, prefix:str, tags:str="",image:Option<str> = .None
+}
+struct Layout {
+    items:Vec<Item> = [], vertical:bool=false, gap:f64=20.0,
+    bounds:Rect=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
+}
+fn measure(mut l:Layout,n:Node,root:Node,winner_id:str,depth:u64,parent:u64,branch:u64,side:f64) -> u64 needs { Mac } {
+    let i=l.items.len()
+    let bold=n.style.weight=="Bold" || (n.style.weight=="Auto" && depth<2)
+    let size=if depth==0 {19.0f64}else if depth==1 {15.0f64}else{13.5f64}
+    if n.style.scale=="Small" {size-=1.5}
+    if n.style.scale=="Large" {size+=2.5}
+    let lines:Vec<str> = []
+    let measured=Mac.measure(n.title,size,bold)
+    if measured<=268.0 && !n.title.contains("\n") && !n.title.contains("\r") {lines.push(n.title.clone())}
+    else {
+        let wrapped=take_text(Mac.wrap(n.title,size,bold,264.0))
+        lines=wrapped.split("\n")
+        if lines.is_empty() {lines.push(n.title.clone())}
+    }
+    let w=high(if depth==0 {116.0}else if depth==1 {88.0}else{56.0},low(300.0,measured+32.0))
+    let h=if depth==0 {46.0f64}else{36.0f64}
+    h+=(size+6.0)*(lines.len()-1).to_f64()
+    let fill=if n.id==winner_id {"Mint"}else{n.style.fill.clone()}
+    let tags=""
+    if n.details.note!="" {tags.push("≡  ")}
+    if n.details.link!="" {tags.push("↗  ")}
+    let prefix=tags.clone()
+    let colored=false
+    for tag in n.details.tags {
+        if !colored && root.tag_colors.get_cloned(tag) is .Some(value) {fill=value.clone();colored=true}
+        tags.push("#");tags.push(tag);tags.push(" ")
+    }
+    if tags!="" {h+=18.0;w=high(w,low(300.0,Mac.measure(tags,11.0,false)+20.0))}
+    if n.details.image is .Some(_) {h+=84.0;w=high(w,136.0)}
+    let r=Rect{x:0.0,y:0.0,w,h}
+    l.items.push(Item{style:n.style.clone(),note:n.details.note!="",link:n.details.link!="",id:n.id.clone(),title:n.title.clone(),lines:move lines,depth,parent,branch,side,rect:r,size,bold,folded:n.collapsed,has_child:!n.children.is_empty(),shape:n.style.shape.clone(),fill:move fill,tag_list:n.details.tags.clone(),prefix:move prefix,tags:move tags,image:n.details.image.clone()})
+    let total=0.0f64
+    if !n.collapsed {
+        for child in n.children {
+            let k=measure(mut l,child,root,winner_id,depth+1,i,branch,side)
+            l.items[i].children.push(k)
+            if total>0.0 {total+=l.gap}
+            total+=l.items[k].breadth
+        }
+    }
+    l.items[i].breadth=high(total,if l.vertical {w}else{h})
+    i
+}
+fn arrange(mut l:Layout,i:u64,axis:f64,cross:f64) {
+    let side=l.items[i].side
+    let r=l.items[i].rect
+    let half=if l.vertical {r.h/2.0}else{r.w/2.0}
+    let mid=axis+half*side
+    l.items[i].rect.x=(if l.vertical {cross}else{mid})-r.w/2.0
+    l.items[i].rect.y=(if l.vertical {mid}else{cross})-r.h/2.0
+    let kids=l.items[i].children.clone()
+    let width=0.0f64
+    for k in kids {width+=l.items[k].breadth+l.gap}
+    let start=cross-(width-l.gap)/2.0
+    for k in kids {
+        let b=l.items[k].breadth
+        arrange(mut l,k,mid+side*(half+48.0),start+b/2.0)
+        start+=b+l.gap
+    }
+}
+fn layout(sh:Sheet) -> Layout needs { Mac } {
+    let sk=sh.canvas.skeleton
+    let vertical=sk.starts_with("Org") || sk=="TimelineVertical"
+    let l=Layout{vertical,gap:if sh.canvas.compact || sk=="MindMapCompact" {12.0}else{24.0}}
+    let n=sh.root
+    let top=Node{id:n.id.clone(),title:n.title.clone(),children:[],collapsed:false,style:n.style.clone(),details:n.details.clone()}
+    let _=measure(mut l,top,n,"",0,0,0,1.0)
+    l.items[0].has_child=!n.children.is_empty();l.items[0].folded=n.collapsed
+    let r=l.items[0].rect
+    l.items[0].rect.x= -r.w/2.0;l.items[0].rect.y= -r.h/2.0
+    let win=winner(n)
+    let timeline=sk.starts_with("Timeline")
+    if timeline {l.vertical=!vertical}
+    for pass in 0..2u64 {
+        if n.collapsed {break}
+        let side=if pass==0 {-1.0f64}else{1.0f64}
+        let group:Vec<u64> = []
+        let total=0.0f64
+        for j in 0..n.children.len() {
+            let c=n.children[j]
+            let left=sk.starts_with("LogicLeft") || sk=="OrgUp"
+            if sk.starts_with("MindMap") {
+                left=if c.branch_side is .Some(v) {v=="Left"}else{j<n.children.len()/2}
+                if sk=="MindMapClockwise" {left=j>=(n.children.len()+1)/2}
+            }
+            if left!=(pass==0) {continue}
+            let branch=if c.branch_color is .Some(color) {color}else{j}
+            let direction=if sk=="TimelineAlternating" && j%2==1 {-1.0f64}else{side}
+            let k=measure(mut l,c,n,win,1,0,branch,direction)
+            group.push(k);l.items[0].children.push(k)
+            total+=l.items[k].breadth+l.gap
+        }
+        let start= -(total-l.gap)/2.0
+        let offset=if vertical {r.h/2.0}else{r.w/2.0}
+        for k in group {
+            let b=l.items[k].breadth
+            if timeline {
+                let half=if vertical {l.items[k].rect.w/2.0}else{l.items[k].rect.h/2.0}
+                arrange(mut l,k, -half*l.items[k].side,offset+52.0+b/2.0)
+                offset+=b+52.0
+            }else{arrange(mut l,k,side*(offset+68.0),start+b/2.0)}
+            start+=b+l.gap
+        }
+    }
+    attach_summaries(mut l,n)
+    for item in l.items {l.bounds=union_rect(l.bounds,item.rect)}
+    move l
+}

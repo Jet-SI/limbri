@@ -1,0 +1,131 @@
+namespace limbri
+
+fn parity_smoke(mut s:App,output:str) needs { Mac } {
+    s.left=0.0;s.right=240.0
+    refresh(mut s,true)
+    let start_cam=s.cam
+    action(mut s,"search",0)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.find.active && s.find.matches.is_empty()
+    assert Mac.find_test("记录")
+    let query=Input{}
+    while query.kind!=19 {Mac.poll(mut query)}
+    let _=event(mut s,query)
+    assert s.find.matches.len()==1 && selected(s)==s.map.items[2].id
+    Mac.begin();paint(mut s);Mac.end()
+    assert Mac.editor_test("$output-find.png",0.0,0.0)
+    keyboard(mut s,51,0)
+    assert s.find.active && s.map.items.len()==13 && !dirty(s)
+    keyboard(mut s,53,0)
+    assert !s.find.active && s.cam.x==start_cam.x && s.cam.y==start_cam.y && !dirty(s)
+    assert selected(s)==s.map.items[0].id
+    s.search=""
+    navigate(mut s,123)
+    assert selected(s)==s.map.items[1].id
+    navigate(mut s,125)
+    assert selected(s)==s.map.items[4].id
+    navigate(mut s,123)
+    assert selected(s)==s.map.items[5].id
+    navigate(mut s,124)
+    assert selected(s)==s.map.items[4].id
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"add",4,0)
+    assert s.pending && s.map.items.len()==14
+    text_smoke(mut s,"",false)
+    assert s.map.items.len()==13 && !dirty(s)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,1)
+    click_control(mut s,"tags",0,0)
+    assert s.picker.open
+    let backspace=Input{kind:6,key:51,w:s.w,h:s.h}
+    let _=event(mut s,backspace)
+    assert s.picker.open && s.map.items.len()==13 && !dirty(s)
+    assert Mac.tag_test("重点、跟进，重点")
+    let e=Input{}
+    while e.kind!=18 {Mac.poll(mut e)}
+    let _=event(mut s,e)
+    assert s.picker.chosen==2 && s.map.items[4].tag_list.len()==2 && s.map.items[1].tag_list.len()==2
+    assert s.past.len()==1
+    Mac.begin();paint(mut s);Mac.end()
+    assert Mac.editor_test("$output-tags.png",0.0,0.0)
+    click_control(mut s,"tagToggle",1,0)
+    assert s.picker.chosen==1
+    click_control(mut s,"tagHighlight",0,0)
+    assert s.highlight=="重点"
+    click_control(mut s,"closeTags",0,0)
+    assert !s.picker.open
+    keyboard(mut s,53,0)
+    assert s.highlight==""
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"panel",1,0)
+    let scroll_down=Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -900.0}
+    scroll(mut s,scroll_down)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"tagRule",3,0)
+    assert s.map.items[4].fill=="Mint" && s.map.items[1].fill=="Mint"
+    click_control(mut s,"tagRule",0,0)
+    assert s.map.items[4].fill=="Auto"
+    while !s.past.is_empty() {history(mut s,false)}
+    s.now.selected=[s.map.items[1].id.clone(),s.map.items[7].id.clone()]
+    let first_id=s.now.selected[0].clone()
+    s.now.selected=[move first_id]
+    set_tags(mut s,["重点"],false)
+    s.now.selected.push(s.map.items[7].id.clone())
+    tag_menu(mut s)
+    assert s.picker.partial.contains("重点")
+    tag_action(mut s,"tagToggle",0)
+    assert s.picker.partial.is_empty() && s.picker.chosen==1
+    close_tags(mut s)
+    history(mut s,false);history(mut s,false)
+    s.now.selected=[s.map.items[1].id.clone(),s.map.items[7].id.clone()]
+    action(mut s,"relation",0)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"strokeWidth",1,0)
+    click_control(mut s,"strokeColor",5,0)
+    click_control(mut s,"strokeDash",1,0)
+    click_control(mut s,"arrows",1,0)
+    click_control(mut s,"reverse",0,0)
+    let mark=s.now.doc.sheets[0].root.annotations[0]
+    assert mark.members[0]==s.map.items[7].id
+    assert mark.style is .Some(st) && st.thick && st.dashed && st.arrows=="both"
+    s.dark=false;Mac.begin();paint(mut s)
+    assert Mac.render("$output-stroke.png",s.w,s.h)
+    while !s.past.is_empty() {history(mut s,false)}
+    s.now.doc.sheets[0].root.comparison=.Some(Compare{profile:"Location",weights:[3,3,3]})
+    s.panel=2;refresh(mut s,true)
+    select_item(mut s,2,Selection{})
+    action(mut s,"rate0",5)
+    assert !dirty(s) && s.now.doc.sheets[0].root.children[0].ratings[1][0]==0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"candidate",1,0)
+    assert selected(s)==s.map.items[4].id
+    click_control(mut s,"rate0",5,0)
+    click_control(mut s,"rate1",3,0)
+    click_control(mut s,"rate2",4,0)
+    let choice=s.now.doc.sheets[0].root.children[1].clone()
+    assert choice.ratings[1][0]==5 && choice.ratings[0][0]==0
+    s.dark=false;Mac.begin();paint(mut s)
+    assert Mac.render("$output-compare.png",s.w,s.h)
+    scroll(mut s,scroll_down)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"weight1",4,0)
+    assert s.now.doc.sheets[0].root.comparison is .Some(c) && points(choice,c)==42
+    action(mut s,"profile",1)
+    assert s.now.doc.sheets[0].root.comparison is .Some(c) && points(choice,c)==0
+    action(mut s,"profile",0)
+    assert s.panel==1 && s.now.doc.sheets[0].root.comparison is .None
+    while !s.past.is_empty() {history(mut s,false)}
+    for i in 2..16u64 {s.now.doc.sheets.push(sheet("画布 $i",node("中心主题")))}
+    action(mut s,"sheet",14)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.tabs.limit>0.0 && s.tabs.offset==s.tabs.limit
+    let track=s.tabs.track
+    let start=s.cam
+    scroll(mut s,Input{x:track.x+8.0,y:track.y+8.0,dx:1600.0})
+    assert s.tabs.offset==0.0 && s.cam.x==start.x && s.cam.y==start.y
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-sheets.png",s.w,s.h)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"sheet",0,0)
+    assert s.now.page==0 && !dirty(s)
+}

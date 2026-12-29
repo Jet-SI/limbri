@@ -1,0 +1,83 @@
+namespace limbri
+
+@derive(std.Json)
+struct Position { doc:str,sheet:str,topic:str,x:f64,y:f64,z:f64 }
+fn store_position(mut s:App) needs { Mac } {
+    if s.home || s.path=="" {return}
+    let a=area(s)
+    let pos=Position{doc:s.now.doc.id.clone(),sheet:s.now.doc.sheets[s.now.page].id.clone(),topic:selected(s),
+        x:s.cam.x-a.x-a.w/2.0,y:s.cam.y-a.y-a.h/2.0,z:s.cam.z}
+    s.prefs.positions.insert(s.path.clone(),move pos)
+    prefs(mut s)
+}
+fn resume_position(mut s:App) needs { Mac } {
+    if s.path=="" {return}
+    let pos=s.prefs.positions.get(s.path) ?? return
+    if pos.doc!=s.now.doc.id || pos.z<0.05 || pos.z>2.0 || norm(pos.x)>1000000.0 || norm(pos.y)>1000000.0 {return}
+    for j in 0..s.now.doc.sheets.len() {
+        if s.now.doc.sheets[j].id!=pos.sheet {continue}
+        s.now.page=j;reset_selection(mut s);refresh(mut s,true)
+        let k=index_of(s.map,pos.topic)
+        if k==s.map.items.len() {return}
+        let a=area(s)
+        s.cam=Camera{x:pos.x+a.x+a.w/2.0,y:pos.y+a.y+a.h/2.0,z:pos.z}
+        select_item(mut s,k,Selection{})
+        return
+    }
+}
+fn backup(mut s:App,path:str,old:str) -> bool needs { Mac } {
+    let key=s.prefs.archives.get(path) ?? uid()
+    if (std.Uuid.parse(key) ?? std.Uuid.nil())==std.Uuid.nil() {return false}
+    s.prefs.archives.insert(path.clone(),key.clone())
+    if !Mac.write("${s.folder}/preferences.json",std.json.encode(s.prefs),true) {return false}
+    let prefix="v-$key-"
+    let files=take_text(Mac.list(s.folder,prefix))
+    if files!="" {
+        let last=files.split("\n")[0].split("\t")[0].clone()
+        if take_text(Mac.read("${s.folder}/$last"))==old {return true}
+    }
+    let name="$prefix${uid()}.limbri"
+    Mac.write("${s.folder}/$name",old,false)
+}
+fn trim_versions(s:App) needs { Mac } {
+    let files=take_text(Mac.list(s.folder,"v-"))
+    let counts:Map<str,u64> = Map.new()
+    let sizes:Map<str,u64> = Map.new()
+    let total=0u64
+    for row in files.split("\n") {
+        let fields=row.split("\t")
+        if fields.len()!=3 {continue}
+        let name=fields[0]
+        if name.len!=82 {continue}
+        let bytes=std.num.parse_u64(fields[2]) ?? continue
+        let key=name[2..38]
+        let count=counts.get(key) ?? 0u64
+        let size=sizes.get(key) ?? 0u64
+        if count>0 && (count>=20 || size+bytes>33554432 || total+bytes>134217728) {
+            let _=Mac.trim(s.folder,name)
+        }else{
+            counts.insert(key.clone(),count+1)
+            sizes.insert(key.clone(),size+bytes)
+            total+=bytes
+        }
+    }
+}
+
+fn recover_copy(mut s:App) needs { Mac } {
+    let rows=take_text(Mac.list(s.folder,"recovered-"))
+    if rows=="" {alert("没有保留的恢复副本");return}
+    let files:Vec<str> = []
+    let labels:Vec<str> = []
+    for row in rows.split("\n") {
+        let data=row.split("\t")
+        if data.len()!=3 {continue}
+        files.push(data[0].clone());labels.push(data[1].clone())
+    }
+    let k=choose(s,join(labels,"|"))
+    if k==0 || k>files.len() {return}
+    let text=take_text(Mac.read("${s.folder}/${files[k-1]}"))
+    let .Some(doc)=decode(text) else {alert("无法读取恢复副本");return}
+    if !leave(mut s) {return}
+    open_doc(mut s,doc.clone(),"","")
+    s.now.rev=1;s.serial=1;remember(s)
+}

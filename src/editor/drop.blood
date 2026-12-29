@@ -1,0 +1,50 @@
+namespace limbri
+
+// Use the complete hit list (including the trays) both for feedback and
+// for mouse-up. Slot 0 nests the branch. Slots 1 and 2 insert beside it.
+@derive(Copy)
+struct DropTarget {index:u64,slot:u64,across:bool,r:Rect}
+fn drop_at(s:App,x:f64,y:f64) -> Option<DropTarget> {
+    if norm(x-s.start_x)+norm(y-s.start_y)<=5.0 {return .None}
+    let .Some(h)=hit_test(s,x,y) else {return .None}
+    if h.key!="node" || h.arg>=s.map.items.len() {return .None}
+    let src=index_of(s.map,s.source)
+    if src>=s.map.items.len() || s.map.items[src].parent==src {return .None}
+    let k=h.arg
+    while k!=src && s.map.items[k].parent!=k {k=s.map.items[k].parent}
+    if k==src {return .None}
+    let target=s.map.items[h.arg]
+    let across=s.map.vertical
+    let part=if across {(x-h.rect.x)/h.rect.w}else{(y-h.rect.y)/h.rect.h}
+    let slot=if target.parent==h.arg {0u64}else if part<0.25 {1u64}else if part>0.75 {2u64}else{0u64}
+    // Avoid advertising the current position as a possible move.
+    if slot!=0 && target.parent==s.map.items[src].parent {
+        let root=s.now.doc.sheets[s.now.page].root
+        let from=location(root,s.source).1
+        let to=location(root,target.id).1
+        if (slot==1 && from+1==to) || (slot==2 && to+1==from) {return .None}
+    }
+    if slot==0 && h.arg==s.map.items[src].parent &&
+        !target.children.is_empty() && target.children[target.children.len()-1]==src {return .None}
+    .Some(DropTarget{index:h.arg,slot,across,r:h.rect})
+}
+fn drag_preview(s:App) needs { Mac } {
+    let .Some(d)=drop_at(s,s.px,s.py) else {return}
+    let r=d.r
+    let accent=colors(s.dark).accent
+    let clip=canvas_rect(s)
+    Mac.round_clip(clip.x,clip.y,clip.w,clip.h,if s.focus {0.0}else{corners()})
+    if d.slot==0 {
+        let sk=s.now.doc.sheets[s.now.page].canvas.skeleton
+        let radius=topic_radius(s.map.items[d.index],sk,s.cam.z)+2.0
+        solid(r.grow(2.0),radius,accent|0x18000000)
+        Mac.box(r.x-2.0,r.y-2.0,r.w+4.0,r.h+4.0,radius,accent,2.0)
+    }else if d.across {
+        let x=if d.slot==1 {r.x-4.0}else{r.x+r.w+4.0}
+        segment(x,r.y,x,r.y+r.h,2.0,accent)
+    }else{
+        let y=if d.slot==1 {r.y-4.0}else{r.y+r.h+4.0}
+        segment(r.x,y,r.x+r.w,y,2.0,accent)
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+}

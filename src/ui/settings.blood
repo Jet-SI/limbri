@@ -1,0 +1,78 @@
+namespace limbri
+
+fn show_settings(mut s:App,tab:u64) needs { Mac } {
+    if !s.settings {Mac.settings(true)}
+    s.settings=true;s.settings_tab=tab;s.hover="";s.hint=""
+}
+
+fn settings_view(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    Mac.box(0.0,0.0,640.0,480.0,0.0,p.bg,0.0)
+    Mac.box(0.0,0.0,168.0,480.0,0.0,p.side,0.0)
+    let titles:Vec<str> = ["常规","编辑器","快捷键","AI"]
+    let icons:Vec<str> = ["sidebar","palette","list","diagram-flow-horizontal"]
+    for i in 0..4u64 {
+        let y=52.0+i.to_f64()*36.0
+        let r=Rect{x:12.0,y,w:144.0,h:32.0}
+        let active=s.settings_tab==i
+        let hovered=s.hover=="tab:$i"
+        if active {solid(r,8.0,p.selected)}
+        else if hovered {solid(r,8.0,p.control)}
+        let ink=if active || hovered {p.fg}else{p.dim}
+        Mac.image("icons/kubai/${icons[i]}.svg",24.0,y+8.0,16.0,16.0,ink,false)
+        Mac.text(titles[i],48.0,y,100.0,32.0,13.0,ink,active,false)
+        s.hits.push(Hit{key:"tab",rect:r,arg:i,radius:8.0})
+    }
+    Mac.text(titles[s.settings_tab],192.0,20.0,300.0,28.0,16.0,p.fg,true,false)
+    match s.settings_tab {
+        0=>pref_general_tab(mut s,p),
+        1=>pref_editor_tab(mut s,p),
+        2=>pref_shortcuts_tab(s,p),
+        _=>pref_ai_tab(mut s,p)
+    }
+    if tip_ready(s) {
+        let w=low(632.0,Mac.measure(s.hint,12.0,false)+20.0)
+        let rect=Rect{x:low(636.0-w,high(4.0,s.px-w/2.0)),y:if s.py>80.0 {s.py-36.0}else{s.py+24.0},w,h:24.0}
+        solid(rect,8.0,p.fg);label(rect,s.hint,12.0,p.bg,false)
+    }
+}
+
+fn settings_event(mut s:App,e:Input) needs { Mac } {
+    if e.kind==16 || (e.kind==6 && (e.key==53 || (e.key==13 && e.mods==1))) {
+        Mac.settings(false);s.settings=false;s.hover="";s.hint=""
+    }else if e.kind==11 {
+        s.px=e.x;s.py=e.y
+        if hit_test(s,e.x,e.y) is .Some(h) {start_hover(mut s,h)}else{clear_hover(mut s)}
+    }else if e.kind==2 {
+        s.px=e.x;s.py=e.y
+        if hit_test(s,e.x,e.y) is .Some(hit) {
+            match hit.key {
+                "tab"=>{s.settings_tab=hit.arg;s.hover="";s.hint=""},
+                "look"=>{
+                    let v=if hit.arg==1 {"NSAppearanceNameAqua"}else if hit.arg==2 {"NSAppearanceNameDarkAqua"}else{""}
+                    if s.prefs.look!=v {
+                        s.prefs.look=v.clone();Mac.window(2,v);prefs(mut s)
+                    }
+                },
+                "zoom"=>{
+                    let z=match hit.arg {1=>75u64,2=>100u64,3=>125u64,4=>150u64,_=>0u64}
+                    if s.prefs.zoom!=z {s.prefs.zoom=z;prefs(mut s)}
+                },
+                "defSkeleton"=>{
+                    let sk=skeleton(hit.arg)
+                    if s.prefs.skeleton!=sk {s.prefs.skeleton=sk;prefs(mut s)}
+                },
+                "defPalette"=>{
+                    let pal=palette(hit.arg)
+                    if s.prefs.palette!=pal {s.prefs.palette=pal;prefs(mut s)}
+                },
+                "aiEndpoint"=>edit_ai_endpoint(mut s),
+                "aiModel"=>edit_ai_model(mut s),
+                "aiKey"=>edit_ai_key(mut s),
+                "aiReset"=>clear_ai_config(mut s),
+                "setting"=>prefs_action(mut s,hit.arg),
+                _=>{}
+            }
+        }
+    }
+}

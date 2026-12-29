@@ -1,0 +1,74 @@
+namespace limbri
+
+// Sidebar widths exclude the gutters. Only the editor uses this frame.
+fn gutter() -> f64 {8.0}
+fn corners() -> f64 {12.0}
+fn toolbar_center() -> f64 {gutter()+8.0+20.0}
+fn inspector_rect(s:App) -> Rect {
+    let g=gutter()
+    Rect{x:s.w-s.right-g,y:g,w:s.right,h:s.h-2.0*g}
+}
+fn content_width(width:f64,with_inspector:bool) -> f64 {
+    width-gutter()*(if with_inspector {3.0}else{2.0})
+}
+// At 392 points the shortest toolbar still has room for 32 point targets.
+fn panel_budget(width:f64,with_inspector:bool) -> f64 {
+    content_width(width,with_inspector)-392.0
+}
+fn constrain_panels(mut s:App) {
+    let available=panel_budget(s.w,s.right>0.0)
+    if s.left+s.right<=available {return}
+    if s.left>0.0 {s.left=high(168.0,available-s.right)}
+    if s.right>0.0 {s.right=low(s.right,available-s.left)}
+}
+fn canvas_rect(s:App) -> Rect {
+    if s.focus {return Rect{x:0.0,y:0.0,w:s.w,h:s.h}}
+    let g=gutter()
+    Rect{x:s.left+g,y:g,w:content_width(s.w,s.right>0.0)-s.left-s.right,h:s.h-2.0*g}
+}
+// Leave the floating controls clear when fitting or revealing a node.
+fn area(s:App) -> Rect {
+    let r=canvas_rect(s)
+    if !s.focus {r.y+=64.0;r.h-=128.0}
+    if s.find.active {r.y+=64.0;r.h-=64.0}
+    r
+}
+fn Rect.rounded_has(r:Rect,x:f64,y:f64,radius:f64) -> bool {
+    if !r.has(x,y) {return false}
+    if radius<=0.0 {return true}
+    let dx=high(0.0,radius-low(x-r.x,r.x+r.w-x))
+    let dy=high(0.0,radius-low(y-r.y,r.y+r.h-y))
+    dx*dx+dy*dy<=radius*radius
+}
+fn on_canvas(s:App,x:f64,y:f64) -> bool {
+    canvas_rect(s).rounded_has(x,y,if s.focus {0.0}else{corners()})
+}
+fn shift_camera(mut s:App,old:Rect) {
+    let r=canvas_rect(s)
+    s.cam.x+=r.x-old.x+(r.w-old.w)/2.0
+    s.cam.y+=r.y-old.y+(r.h-old.h)/2.0
+}
+fn resize_panel(mut s:App,left:bool,width:f64) {
+    let old=canvas_rect(s)
+    if left {
+        let limit=low(360.0,panel_budget(s.w,s.right>0.0)-s.right)
+        s.left=if width<112.0 {0.0}else{high(168.0,low(width,limit))}
+    }else{
+        let limit=low(360.0,panel_budget(s.w,true)-s.left)
+        s.right=if width<100.0 {0.0}else{high(216.0,low(width,limit))}
+    }
+    constrain_panels(mut s)
+    shift_camera(mut s,old)
+}
+fn panel(r:Rect,color:u32,dark:bool) needs { Mac } {
+    Mac.plate(r.x,r.y,r.w,r.h,corners(),color,12.0,if dark {0.24}else{0.06})
+    Mac.round_clip(r.x,r.y,r.w,r.h,corners())
+}
+// Register the backing plate before its controls. Empty space between buttons
+// must not select a topic under the toolbar or initiate a marquee.
+fn tray(mut s:App,r:Rect) needs { Mac } {
+    let p=colors(s.dark)
+    let radius=r.h/2.0
+    Mac.plate(r.x,r.y,r.w,r.h,radius,p.card,16.0,if s.dark {0.38}else{0.11})
+    s.hits.push(Hit{key:"tray",rect:r,radius})
+}

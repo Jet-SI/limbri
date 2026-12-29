@@ -1,0 +1,15 @@
+Package {
+    name: "limbri"
+    entry: "limbri.main"
+    version: "0.0.1"
+    toolchain: "0.0.26"
+    ffi: .Some { value: Ffi {
+        symbols: ["lb_*"]
+        macos: Link {
+            c_sources: ["macos/host.m"]
+            libs: ["archive"]
+            frameworks: ["AppKit", "Foundation", "UniformTypeIdentifiers", "Security", "ImageIO", "CoreGraphics", "CoreText"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+        }
+    } }
+}

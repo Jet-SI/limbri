@@ -1,0 +1,115 @@
+namespace limbri
+
+struct Match { page:u64,id:str,preview:str }
+struct Find {
+    active:bool=false,all:bool=false,origin:u64=0,cam:Camera=Camera{},selection:Vec<str> = [],
+    matches:Vec<Match> = [],index:u64=0
+}
+fn collect_matches(n:Node,page:u64,q:str,mut out:Vec<Match>) needs { Mac } {
+    let preview=take_text(Mac.match_text(n.title,q))
+    if preview=="" {preview=take_text(Mac.match_text(n.details.note,q))}
+    if preview=="" {preview=take_text(Mac.match_text(n.details.link,q))}
+    if preview=="" {
+        for tag in n.details.tags {
+            if Mac.match_text(tag,q)!=0 {preview="#$tag";break}
+        }
+    }
+    if preview!="" {out.push(Match{page,id:n.id.clone(),preview:move preview})}
+    for c in n.children {collect_matches(c,page,q,mut out)}
+    for m in n.annotations {if m.summary_topic is .Some(sub) {collect_matches(sub,page,q,mut out)}}
+}
+// Expand in a view copy only. Search must never dirty a saved document.
+fn reveal_path(mut n:Node,id:str) -> bool {
+    if n.id==id {return true}
+    for c in mut n.children {if reveal_path(mut c,id) {n.collapsed=false;return true}}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(sub) {
+            let t=sub.clone()
+            if reveal_path(mut t,id) {m.summary_topic=.Some(move t);return true}
+        }
+    }
+    false
+}
+fn show_match(mut s:App,index:u64) needs { Mac } {
+    if index>=s.find.matches.len() {return}
+    s.find.index=index
+    let m=s.find.matches[index].clone()
+    let sh=s.now.doc.sheets[m.page].clone()
+    let _=reveal_path(mut sh.root,m.id)
+    let changed=m.page!=s.now.page
+    s.now.page=m.page
+    reset_selection(mut s);s.panel=0
+    s.map=layout(sh)
+    if changed {s.cam=center(s.map.bounds,area(s),true)}
+    select_item(mut s,index_of(s.map,m.id),Selection{reveal:true})
+}
+fn begin_find(mut s:App,all:bool) needs { Mac } {
+    if !s.find.active {
+        s.find=Find{active:true,origin:s.now.page,cam:s.cam,selection:s.now.selected.clone()}
+    }
+    let was_showing=!s.find.matches.is_empty()
+    s.motion.fold=0
+    s.find.all=all;s.find.matches.clear()
+    let q=s.search.trim()
+    if q!="" {
+        for i in 0..s.now.doc.sheets.len() {
+            let page=(s.find.origin+i)%s.now.doc.sheets.len()
+            collect_matches(s.now.doc.sheets[page].root,page,q,mut s.find.matches)
+            if !all {break}
+        }
+    }
+    if s.find.matches.is_empty() {
+        if !was_showing {return}
+        s.now.page=s.find.origin;s.now.selected=s.find.selection.clone();s.cam=s.find.cam
+        s.map=layout(s.now.doc.sheets[s.now.page])
+        return
+    }
+    let first=0u64
+    for i in 0..s.find.matches.len() {
+        let m=s.find.matches[i]
+        if m.page!=s.now.page {continue}
+        let j=index_of(s.map,m.id)
+        if j<s.map.items.len() && area(s).crosses(s.cam.project(s.map.items[j].rect)) {first=i;break}
+    }
+    show_match(mut s,first)
+}
+fn next_match(mut s:App,back:bool) needs { Mac } {
+    let n=s.find.matches.len()
+    if n==0 {return}
+    let step=if back {n-1}else{1u64}
+    show_match(mut s,(s.find.index+step)%n)
+}
+fn end_find(mut s:App,cancel:bool) needs { Mac } {
+    if !s.find.active {return}
+    let _=Mac.query(0,"",0.0,0.0,0.0)
+    if cancel {
+        s.now.page=s.find.origin;s.now.selected=s.find.selection.clone();s.cam=s.find.cam
+        refresh(mut s,false)
+    }
+    s.find=Find{}
+}
+fn find_bar(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    let a=area(s)
+    let w=low(456.0,a.w-16.0)
+    let x=a.x+(a.w-w)/2.0
+    let n=s.find.matches.len()
+    let y=a.y-64.0
+    tray(mut s,Rect{x,y,w,h:40.0})
+    let _=Mac.query(1,s.search,x+12.0,y+10.0,w-268.0)
+    let title=if n>0 {"${s.find.index+1}/$n"}else if s.search.trim()=="" {""}else{"未找到"}
+    Mac.text(title,x+w-248.0,y+4.0,64.0,32.0,12.0,p.dim,false,true)
+    let keys:Vec<str> = ["scope","back","next","dismiss"]
+    let names:Vec<str> = [if s.find.all {"全部画布"}else{"当前画布"},"↑","↓","×"]
+    let pos=x+w-184.0
+    for i in 0..4u64 {
+        let width=if i==0 {80.0f64}else{32.0f64}
+        button(mut s,keys[i],0,Rect{x:pos,y:y+4.0,w:width,h:32.0},names[i],false)
+        pos+=width
+    }
+    if n>0 {
+        let m=s.find.matches[s.find.index]
+        let prefix=if s.find.all {"${s.now.doc.sheets[m.page].title} · "}else{""}
+        Mac.text("$prefix${m.preview}",x+8.0,y+40.0,w-16.0,24.0,12.0,p.dim,false,true)
+    }
+}
