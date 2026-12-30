@@ -1,0 +1,97 @@
+namespace limbri
+
+fn span_style(mut st:Style,runs:Vec<RichRun>,pos:u64) {
+    for r in runs {
+        if pos<r.start || pos>=r.end {continue}
+        if r.size>0 {st.size=r.size}
+        if r.weight!="Auto" {st.weight=r.weight.clone()}
+        if r.ink!="Auto" {st.ink=r.ink.clone()}
+        if r.font!="Auto" {st.font=r.font.clone()}
+        st.decoration=(st.decoration&(7-r.mask))|r.bits
+        break
+    }
+}
+// A whole-topic edit supersedes just that attribute, not unrelated spans.
+fn clear_overrides(mut n:Node,key:str,value:str) -> bool {
+    if n.runs.is_empty() {return false}
+    if key=="resetTopic" {n.runs.clear();return true}
+    let k=match key {
+        "scale"|"size"=>"size","font"|"weight"|"ink"=>key.clone(),
+        "setBit"|"clearBit"=>"inheritBit",_=>return false
+    }
+    let updated=format_runs(n.runs,0,text_units(n.title),k,if k=="inheritBit" {value}else{"Auto"})
+    if std.json.encode(updated)==std.json.encode(n.runs) {return false}
+    n.runs=move updated
+    true
+}
+fn write_span(mut s:App,key:str,value:str) needs { Mac } {
+    let .Some(n)=primary(s) else {return}
+    let k=key.clone()
+    let v=value.clone()
+    if k=="scale" {
+        let i=index_of(s.map,n.id)
+        if i>=s.map.items.len() {return}
+        let base=if s.map.items[i].depth==0 {19u64}else if s.map.items[i].depth==1 {15u64}else{14u64}
+        k="size"
+        v=if value=="Large" {"${base+2}"}else if value=="Small" {"${base-2}"}else{"0"}
+    }
+    let updated=format_runs(n.runs,s.span_from,s.span_to,k,v)
+    if std.json.encode(updated)==std.json.encode(n.runs) || !valid_runs(n.title,updated) {return}
+    let before=s.now.clone()
+    let _=change(mut s.now.doc.sheets[s.now.page].root,n.id,.Rich(n.title.clone(),move updated))
+    commit(mut s,move before)
+}
+fn text_control(key:str) -> bool {
+    key=="ink" || key=="bold" || key=="font" || key=="decoration" || key=="size" ||
+    key=="pick.weight" || key=="pick.size" || key=="pick.scale"
+}
+// The field editor is closed before a mouse action. Only the immediately
+// following click on a text control may consume this selection.
+fn pointer_down(mut s:App,e:Input) needs { Mac } {
+    if e.dy>0.0 && s.now.selected.len()==1 && hit_test(s,e.x,e.y) is .Some(h) && text_control(h.key) {
+        let a=e.dx.to_u64()
+        let b=a+e.dy.to_u64()
+        if primary(s) is .Some(n) && b<=text_units(n.title) {
+            s.span_from=a;s.span_to=b
+            action(mut s,h.key,h.arg)
+            s.span_from=0;s.span_to=0
+            rename(mut s,false)
+            Mac.select_span(a,b)
+            return
+        }
+    }
+    down(mut s,e)
+}
+fn case_topics(mut n:Node,ids:Set<str>,a:u64,b:u64,mode:u64) -> bool needs { Mac } {
+    let changed=false
+    if ids.contains(n.id) {
+        let t=take_text(Mac.letter_case(n.title,a,b,mode))
+        if t!="" && t!=n.title && text_units(t)==text_units(n.title) {n.title=move t;changed=true}
+    }
+    for child in mut n.children {if case_topics(mut child,ids,a,b,mode) {changed=true}}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(sub) {
+            let node=sub.clone()
+            if case_topics(mut node,ids,a,b,mode) {m.label=node.title.clone();m.summary_topic=.Some(move node);changed=true}
+        }
+    }
+    changed
+}
+fn change_case(mut s:App,mode:u64) needs { Mac } {
+    let ids=selected_ids(s.now.selected)
+    let before=s.now.clone()
+    if case_topics(mut s.now.doc.sheets[s.now.page].root,ids,s.span_from,s.span_to,mode) {commit(mut s,move before)}
+}
+fn edited_spans(old:Node,t:str) -> Vec<RichRun> needs { Mac } {
+    if old.runs.is_empty() {return []}
+    let changes=std.json.decode<Vec<Vec<u64>>>(take_text(Mac.text_edits())) ?? return []
+    let runs=old.runs.clone()
+    let len=text_units(old.title)
+    for delta in changes {
+        if delta.len()!=3 || delta[0]>delta[1] || delta[1]>len {return []}
+        runs=move_runs(runs,delta[0],delta[1],delta[2])
+        len=len-(delta[1]-delta[0])+delta[2]
+    }
+    if len!=text_units(t) || !valid_runs(t,runs) {return []}
+    move runs
+}

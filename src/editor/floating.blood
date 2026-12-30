@@ -1,0 +1,506 @@
+namespace limbri
+
+// Keep the manual positions when automatic layout is temporarily restored.
+fn positioned(n:Node,free:bool) -> bool {
+    if n.floating is .Some(p) {p.detached || free}else{false}
+}
+
+fn clamp_float_coord(v:f64) -> f64 {
+    if v!=v {return 0.0}
+    high(-1000000.0,low(1000000.0,v))
+}
+
+fn rects_overlap(a:Rect,b:Rect) -> bool {
+    let eps=0.5
+    a.x+a.w>b.x+eps && b.x+b.w>a.x+eps && a.y+a.h>b.y+eps && b.y+b.h>a.y+eps
+}
+
+fn shift_rect(r:Rect,dx:f64,dy:f64) -> Rect {
+    Rect{x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}
+}
+
+fn group_overlaps(moving:Vec<Rect>,dx:f64,dy:f64,obstacles:Vec<Rect>) -> bool {
+    for m in moving {
+        let s=shift_rect(m,dx,dy)
+        for o in obstacles {
+            if rects_overlap(s,o) {return true}
+        }
+    }
+    false
+}
+
+fn within_float_bounds(moving:Vec<Rect>,dx:f64,dy:f64) -> bool {
+    for m in moving {
+        let cx=m.x+m.w/2.0+dx
+        let cy=m.y+m.h/2.0+dy
+        if !(cx>= -1000000.0 && cx<=1000000.0 && cy>= -1000000.0 && cy<=1000000.0) {return false}
+    }
+    true
+}
+
+fn slide_clear(moving:Vec<Rect>,obstacles:Vec<Rect>,dir_x:f64,dir_y:f64,pad:f64) -> (f64,f64,bool) {
+    let dx=0.0f64
+    let dy=0.0f64
+    let limit=obstacles.len()+4
+    for _step in 0..limit {
+        let need=0.0f64
+        for m in moving {
+            let s=shift_rect(m,dx,dy)
+            for o in obstacles {
+                if !rects_overlap(s,o) {continue}
+                let push=if dir_x>0.0 {(o.x+o.w+pad)-s.x}
+                    else if dir_x<0.0 {(s.x+s.w)-(o.x-pad)}
+                    else if dir_y>0.0 {(o.y+o.h+pad)-s.y}
+                    else {(s.y+s.h)-(o.y-pad)}
+                if push>need {need=push}
+            }
+        }
+        if need<=0.0 {return (dx,dy,within_float_bounds(moving,dx,dy))}
+        dx+=dir_x*need
+        dy+=dir_y*need
+        if !within_float_bounds(moving,dx,dy) {return (dx,dy,false)}
+    }
+    (dx,dy,within_float_bounds(moving,dx,dy) && !group_overlaps(moving,dx,dy,obstacles))
+}
+
+fn avoid_overlap_delta(moving:Vec<Rect>,obstacles:Vec<Rect>,pad:f64,pref_dx:f64,pref_dy:f64) -> (f64,f64) {
+    if moving.is_empty() || obstacles.is_empty() || !group_overlaps(moving,0.0,0.0,obstacles) {return (0.0,0.0)}
+    let dxs:Vec<f64> = [0.0,0.0,1.0,-1.0]
+    let dys:Vec<f64> = [1.0,-1.0,0.0,0.0]
+    let found=false
+    let best_dx=0.0f64
+    let best_dy=0.0f64
+    let best_dist=1e30f64
+    let best_align= -1e30f64
+    for i in 0..4u64 {
+        let res=slide_clear(moving,obstacles,dxs[i],dys[i],pad)
+        if !res.2 {continue}
+        let dist=res.0*res.0+res.1*res.1
+        let align=res.0*pref_dx+res.1*pref_dy
+        if !found || dist+1.0<best_dist || (norm(dist-best_dist)<=1.0 && align>best_align) {
+            found=true
+            best_dx=res.0;best_dy=res.1
+            best_dist=dist;best_align=align
+        }
+    }
+    if found {(best_dx,best_dy)}else{(0.0,0.0)}
+}
+
+fn gather_subtree_indices(l:Layout,k:u64,mut out:Set<u64>) {
+    if k>=l.items.len() {return}
+    let _=out.insert(k)
+    for c in l.items[k].children {gather_subtree_indices(l,c,mut out)}
+}
+
+priv fn gather_subtree_rects(l:Layout,k:u64,sdx:f64,sdy:f64,flip_x:bool,flip_y:bool,ax:f64,ay:f64,is_root:bool,mut out:Vec<Rect>) {
+    if k>=l.items.len() {return}
+    let r=shift_rect(l.items[k].rect,sdx,sdy)
+    if !is_root {
+        if flip_x {r.x=2.0*ax-(r.x+r.w)}
+        if flip_y {r.y=2.0*ay-(r.y+r.h)}
+    }
+    out.push(r)
+    for c in l.items[k].children {
+        gather_subtree_rects(l,c,sdx,sdy,flip_x,flip_y,ax,ay,false,mut out)
+    }
+}
+
+// A topic pasted into a branch becomes an ordinary child. Pasting at
+// the centre preserves floating topics, offsetting copies already present.
+fn position_pasted(mut batch:Vec<Node>,root:Node,is_root:bool) {
+    let occupied:Set<str> = Set.new()
+    let indexed=false
+    for n in mut batch {
+        // A copied whole map may itself contain floating children.
+        for c in mut n.children {c.floating=.None}
+        let .Some(p)=n.floating else {continue}
+        if !is_root {n.floating=.None;continue}
+        if !indexed {
+            for c in root.children {
+                if c.floating is .Some(q) {let _=occupied.insert("${q.x},${q.y}")}
+            }
+            indexed=true
+        }
+        let x=p.x;let y=p.y
+        let dx=if x<0.0 {32.0f64}else{ -32.0f64}
+        let dy=if y<0.0 {56.0f64}else{ -56.0f64}
+        while occupied.contains("$x,$y") {x+=dx;y+=dy}
+        let _=occupied.insert("$x,$y")
+        n.floating=.Some(FloatPos{x,y,detached:p.detached})
+    }
+}
+
+fn avoid_pasted_overlap(mut batch:Vec<Node>,l:Layout) needs { Mac } {
+    let obstacles:Vec<Rect> = []
+    for it in l.items {obstacles.push(it.rect)}
+    for n in mut batch {
+        let .Some(p)=n.floating else {continue}
+        let w=high(88.0,low(300.0,Mac.measure(n.title,15.0,true)+32.0))
+        let h=36.0f64
+        let r=Rect{x:p.x-w/2.0,y:p.y-h/2.0,w,h}
+        let delta=avoid_overlap_delta([r],obstacles,12.0,0.0,0.0)
+        let nx=clamp_float_coord(p.x+delta.0)
+        let ny=clamp_float_coord(p.y+delta.1)
+        n.floating=.Some(FloatPos{x:nx,y:ny,detached:p.detached})
+        obstacles.push(Rect{x:nx-w/2.0,y:ny-h/2.0,w,h})
+    }
+}
+
+fn floating_axes(sk:str,pos:FloatPos) -> (bool,f64) {
+    if sk.starts_with("Org") {
+        let dir=if pos.detached {if sk=="OrgUp" {-1.0f64}else{1.0f64}}else if pos.y<0.0 {-1.0f64}else{1.0f64}
+        return (true,dir)
+    }
+    if sk.starts_with("LogicLeft") {return (false,-1.0f64)}
+    if sk.starts_with("Logic") {return (false,1.0f64)}
+    if sk.starts_with("Timeline") {
+        let vert=sk=="TimelineVertical"
+        let dir=if pos.detached {1.0f64}else if vert {if pos.x<0.0 {-1.0f64}else{1.0f64}}else{if pos.y<0.0 {-1.0f64}else{1.0f64}}
+        return (!vert,dir)
+    }
+    let dir=if pos.detached {1.0f64}else if pos.x<0.0 {-1.0f64}else{1.0f64}
+    (false,dir)
+}
+
+fn layout_floating(mut l:Layout,sh:Sheet,win:str) needs { Mac } {
+    let n=sh.root
+    let sk=sh.canvas.skeleton
+    let saved_v=l.vertical
+    for j in 0..n.children.len() {
+        let c=n.children[j]
+        let .Some(pos)=c.floating else {continue}
+        if !pos.detached && (n.collapsed || !sh.canvas.free_layout) {continue}
+        let axes=floating_axes(sk,pos)
+        l.vertical=axes.0
+        let branch=if c.branch_color is .Some(color) {color}else{j}
+        let k=measure(mut l,c,n,win,1,0,branch,axes.1)
+        l.items[k].ordinal=j
+        l.items[k].floating=true
+        l.items[k].detached=pos.detached
+        let r=l.items[k].rect
+        let axis=if axes.0 {pos.y-r.h/2.0*axes.1}else{pos.x-r.w/2.0*axes.1}
+        let cross=if axes.0 {pos.x}else{pos.y}
+        arrange(mut l,k,axis,cross)
+        arrange_floating_subtree(mut l,k,sh.canvas,pos.x,pos.y)
+        if !sh.canvas.topic_overlap && k>0 {
+            let obstacles:Vec<Rect> = []
+            for m in 0..k {obstacles.push(l.items[m].rect)}
+            let moving:Vec<Rect> = []
+            for m in k..l.items.len() {moving.push(l.items[m].rect)}
+            let delta=avoid_overlap_delta(moving,obstacles,12.0,0.0,0.0)
+            if delta.0!=0.0 || delta.1!=0.0 {
+                for m in k..l.items.len() {
+                    l.items[m].rect.x+=delta.0
+                    l.items[m].rect.y+=delta.1
+                }
+            }
+        }
+    }
+    l.vertical=saved_v
+}
+
+fn next_floating_color(root:Node) -> u64 {
+    let used:Set<u64> = Set.new()
+    for c in root.children {
+        if c.branch_color is .Some(color) {let _=used.insert(color)}
+    }
+    let color=0u64
+    while used.contains(color) {color+=1}
+    color
+}
+
+fn add_floating_topic(mut s:App,sx:f64,sy:f64) needs { Mac } {
+    if s.home || !s.views.is_empty() || s.editing!="" {return}
+    if s.cam.z<=0.0 {return}
+    let mx=clamp_float_coord((sx-s.cam.x)/s.cam.z)
+    let my=clamp_float_coord((sy-s.cam.y)/s.cam.z)
+    let page=s.now.page
+    let title=tr("自由主题","Floating Topic")
+    if !s.now.doc.sheets[page].canvas.topic_overlap && !s.map.items.is_empty() {
+        let w=high(88.0,low(300.0,Mac.measure(title,15.0,true)+32.0))
+        let h=36.0f64
+        let obstacles:Vec<Rect> = []
+        for it in s.map.items {obstacles.push(it.rect)}
+        let delta=avoid_overlap_delta([Rect{x:mx-w/2.0,y:my-h/2.0,w,h}],obstacles,12.0,0.0,0.0)
+        mx=clamp_float_coord(mx+delta.0)
+        my=clamp_float_coord(my+delta.1)
+    }
+    let c=node(title)
+    c.floating=.Some(FloatPos{x:mx,y:my,detached:true})
+    let id=c.id.clone()
+    let before=s.now.clone()
+    pin_branches(mut s.now.doc.sheets[page].root)
+    c.branch_color=.Some(next_floating_color(s.now.doc.sheets[page].root))
+    s.now.doc.sheets[page].root.children.push(move c)
+    s.now.selected=[move id]
+    s.mark=0;s.connecting=false;s.drag="";s.hint=""
+    if !valid(s.now.doc) {s.now=move before;return}
+    s.past.push(move before)
+    s.pending=true
+    refresh(mut s,false)
+    rename(mut s,true)
+}
+
+fn free_drag_eligible(s:App) -> Vec<u64> {
+    let out:Vec<u64> = []
+    if !s.views.is_empty() || s.now.selected.is_empty() {return move out}
+    let allow_branch=s.now.doc.sheets[s.now.page].canvas.free_layout
+    let ids=selected_ids(s.now.selected)
+    let root=s.now.doc.sheets[s.now.page].root
+    if ids.contains(root.id) {return move out}
+    let top_selected=0u64
+    for i in 0..root.children.len() {
+        let c=root.children[i]
+        if !ids.contains(c.id) {continue}
+        top_selected+=1
+        if allow_branch || positioned(c,false) {out.push(i)}
+        else {return []}
+    }
+    if top_selected==0 || out.len()!=top_selected {return []}
+    // Reject if any selected node is outside the eligible root-level subtrees.
+    let covered:Set<str> = Set.new()
+    for idx in out {gather(root.children[idx],mut covered)}
+    for id in s.now.selected {
+        if !covered.contains(id) {return []}
+    }
+    move out
+}
+
+fn selected_has_floating(s:App) -> bool {
+    if !s.views.is_empty() || s.now.selected.is_empty() {return false}
+    let ids=selected_ids(s.now.selected)
+    for c in s.now.doc.sheets[s.now.page].root.children {
+        if ids.contains(c.id) && c.floating is .Some(_) {return true}
+    }
+    false
+}
+
+fn all_detached_floating(s:App,eligible:Vec<u64>) -> bool {
+    if eligible.is_empty() {return false}
+    let root=s.now.doc.sheets[s.now.page].root
+    for idx in eligible {
+        if idx>=root.children.len() {return false}
+        if root.children[idx].floating is .Some(p) {
+            if !p.detached {return false}
+        }else{return false}
+    }
+    true
+}
+
+fn suppress_auto_attach(s:App) -> bool {
+    if !s.views.is_empty() || !s.now.doc.sheets[s.now.page].canvas.flexible_floating {return false}
+    all_detached_floating(s,free_drag_eligible(s))
+}
+
+fn is_in_selected_subtree(s:App,item_idx:u64) -> bool {
+    if item_idx>=s.map.items.len() {return false}
+    let k=item_idx
+    while true {
+        if s.now.selected.contains(s.map.items[k].id) {return true}
+        if s.map.items[k].parent==k {break}
+        k=s.map.items[k].parent
+    }
+    false
+}
+
+fn can_free_drop_at(s:App,x:f64,y:f64) -> bool {
+    if !on_canvas(s,x,y) || drop_at(s,x,y) is .Some(_) {return false}
+    let eligible=free_drag_eligible(s)
+    if eligible.is_empty() {return false}
+    let .Some(h)=hit_test(s,x,y) else {return true}
+    if !canvas_hit(h.key) {return false}
+    if suppress_auto_attach(s) || h.key=="mark" {return true}
+    if h.key=="node" || h.key=="tagChip" || h.key=="fold" || h.key=="add" {
+        return is_in_selected_subtree(s,h.arg)
+    }
+    false
+}
+
+@derive(Copy)
+struct PlannedPos {
+    idx:u64, mi:u64, raw_x:f64, raw_y:f64, x:f64, y:f64, detached:bool, avoided:bool
+}
+
+fn plan_free_drop_map(s:App,eligible:Vec<u64>,mdx:f64,mdy:f64) -> Vec<PlannedPos> {
+    let out:Vec<PlannedPos> = []
+    if eligible.is_empty() {return move out}
+    let sh=s.now.doc.sheets[s.now.page]
+    let root=sh.root
+    let sk=sh.canvas.skeleton
+    let moving_ids:Set<u64> = Set.new()
+    let moving_rects:Vec<Rect> = []
+    for idx in eligible {
+        if idx>=root.children.len() {continue}
+        let mi=index_of(s.map,root.children[idx].id)
+        if mi>=s.map.items.len() {continue}
+        let it=s.map.items[mi]
+        let cx=it.rect.x+it.rect.w/2.0
+        let cy=it.rect.y+it.rect.h/2.0
+        let raw_x=clamp_float_coord(cx+mdx)
+        let raw_y=clamp_float_coord(cy+mdy)
+        let sdx=raw_x-cx
+        let sdy=raw_y-cy
+        let detached=if root.children[idx].floating is .Some(p) {p.detached}else{false}
+        let new_axes=floating_axes(sk,FloatPos{x:raw_x,y:raw_y,detached})
+        let flip_x= !detached && !it.vertical && !new_axes.0 && new_axes.1!=it.side
+        let flip_y= !detached && it.vertical && new_axes.0 && new_axes.1!=it.side
+        gather_subtree_indices(s.map,mi,mut moving_ids)
+        gather_subtree_rects(s.map,mi,sdx,sdy,flip_x,flip_y,raw_x,raw_y,true,mut moving_rects)
+        out.push(PlannedPos{idx,mi,raw_x,raw_y,x:raw_x,y:raw_y,detached,avoided:false})
+    }
+    if out.is_empty() || sh.canvas.topic_overlap {return move out}
+    let obstacles:Vec<Rect> = []
+    for i in 0..s.map.items.len() {
+        if !moving_ids.contains(i) {obstacles.push(s.map.items[i].rect)}
+    }
+    let delta=avoid_overlap_delta(moving_rects,obstacles,12.0,mdx,mdy)
+    if delta.0!=0.0 || delta.1!=0.0 {
+        for i in 0..out.len() {
+            out[i].x=clamp_float_coord(out[i].raw_x+delta.0)
+            out[i].y=clamp_float_coord(out[i].raw_y+delta.1)
+            out[i].avoided=true
+        }
+    }
+    move out
+}
+
+fn apply_planned_drop(mut s:App,planned:Vec<PlannedPos>) -> bool needs { Mac } {
+    if planned.is_empty() {return false}
+    let page=s.now.page
+    let before=s.now.clone()
+    pin_branches(mut s.now.doc.sheets[page].root)
+    let changed=false
+    for p in planned {
+        let prev=s.now.doc.sheets[page].root.children[p.idx].floating
+        let same=if prev is .Some(old) {
+            old.detached==p.detached && norm(old.x-p.x)<0.01 && norm(old.y-p.y)<0.01
+        }else{false}
+        if !same {changed=true}
+        s.now.doc.sheets[page].root.children[p.idx].floating=.Some(FloatPos{x:p.x,y:p.y,detached:p.detached})
+    }
+    if changed {commit(mut s,move before)}
+    else {s.now=move before}
+    changed
+}
+
+fn drop_on_blank_canvas(mut s:App,dx:f64,dy:f64) -> bool needs { Mac } {
+    if s.cam.z<=0.0 {return false}
+    let eligible=free_drag_eligible(s)
+    if eligible.is_empty() {return false}
+    let planned=plan_free_drop_map(s,eligible,dx/s.cam.z,dy/s.cam.z)
+    apply_planned_drop(mut s,planned)
+}
+
+fn reveal_primary(mut s:App) {
+    let i=index_of(s.map,selected(s))
+    if i>=s.map.items.len() {return}
+    let a=area(s)
+    let r=s.cam.project(s.map.items[i].rect)
+    let covered=mini_visible(s) && mini_rect(s).grow(8.0).crosses(r)
+    if covered || r.x<a.x || r.x+r.w>a.x+a.w || r.y<a.y || r.y+r.h>a.y+a.h {
+        s.cam.x+=a.x+a.w/2.0-r.x-r.w/2.0
+        s.cam.y+=a.y+a.h/2.0-r.y-r.h/2.0
+    }
+}
+
+fn nudge_free_selection(mut s:App,key:u64,large:bool) needs { Mac } {
+    let eligible=free_drag_eligible(s)
+    if eligible.is_empty() {return}
+    let step=if large {48.0f64}else{16.0f64}
+    let mdx=if key==123 {-step}else if key==124 {step}else{0.0f64}
+    let mdy=if key==126 {-step}else if key==125 {step}else{0.0f64}
+    let planned=plan_free_drop_map(s,eligible,mdx,mdy)
+    let saved_cam=s.cam
+    if apply_planned_drop(mut s,planned) {
+        s.cam=saved_cam
+        reveal_primary(mut s)
+    }
+}
+
+fn reset_floating_position(mut s:App) needs { Mac } {
+    if !selected_has_floating(s) {return}
+    let page=s.now.page
+    let ids=selected_ids(s.now.selected)
+    let before=s.now.clone()
+    pin_branches(mut s.now.doc.sheets[page].root)
+    let changed=false
+    for c in mut s.now.doc.sheets[page].root.children {
+        if ids.contains(c.id) && c.floating is .Some(_) {
+            c.floating=.None
+            changed=true
+        }
+    }
+    if changed {
+        commit(mut s,move before)
+        reveal_primary(mut s)
+    }else{s.now=move before}
+}
+
+fn reattach_floating_on_node(mut s:App,target_idx:u64) -> bool needs { Mac } {
+    if suppress_auto_attach(s) || target_idx>=s.map.items.len() {return false}
+    let k=target_idx
+    while true {
+        if s.now.selected.contains(s.map.items[k].id) {return false}
+        if s.map.items[k].parent==k {break}
+        k=s.map.items[k].parent
+    }
+    let page=s.now.page
+    let ids=selected_ids(s.now.selected)
+    let has_floating=for c in s.now.doc.sheets[page].root.children {
+        if ids.contains(c.id) && c.floating is .Some(_) {break true}
+    }else{false}
+    if !has_floating {return false}
+    let before=s.now.clone()
+    let target_id=s.map.items[target_idx].id.clone()
+    if target_id!=s.now.doc.sheets[page].root.id {
+        if !move_selection(mut s.now.doc.sheets[page].root,s.now.selected,target_id,0) {
+            s.now=move before
+            return false
+        }
+        commit(mut s,move before)
+        return true
+    }
+    pin_branches(mut s.now.doc.sheets[page].root)
+    for c in mut s.now.doc.sheets[page].root.children {
+        if ids.contains(c.id) && c.floating is .Some(_) {c.floating=.None}
+    }
+    commit(mut s,move before)
+    true
+}
+
+fn draw_free_drag_preview(s:App,p:Ink) needs { Mac } {
+    let dx=s.px-s.start_x
+    let dy=s.py-s.start_y
+    if norm(dx)+norm(dy)<=5.0 || s.cam.z<=0.0 {return}
+    if !can_free_drop_at(s,s.px,s.py) {return}
+    let eligible=free_drag_eligible(s)
+    if eligible.is_empty() {return}
+    let planned=plan_free_drop_map(s,eligible,dx/s.cam.z,dy/s.cam.z)
+    if planned.is_empty() {return}
+    let sk=s.now.doc.sheets[s.now.page].canvas.skeleton
+    let root_center=if !s.map.items.is_empty() {
+        let rr=s.cam.project(s.map.items[0].rect)
+        (rr.x+rr.w/2.0,rr.y+rr.h/2.0)
+    }else{(0.0f64,0.0f64)}
+    for item in planned {
+        let it=s.map.items[item.mi]
+        let map_dst=Rect{x:item.x-it.rect.w/2.0,y:item.y-it.rect.h/2.0,w:it.rect.w,h:it.rect.h}
+        let dst=s.cam.project(map_dst)
+        let radius=topic_radius(it,sk,s.cam.z)
+        if !item.detached && !s.map.items.is_empty() {
+            let cx=dst.x+dst.w/2.0
+            let cy=dst.y+dst.h/2.0
+            Mac.line(root_center.0,root_center.1,root_center.0,root_center.1,cx,cy,cx,cy,1.25,p.accent|0x88000000,true)
+        }
+        if item.avoided {
+            let raw_map=Rect{x:item.raw_x-it.rect.w/2.0,y:item.raw_y-it.rect.h/2.0,w:it.rect.w,h:it.rect.h}
+            let raw=s.cam.project(raw_map)
+            topic_box(it.shape,raw,radius,p.dim|0x66000000,1.0,1)
+            let rx=raw.x+raw.w/2.0;let ry=raw.y+raw.h/2.0
+            let tx=dst.x+dst.w/2.0;let ty=dst.y+dst.h/2.0
+            Mac.line(rx,ry,rx,ry,tx,ty,tx,ty,1.0,p.accent|0x77000000,true)
+        }
+        topic_box(it.shape,dst,radius,p.accent|0x1a000000,0.0,0)
+        topic_box(it.shape,dst,radius,p.accent,1.5,0)
+    }
+}

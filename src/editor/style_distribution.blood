@@ -1,0 +1,69 @@
+namespace limbri
+
+// Copy only the topic's visual properties. Branch structure and routing
+// belong to the destination, as do annotations and inline text formatting.
+fn copy_topic_appearance(mut target:Style,source:Style) -> bool {
+    if target.shape==source.shape && target.fill==source.fill && target.width==source.width &&
+        target.border==source.border && target.border_width==source.border_width && target.border_pattern==source.border_pattern &&
+        target.scale==source.scale && target.weight==source.weight && target.font==source.font && target.size==source.size &&
+        target.ink==source.ink && target.align==source.align && target.decoration==source.decoration {return false}
+    target.shape=source.shape.clone();target.fill=source.fill.clone();target.width=source.width
+    target.border=source.border.clone();target.border_width=source.border_width;target.border_pattern=source.border_pattern
+    target.scale=source.scale.clone();target.weight=source.weight.clone();target.font=source.font.clone();target.size=source.size
+    target.ink=source.ink.clone();target.align=source.align.clone();target.decoration=source.decoration
+    true
+}
+fn detached_topic(n:Node) -> bool {
+    if n.floating is .Some(p) {p.detached}else{false}
+}
+fn can_distribute_style(s:App,k:u64,descendants:bool) -> bool {
+    if s.mark!=0 || s.now.selected.len()!=1 || k>=s.map.items.len() {return false}
+    let item=s.map.items[k]
+    if descendants {return item.has_child}
+    if item.parent==k || item.detached {return false}
+    // A manually positioned root branch isn't in Layout.children. Independent
+    // floating topics aren't siblings, even though the file stores them here.
+    if item.parent==0 && s.views.is_empty() {
+        for child in s.now.doc.sheets[s.now.page].root.children {
+            if child.id!=item.id && !detached_topic(child) {return true}
+        }
+        return false
+    }
+    s.map.items[item.parent].children.len()>1
+}
+fn distribute_children(mut n:Node,source_id:str,style:Style,descendants:bool) -> bool {
+    let changed=false
+    for child in mut n.children {
+        if child.id==source_id || detached_topic(child) {continue}
+        if copy_topic_appearance(mut child.style,style) {changed=true}
+        if descendants && distribute_children(mut child,source_id,style,true) {changed=true}
+    }
+    changed
+}
+// The document tree includes folded descendants absent from the visible layout.
+fn distribute_under(mut n:Node,parent_id:str,source_id:str,style:Style,descendants:bool) -> bool {
+    if n.id==parent_id {return distribute_children(mut n,source_id,style,descendants)}
+    for child in mut n.children {
+        if distribute_under(mut child,parent_id,source_id,style,descendants) {return true}
+    }
+    for mark in mut n.annotations {
+        if mark.summary_topic is .Some(topic) {
+            let sub=topic.clone()
+            if distribute_under(mut sub,parent_id,source_id,style,descendants) {
+                mark.summary_topic=.Some(move sub)
+                return true
+            }
+        }
+    }
+    false
+}
+fn distribute_style(mut s:App,descendants:bool) needs { Mac } {
+    let k=index_of(s.map,selected(s))
+    if !can_distribute_style(s,k,descendants) {return}
+    let source=s.map.items[k]
+    let parent_id=if descendants {source.id.clone()}else{s.map.items[source.parent].id.clone()}
+    let before=s.now.clone()
+    if distribute_under(mut s.now.doc.sheets[s.now.page].root,parent_id,source.id,source.style,descendants) {
+        commit(mut s,move before)
+    }
+}

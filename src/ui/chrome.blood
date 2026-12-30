@@ -1,5 +1,21 @@
 namespace limbri
 
+// Keep the marker aligned with its title, leaving at least 64 pt at deep levels.
+fn outline_text_x(width:f64,depth:u64) -> f64 {
+    let indent=if width<192.0 {12.0f64}else{16.0f64}
+    if depth==0 {40.0}else{low(width-80.0,32.0+depth.to_f64()*indent)}
+}
+
+fn outline_color(l:Layout,m:MapInk,it:Item,timeline:bool) -> u32 {
+    if it.detached || it.depth==0 {return m.branches[it.branch%m.branches.len()].line}
+    branch_color(l.items[it.parent].style,m,it,timeline && it.depth==1 && !it.floating)
+}
+
+fn filename_ink(c:Canvas,dark:bool) -> u32 {
+    if color_code(c.background) is .Some(paper) {return readable(paper)}
+    colors(dark && c.background=="Auto").dim
+}
+
 fn sidebar(mut s:App) needs { Mac } {
     let p=colors(s.dark)
     let left_alpha=pane_alpha(s.motion,true)
@@ -16,18 +32,23 @@ fn sidebar(mut s:App) needs { Mac } {
         else{
             s.outline_scroll=low(s.outline_scroll,high(0.0,s.map.items.len().to_f64()*32.0+112.0-s.h))
             let theme=map_ink(s.now.doc.sheets[s.now.page].canvas,s.dark)
-            for i in (s.outline_scroll/32.0).to_u64()..s.map.items.len() {
+            let timeline=s.now.doc.sheets[s.now.page].canvas.skeleton.starts_with("Timeline")
+            for i in (high(0.0,s.outline_scroll-4.0)/32.0).to_u64()..s.map.items.len() {
                 let it=s.map.items[i]
                 let y=100.0+i.to_f64()*32.0-s.outline_scroll
                 if y+32.0<96.0 {continue}
                 if y>s.h {break}
                 let r=Rect{x:8.0,y,w:s.left-16.0,h:32.0}
-                let x=low(s.left-64.0,20.0+it.depth.to_f64()*16.0)
-                if s.now.selected.contains(it.id) || s.hover=="jump:$i" {solid(r,8.0,p.selected)}
-                if i==0 {Mac.image("icons/kubai/list-tree.svg",x,y+8.0,16.0,16.0,p.fg,false)}
-                else {Mac.box(x+4.0,y+13.0,6.0,6.0,3.0,theme.branches[it.branch%4].line,0.0)}
-                Mac.text(it.title,x+22.0,y,s.left-x-38.0,32.0,13.0,if it.depth<2 {p.fg}else{p.dim},i==0,false)
-                s.hits.push(Hit{key:"jump",arg:i,rect:r})
+                let x=outline_text_x(s.left,it.depth)
+                if s.now.selected.contains(it.id) {solid(r,8.0,p.selected)}
+                else if s.hover=="jump:$i" {solid(r,8.0,p.control)}
+                if i==0 {Mac.image("icons/kubai/list-tree.svg",x-20.0,y+8.0,16.0,16.0,p.fg,false)}
+                else {
+                    let radius=if it.depth==1 {4.0f64}else{3.0f64}
+                    Mac.box(x-12.0-radius,y+16.0-radius,radius*2.0,radius*2.0,radius,outline_color(s.map,theme,it,timeline),0.0)
+                }
+                Mac.text(it.title,x,y,s.left-x-16.0,32.0,13.0,if it.depth<2 {p.fg}else{p.dim},i==0,false)
+                s.hits.push(Hit{key:"jump",arg:i,rect:r,radius:8.0})
             }
         }
         Mac.clip(0.0,0.0,0.0,0.0)
@@ -39,28 +60,52 @@ fn sidebar(mut s:App) needs { Mac } {
     Mac.pane(1,1,right_alpha)
     let r=inspector_rect(s)
     let x=r.x
-    panel(r,p.side,s.dark)
+    let ip=inspector_ink(s.dark)
+    panel(r,ip.side,s.dark)
     let tabs:Vec<str> = [tr("样式","Style"),tr("画布","Canvas"),tr("比较","Compare")]
     let n=if s.now.doc.sheets[s.now.page].root.comparison is .Some(_) {3u64}else{2u64}
     let empty=s.mark==0 && s.now.selected.is_empty()
     if s.panel>=n || (s.panel==0 && empty) {s.panel=1;s.inspector_scroll=0.0}
     let w=(s.right-32.0)/n.to_f64()
-    Mac.box(x+12.0,r.y+12.0,r.w-24.0,32.0,16.0,p.control,0.0)
+    Mac.box(x+12.0,r.y+12.0,r.w-24.0,32.0,16.0,ip.control,0.0)
     for i in 0..n {
         let tab=Rect{x:x+16.0+i.to_f64()*w,y:r.y+16.0,w,h:24.0}
-        if i==0 && empty {label(tab,tabs[i],12.0,p.dim|0x90000000,false);continue}
-        if i==s.panel {solid(tab,12.0,p.active)}
+        if i==0 && empty {label(tab,tabs[i],13.0,p.dim|0x90000000,false);continue}
+        if i==s.panel {solid(tab,12.0,if s.dark {ip.side}else{ip.active})}
         else if s.hover=="panel:$i" {solid(tab,12.0,p.selected)}
-        label(tab,tabs[i],12.0,if i==s.panel {p.fg}else{p.dim},i==s.panel)
+        label(tab,tabs[i],13.0,if i==s.panel {p.fg}else{p.dim},i==s.panel)
         s.hits.push(Hit{key:"panel",arg:i,rect:Rect{x:tab.x,y:tab.y-4.0,w,h:32.0}})
     }
     Mac.clip(x,r.y+56.0,r.w,r.h-56.0)
     let start=s.hits.len()
-    let body=Rect{x:x+16.0,y:r.y+64.0-s.inspector_scroll,w:r.w-32.0,h:r.h-64.0}
+    let inset=if s.right>=256.0 && s.panel!=2 {20.0f64}else{16.0f64}
+    let body=Rect{x:x+inset,y:r.y+64.0-s.inspector_scroll,w:r.w-2.0*inset,h:r.h-64.0}
     let end=if s.panel==1 {canvas_controls(mut s,body)}
         else if s.panel==0 && s.mark==0 {topic_controls(mut s,body)}
         else {object_controls(mut s,body)}
     s.inspector_limit=high(0.0,end+16.0+s.inspector_scroll-r.y-r.h)
+    let refocus=s.reveal_content
+    if refocus {
+        s.reveal_content=false
+        // The content heading is immediately above the first row.
+        let note=field_bounds(s,"inspect",4)
+        if note.w>0.0 {s.inspector_scroll=high(0.0,s.inspector_scroll+note.y-r.y-100.0)}
+    }
+    if refocus || s.inspector_scroll>s.inspector_limit {
+        // Collapsing a section near the bottom can shorten the scrolled page.
+        s.inspector_scroll=low(s.inspector_scroll,s.inspector_limit)
+        while s.hits.len()>start {let _=s.hits.try_pop()}
+        solid(Rect{x,y:r.y+56.0,w:r.w,h:r.h-56.0},0.0,ip.side)
+        body.y=r.y+64.0-s.inspector_scroll
+        let _=if s.panel==1 {canvas_controls(mut s,body)}
+            else if s.panel==0 && s.mark==0 {topic_controls(mut s,body)}
+            else {object_controls(mut s,body)}
+    }
+    if s.inspector_limit>0.0 {
+        let viewport=r.h-64.0
+        let height=high(32.0,viewport*viewport/(viewport+s.inspector_limit))
+        Mac.box(r.x+r.w-6.0,r.y+56.0+(viewport-height)*s.inspector_scroll/s.inspector_limit,3.0,height,1.5,p.dim|0x45000000,0.0)
+    }
     for j in start..s.hits.len() {s.hits[j].inspector=true}
     Mac.clip(0.0,0.0,0.0,0.0)
     Mac.clip(0.0,0.0,0.0,0.0)
@@ -92,11 +137,15 @@ fn header(mut s:App,r:Rect) needs { Mac } {
     let room=x-first-12.0
     let name=if s.path=="" {tr("未命名导图","Untitled")}else{path_name(s.path)}
     let status=if dirty(s) {tr("$name · 未保存","$name · Unsaved")}else{name.clone()}
-    if room>=24.0 && !(s.path=="" && Mac.english() && room<52.0) {
+    // A clipped placeholder or a lone ellipsis identifies no document.
+    let name_width=Mac.measure(name,13.0,false)
+    let min_name=if s.path=="" {name_width}else{low(name_width,40.0)}
+    let show_name=room>=min_name+if dirty(s) {12.0}else{0.0}
+    if show_name {
         let complete=Mac.measure(status,13.0,false)<=room
         let dot=if !complete && dirty(s) {12.0f64}else{0.0f64}
-        let caption=if complete {status.clone()}else{file_label(name,Mac.measure(name,13.0,false)>room-dot)}
-        let ink=colors(s.dark && s.now.doc.sheets[s.now.page].canvas.background=="Auto").dim
+        let caption=if complete {status.clone()}else{file_label(name,name_width>room-dot)}
+        let ink=filename_ink(s.now.doc.sheets[s.now.page].canvas,s.dark)
         Mac.caption(caption,first,y,room-dot,40.0,13.0,ink,false,false)
         if dot>0.0 {Mac.box(first+room-8.0,y+17.0,6.0,6.0,3.0,ink,0.0)}
         s.hits.push(Hit{key:"filename",rect:Rect{x:first,y,w:room,h:40.0},hint:if complete {""}else{status.clone()}})
@@ -112,7 +161,7 @@ fn header(mut s:App,r:Rect) needs { Mac } {
         let enabled=match tools[i] {
             "undo"=>!s.past.is_empty(),"redo"=>!s.future.is_empty(),"plus"=>true,
             "relation"=>s.now.selected.len()<=2,
-            "sibling"=>s.now.selected.len()==1 && selected(s)!=s.now.doc.sheets[s.now.page].root.id,
+            "sibling"=>s.now.selected.len()==1 && !s.map.items.is_empty() && selected(s)!=s.map.items[0].id,
             "summary" | "boundary"=>!s.now.selected.is_empty() && !s.now.selected.contains(s.now.doc.sheets[s.now.page].root.id),
             "rename"=>s.mark>0 || s.now.selected.len()==1,
             "child"=>s.now.selected.len()==1,
@@ -124,7 +173,7 @@ fn header(mut s:App,r:Rect) needs { Mac } {
     }
     tray(mut s,Rect{x:right-148.0,y,w:148.0,h:40.0})
     tool(mut s,right-144.0,y+4.0,"save","save",tr("保存  ⌘S","Save  ⌘S"),true)
-    if room<24.0 && dirty(s) {Mac.box(right-120.0,y+8.0,5.0,5.0,2.5,p.fg,0.0)}
+    if !show_name && dirty(s) {Mac.box(right-120.0,y+8.0,5.0,5.0,2.5,p.fg,0.0)}
     tool(mut s,right-108.0,y+4.0,"versions","history",tr("历史版本","Version History"),true)
     tool(mut s,right-72.0,y+4.0,"share","share",tr("分享","Share"),true)
     if s.right>0.0 {Mac.box(right-36.0,y+4.0,32.0,32.0,16.0,p.selected,0.0)}
@@ -178,7 +227,7 @@ fn footer(mut s:App,r:Rect) needs { Mac } {
     tool(mut s,pos+track.w,y+4.0,"newSheet","plus",tr("添加画布  ⇧⌘N","Add Sheet  ⇧⌘N"),true)
     tray(mut s,Rect{x:right-204.0,y,w:204.0,h:40.0})
     tool(mut s,right-200.0,y+4.0,"minus","minus",tr("缩小  ⌘−","Zoom Out  ⌘−"),true)
-    button(mut s,"actual",0,Rect{x:right-164.0,y:y+4.0,w:52.0,h:32.0},"${(s.cam.z*100.0+0.5).to_u64()}%",false)
+    button(mut s,"actual",0,Rect{x:right-164.0,y:y+4.0,w:52.0,h:32.0},if s.cam.z<0.01 {"<1%"}else{"${(s.cam.z*100.0+0.5).to_u64()}%"},false)
     tool(mut s,right-108.0,y+4.0,"plusZoom","plus",tr("放大  ⌘+","Zoom In  ⌘+"),true)
     tool(mut s,right-72.0,y+4.0,"fit","focus",tr("适应画布  ⇧⌘0","Fit to Window  ⇧⌘0"),true)
     tool(mut s,right-36.0,y+4.0,"full","maximize",tr("全屏","Full Screen"),true)
@@ -189,7 +238,19 @@ fn chrome(mut s:App) needs { Mac } {
     sidebar(mut s)
     Mac.round_clip(r.x,r.y,r.w,r.h,corners())
     header(mut s,r)
-    if s.editing=="" {footer(mut s,r)}
+    if s.editing=="" {
+        footer(mut s,r)
+        mini_map(mut s)
+        if !s.views.is_empty() && !s.find.active {
+            let back=Rect{x:r.x+20.0,y:r.y+60.0,w:32.0,h:32.0}
+            Mac.plate(back.x,back.y,32.0,32.0,16.0,p.card,12.0,if s.dark {0.38}else{0.12})
+            if s.hover=="parentView:0" && s.motion.now>=s.motion.hover_due {solid(back,16.0,p.selected)}
+            let ink=p.fg
+            segment(back.x+18.0,back.y+10.0,back.x+12.0,back.y+16.0,1.6,ink)
+            segment(back.x+12.0,back.y+16.0,back.x+18.0,back.y+22.0,1.6,ink)
+            s.hits.push(Hit{key:"parentView",rect:back,radius:16.0,hint:tr("返回上一级  Esc","Back to Parent  Esc"),icon:true})
+        }
+    }
     Mac.clip(0.0,0.0,0.0,0.0)
     if s.connecting {
         let t=if s.now.selected.is_empty() {tr("选择起点  ·  Esc 取消","Select start  ·  Esc to cancel")}else{tr("选择终点  ·  Esc 取消","Select end  ·  Esc to cancel")}
@@ -198,19 +259,22 @@ fn chrome(mut s:App) needs { Mac } {
         solid(badge,12.0,p.fg);label(badge,t,12.0,p.bg,false)
         s.hits.push(Hit{key:"tray",rect:badge,radius:12.0})
     }else if tip_ready(s) && s.editing=="" {
-        let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+20.0)
-        let rect=Rect{x:low(s.w-w-4.0,high(4.0,s.px-w/2.0)),y:if s.py>100.0 {s.py-44.0}else{s.py+28.0},w,h:24.0}
-        solid(rect,8.0,p.fg);label(rect,s.hint,12.0,p.bg,false)
+        hover_tip(s,p)
     }
 }
 fn paint(mut s:App) needs { Mac } {
     s.hits.clear()
+    let resizable= !s.home && !s.focus && !s.settings && !s.picker.open
+    Mac.gutters(if resizable {s.left}else{0.0},if resizable && s.right>0.0 {inspector_rect(s).x-gutter()}else{0.0},gutter(),s.h)
     if s.home || s.focus || s.settings {
         s.motion.left=0;s.motion.right=0;s.motion.fold=0
         Mac.pane(0,0,1.0);Mac.pane(1,0,1.0)
     }
-    if !s.find.active {let _=Mac.query(0,"",0.0,0.0,0.0)}
-    if !s.settings {Mac.titlebar(if s.home || s.focus {0.0}else{toolbar_center()})}
+    if !s.home || s.settings {s.home_find=false}
+    if !s.find.active && !s.home_find {let _=Mac.query(0,"",0.0,0.0,0.0)}
+    if s.home || s.settings || s.focus || !s.ai || s.left<=0.0 || !ai_ready(s) || s.token!=0 {
+        let _=Mac.composer(0,if s.home {""}else{s.now.doc.id.clone()},0.0,0.0,0.0,0.0)
+    }
     if s.settings {settings_view(mut s)}
     else if s.home {home(mut s)}
     else {

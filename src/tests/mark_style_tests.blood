@@ -1,0 +1,201 @@
+namespace limbri
+
+test "v0.0.2 Stroke JSON roundtrips without new keys and omits empty extensions" {
+    provide { Mac } {
+        assert std.json.encode(Stroke{})=="{\"dashed\":false,\"thick\":false,\"color\":null,\"bend\":0,\"arrows\":\"end\"}"
+        let root=node("根")
+        root.children=[node("甲"),node("乙"),node("丙")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        let c=root.children[2].id.clone()
+        assert annotate(mut root,[a.clone(),b.clone()],"relation")
+        assert annotate(mut root,[a.clone(),b.clone()],"boundary")
+        assert annotate(mut root,[b.clone(),move c],"summary")
+        root.annotations[0].style=.Some(Stroke{dashed:true,thick:true,color:.Some("Blue"),bend:48,arrows:"both"})
+        root.annotations[1].style=.Some(Stroke{dashed:false,thick:false,color:.Some("Mint"),bend:0,arrows:"end"})
+        let d=document(move root)
+        let plain=encode_map(d)
+        assert !needs_new_reader(plain)
+        assert !plain.contains("\"pattern\"") && !plain.contains("\"start_arrow\"") && !plain.contains("\"end_arrow\"")
+        assert !plain.contains("\"label_font\"") && !plain.contains("\"label_size\"") && !plain.contains("\"label_bold\"")
+        assert !plain.contains("\"label_color\"") && !plain.contains("\"label_decoration\"")
+        let .Some(restored)=decode(plain) else {assert false;return}
+        assert encode_map(restored)==plain
+    }
+}
+
+test "extended mark styles validate limits, reject mismatched kinds and roundtrip" {
+    provide { Mac } {
+        assert valid_stroke("relation",Stroke{color:.Some("#2A7B6F"),pattern:.Some(2),width:.Some(4),shape:.Some("Straight"),start_arrow:.Some("Ring"),end_arrow:.Some("Diamond"),label_font:.Some("Georgia"),label_size:.Some(18),label_bold:.Some(true),label_color:.Some("#D1495B"),label_decoration:.Some(7)})
+        assert valid_stroke("boundary",Stroke{color:.Some("#3B78C2"),pattern:.Some(1),width:.Some(3),shape:.Some("Bracket"),fill:.Some("#E8F5F1"),label_size:.Some(16),label_color:.Some("Graphite")})
+        assert valid_stroke("summary",Stroke{color:.Some("#8C74CB"),pattern:.Some(2),width:.Some(5),shape:.Some("Square"),label_bold:.Some(false)})
+        assert !valid_stroke("relation",Stroke{color:.Some("#12345")})
+        assert !valid_stroke("relation",Stroke{pattern:.Some(3)})
+        assert !valid_stroke("relation",Stroke{width:.Some(0)})
+        assert !valid_stroke("relation",Stroke{width:.Some(7)})
+        assert !valid_stroke("relation",Stroke{shape:.Some("Rounded")})
+        assert !valid_stroke("relation",Stroke{fill:.Some("#E8F5F1")})
+        assert !valid_stroke("relation",Stroke{start_arrow:.Some("Triangle")})
+        assert !valid_stroke("boundary",Stroke{shape:.Some("Curly")})
+        assert !valid_stroke("boundary",Stroke{end_arrow:.Some("Dot")})
+        assert !valid_stroke("summary",Stroke{shape:.Some("Curve")})
+        assert !valid_stroke("summary",Stroke{fill:.Some("Mint")})
+        assert !valid_stroke("boundary",Stroke{label_size:.Some(7)})
+        assert !valid_stroke("boundary",Stroke{label_size:.Some(73)})
+        assert !valid_stroke("boundary",Stroke{label_decoration:.Some(8)})
+        assert !valid_stroke("boundary",Stroke{label_font:.Some("Bad\nFont")})
+        let root=node("中心")
+        root.children=[node("甲"),node("乙")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        assert annotate(mut root,[a.clone(),b.clone()],"relation")
+        assert annotate(mut root,[a.clone(),b.clone()],"boundary")
+        assert annotate(mut root,[a.clone(),b.clone()],"summary")
+        root.annotations[0].label="关联说明"
+        root.annotations[0].style=.Some(Stroke{color:.Some("#2A7B6F"),pattern:.Some(2),width:.Some(4),shape:.Some("Elbow"),start_arrow:.Some("Dot"),end_arrow:.Some("Bar"),label_font:.Some("Georgia"),label_size:.Some(16),label_bold:.Some(true),label_color:.Some("#D1495B"),label_decoration:.Some(3)})
+        root.annotations[1].label="分组外框"
+        root.annotations[1].style=.Some(Stroke{color:.Some("#3B78C2"),pattern:.Some(1),width:.Some(3),shape:.Some("Capsule"),fill:.Some("#E8F5F1"),label_size:.Some(15),label_color:.Some("#1B382C")})
+        root.annotations[2].style=.Some(Stroke{color:.Some("#8C74CB"),pattern:.Some(2),width:.Some(4),shape:.Some("Round"),label_size:.Some(18),label_bold:.Some(true)})
+        let d=document(move root)
+        let encoded=encode_map(d)
+        assert needs_new_reader(encoded)
+        let .Some(restored)=decode(encoded) else {assert false;return}
+        assert std.json.encode(restored)==std.json.encode(d)
+    }
+}
+
+test "mark inspector actions, summary style sync, reset and undo/redo work" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("中心主题")
+        root.children=[node("分支一"),node("分支二"),node("分支三")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        let c=root.children[2].id.clone()
+        assert annotate(mut root,[a.clone(),b.clone()],"relation")
+        assert annotate(mut root,[a.clone(),b.clone()],"boundary")
+        assert annotate(mut root,[b.clone(),move c],"summary")
+        root.annotations[0].label="依赖"
+        root.annotations[1].label="核心区"
+        let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false,w:1024.0,h:640.0,left:0.0,right:240.0}
+        refresh(mut s,true)
+        // Relationship controls and parity_smoke compatibility
+        s.mark=1;s.panel=0
+        Mac.begin();paint(mut s);Mac.end()
+        for key in ["strokeColor","strokeDash","strokeWidth","arrows","reverse","pick.markShape","pick.markWidth","markColor","pick.markStartArrow","pick.markEndArrow","markFont","markSize","pick.markSize","markBold","markDeco","markLabelColor"] {
+            let found=false
+            for h in s.hits {if h.key==key {found=true;break}}
+            assert found
+        }
+        // Verify parity_smoke hit targets are directly reachable without scrolling
+        for pair in [("strokeWidth",1u64),("strokeColor",5u64),("strokeDash",1u64),("arrows",1u64),("reverse",0u64)] {
+            let hit=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
+            for h in s.hits {if h.key==pair.0 && h.arg==pair.1 {hit=h.rect;break}}
+            assert hit.w>0.0 && hit_test(s,hit.x+hit.w/2.0,hit.y+hit.h/2.0) is .Some(found) && found.key==pair.0 && found.arg==pair.1
+        }
+        action(mut s,"strokeWidth",1)
+        action(mut s,"strokeColor",5)
+        action(mut s,"strokeDash",1)
+        action(mut s,"arrows",1)
+        action(mut s,"reverse",0)
+        let rel=s.now.doc.sheets[0].root.annotations[0]
+        assert rel.members[0]==b && rel.style is .Some(st) && st.thick && st.dashed && st.arrows=="both"
+        action(mut s,"strokeDash",2)
+        choose_index(mut s,"pick.markShape",1)
+        choose_index(mut s,"pick.markWidth",5)
+        choose_index(mut s,"pick.markStartArrow",3)
+        choose_index(mut s,"pick.markEndArrow",4)
+        choose_index(mut s,"pick.markSize",9)
+        action(mut s,"markBold",0)
+        action(mut s,"markDeco",1)
+        let rel2=s.now.doc.sheets[0].root.annotations[0]
+        let .Some(st2)=rel2.style else {assert false;return}
+        assert mark_pattern(st2)==2 && mark_width(st2)==5.0
+        assert mark_shape("relation",st2)=="Straight" && mark_start_arrow(st2)=="Ring" && mark_end_arrow(st2)=="Diamond"
+        assert mark_label_size(rel2,st2)==18 && mark_label_bold(rel2,st2,false) && mark_label_decoration(rel2,st2)==2
+        let undo_count=s.past.len()
+        // Duplicate pick does not push redundant undo step
+        choose_index(mut s,"pick.markEndArrow",4)
+        assert s.past.len()==undo_count
+        history(mut s,false)
+        assert s.now.doc.sheets[0].root.annotations[0].style is .Some(st3) && mark_label_decoration(s.now.doc.sheets[0].root.annotations[0],st3)==0
+        history(mut s,true)
+        assert s.now.doc.sheets[0].root.annotations[0].style is .Some(st4) && mark_label_decoration(s.now.doc.sheets[0].root.annotations[0],st4)==2
+        // Boundary shape and fill
+        s.mark=2;s.inspector_scroll=0.0
+        Mac.begin();paint(mut s);Mac.end()
+        choose_index(mut s,"pick.markShape",3)
+        choose_index(mut s,"pick.markFill",3)
+        let bnd=s.now.doc.sheets[0].root.annotations[1]
+        assert bnd.style is .Some(bst) && mark_shape("boundary",bst)=="Bracket" && bst.fill is .Some(bf) && bf=="Mint"
+        // Summary brace style and summary_topic title style sync
+        s.mark=3;s.inspector_scroll=0.0
+        if s.now.doc.sheets[0].root.annotations[2].summary_topic is .Some(sub) {
+            let edited=sub.clone();edited.style.fill="Peach"
+            s.now.doc.sheets[0].root.annotations[2].summary_topic=.Some(move edited)
+        }
+        Mac.begin();paint(mut s);Mac.end()
+        choose_index(mut s,"pick.markShape",1)
+        choose_index(mut s,"pick.markSize",10)
+        action(mut s,"markDeco",0)
+        let sum=s.now.doc.sheets[0].root.annotations[2]
+        assert sum.style is .Some(sst) && mark_shape("summary",sst)=="Square"
+        assert sum.summary_topic is .Some(st_node) && st_node.style.size==20 && st_node.style.decoration==1 && st_node.style.fill=="Peach"
+        // Reset restores default and supports undo
+        action(mut s,"resetMark",0)
+        assert mark_is_default(s.now.doc.sheets[0].root.annotations[2])
+        history(mut s,false)
+        assert !mark_is_default(s.now.doc.sheets[0].root.annotations[2])
+    }
+}
+
+test "styled marks render to canvas and SVG export in both horizontal and vertical layouts" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("主图")
+        root.children=[node("一"),node("二"),node("三")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        let c=root.children[2].id.clone()
+        assert annotate(mut root,[a.clone(),b.clone()],"relation")
+        assert annotate(mut root,[a.clone(),b.clone()],"boundary")
+        assert annotate(mut root,[b.clone(),move c],"summary")
+        root.annotations[0].label="关系标签"
+        root.annotations[0].style=.Some(Stroke{color:.Some("#2A7B6F"),pattern:.Some(2),width:.Some(4),shape:.Some("Straight"),start_arrow:.Some("Square"),end_arrow:.Some("Diamond"),label_font:.Some("Georgia"),label_size:.Some(18),label_bold:.Some(true),label_color:.Some("#D1495B"),label_decoration:.Some(6)})
+        root.annotations[1].label="外框标签"
+        root.annotations[1].style=.Some(Stroke{color:.Some("#3B78C2"),pattern:.Some(1),width:.Some(3),shape:.Some("Capsule"),fill:.Some("#E8F5F1"),label_size:.Some(15),label_color:.Some("#1B382C")})
+        root.annotations[2].style=.Some(Stroke{color:.Some("#8C74CB"),pattern:.Some(2),width:.Some(4),shape:.Some("Square")})
+        let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false,w:900.0,h:600.0,left:0.0,right:216.0}
+        refresh(mut s,true)
+        // Verify narrow bilingual inspector renders cleanly without panic
+        Mac.language("en")
+        for idx in 1..=3u64 {s.mark=idx;Mac.begin();paint(mut s);Mac.end()}
+        Mac.language("zh-Hans")
+        for idx in 1..=3u64 {s.mark=idx;Mac.begin();paint(mut s);Mac.end()}
+        Mac.language("")
+        // Export SVG and verify colors, patterns, widths, fill and typography
+        let svg_path="../target/mark-style-test.svg"
+        Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+        assert Mac.render(svg_path,s.w,s.h)
+        let svg=take_text(Mac.read(svg_path))
+        assert svg.contains("#2a7b6f") && svg.contains("#3b78c2") && svg.contains("#8c74cb")
+        assert svg.contains("#e8f5f1") && svg.contains("#d1495b") && svg.contains("#1b382c")
+        assert svg.contains("stroke-dasharray='0.1 ") && svg.contains("stroke-width='4'")
+        assert svg.contains("Georgia") && svg.contains("underline line-through")
+        assert svg.contains("关系标签") && svg.contains("外框标签")
+        // Boundary background fill is drawn before branch paths so branches stay visible on top
+        let fill_pos=std.text.find(svg,"#e8f5f1") ?? 999999u64
+        let path_pos=std.text.find(svg,"<path") ?? 0u64
+        assert fill_pos<path_pos
+        // Verify vertical layout + alternative shapes (Elbow, Bracket, Round/Straight/Line)
+        s.now.doc.sheets[0].canvas.skeleton="OrgDown"
+        s.now.doc.sheets[0].root.annotations[0].style=.Some(Stroke{shape:.Some("Elbow"),start_arrow:.Some("Dot"),end_arrow:.Some("Bar")})
+        s.now.doc.sheets[0].root.annotations[1].style=.Some(Stroke{shape:.Some("Bracket"),fill:.Some("Mint"),pattern:.Some(1)})
+        for brace in ["Curly","Square","Round","Straight","Line"] {
+            s.now.doc.sheets[0].root.annotations[2].style=.Some(Stroke{shape:.Some(brace.clone()),pattern:.Some(1),width:.Some(2)})
+            refresh(mut s,true)
+            Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+            assert Mac.render(svg_path,s.w,s.h)
+        }
+    }
+}

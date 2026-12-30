@@ -5,7 +5,7 @@ namespace limbri
 struct Motion {
     now:u64=0,reduced:bool=false,
     hover_due:u64=0,warm_until:u64=0,tip_due:u64=0,
-    left:u64=0,right:u64=0,left_width:f64=0.0,left_open:bool=false,right_open:bool=false,
+    left:u64=0,right:u64=0,left_width:f64=0.0,right_width:f64=0.0,left_open:bool=false,right_open:bool=false,
     fold:u64=0,parent:u64=0,end:u64=0
 }
 fn progress(now:u64,start:u64,duration:u64) -> f64 {
@@ -36,7 +36,7 @@ fn start_hover(mut s:App,h:Hit) needs { Mac } {
     s.hint=h.hint.clone()
     if h.key=="jump" && h.arg<s.map.items.len() {
         let it=s.map.items[h.arg]
-        let width=s.left-low(s.left-64.0,20.0+it.depth.to_f64()*16.0)-38.0
+        let width=s.left-outline_text_x(s.left,it.depth)-16.0
         if Mac.measure(it.title,13.0,h.arg==0)>width {s.hint=it.title.clone()}
     }
     if h.icon && h.key!="disabled" {
@@ -44,7 +44,14 @@ fn start_hover(mut s:App,h:Hit) needs { Mac } {
     }
     if s.hint!="" {s.motion.tip_due=s.motion.now+360}
 }
-fn tip_ready(s:App) -> bool {s.hint!="" && s.motion.now>=s.motion.tip_due && s.drag==""}
+fn hover_tip(s:App,p:Ink) needs { Mac } {
+    let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+24.0)
+    let x=low(s.w-w-4.0,high(4.0,s.px-w/2.0))
+    let y=if s.py>100.0 {s.py-44.0}else{s.py+28.0}
+    solid(Rect{x,y,w,h:24.0},8.0,p.fg)
+    Mac.caption(s.hint,x+8.0,y,w-16.0,24.0,12.0,p.bg,false,true)
+}
+fn tip_ready(s:App) -> bool {!s.picker.open && s.hint!="" && s.motion.now>=s.motion.tip_due && s.drag==""}
 fn pane_alpha(m:Motion,left:bool) -> f64 {
     if m.reduced {return 1.0}
     let opening=if left {m.left_open}else{m.right_open}

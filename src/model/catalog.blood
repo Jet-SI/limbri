@@ -72,3 +72,8 @@ fn palette_name(n:u64) -> str needs { Mac } {
         _ => tr("枝间默认","Limbri")
     }
 }
+
+fn skeleton_index(sk:str) -> u64 {
+    for i in 0..18u64 {if skeleton(i)==sk {return i}}
+    0
+}

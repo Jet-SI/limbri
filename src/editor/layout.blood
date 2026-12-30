@@ -15,46 +15,83 @@ fn union_rect(a:Rect,b:Rect) -> Rect {span(low(a.x,b.x),low(a.y,b.y),high(a.x+a.
 struct Camera { x:f64=0.0,y:f64=0.0,z:f64=1.0 }
 fn Camera.project(cam:Camera,r:Rect) -> Rect {Rect{x:cam.x+r.x*cam.z,y:cam.y+r.y*cam.z,w:r.w*cam.z,h:r.h*cam.z}}
 fn Camera.zoom(mut cam:Camera,x:f64,y:f64,scale:f64) {
-    let z=low(2.0,high(0.05,scale))
+    let z=low(2.0,high(0.000001,scale))
     cam.x=x+(cam.x-x)*z/cam.z
     cam.y=y+(cam.y-y)*z/cam.z
     cam.z=z
 }
 fn center(bounds:Rect,area:Rect,fit:bool) -> Camera {
-    let z=if fit {high(0.05,low(1.0,low(area.w/(bounds.w+72.0),area.h/(bounds.h+72.0))))}else{1.0}
+    let z=if fit {high(0.000001,low(1.0,low(area.w/(bounds.w+72.0),area.h/(bounds.h+72.0))))}else{1.0}
     Camera{x:area.x+area.w/2.0-(bounds.x+bounds.w/2.0)*z,y:area.y+area.h/2.0-(bounds.y+bounds.h/2.0)*z,z}
 }
 
-struct Item {
-    id:str,title:str,lines:Vec<str>,depth:u64,parent:u64,branch:u64,side:f64,rect:Rect,
-    children:Vec<u64> = [], breadth:f64=0.0,
-    size:f64,bold:bool,folded:bool,has_child:bool,shape:str,fill:str,
-    style:Style,note:bool,link:bool,tag_list:Vec<str>, prefix:str, tags:str="",image:Option<str> = .None
+fn zoom_by(mut s:App,x:f64,y:f64,delta:f64) {
+    let floor=low(0.05,center(s.map.bounds,area(s),true).z)
+    let next=s.cam.z+delta*low(1.0,s.cam.z*2.0)
+    s.cam.zoom(x,y,high(floor,next))
 }
+fn index_of(l:Layout,id:str) -> u64 {l.indices.get(id) ?? l.items.len()}
+
+fn note_excerpt(text:str) -> str {
+    if text=="" {return ""}
+    let out=""
+    let count=0u64
+    for c in text.chars() {
+        if c==10 || c==13 || count==80 {out.push("…");break}
+        if c>=32 {out.push(std.text.from_scalar(c));count+=1}
+    }
+    move out
+}
+struct Item {
+    id:str,title:str,rich:str="",lines:Vec<str>,depth:u64,parent:u64,ordinal:u64=0,branch:u64,side:f64,rect:Rect,
+    children:Vec<u64> = [], breadth:f64=0.0, floating:bool=false, detached:bool=false,
+    size:f64,bold:bool,vertical:bool=false,folded:bool,has_child:bool,shape:str,fill:str,
+    style:Style,note:bool,note_lines:Vec<str> = [],note_preview:str="",link_preview:str="",link:bool,tag_list:Vec<str>, prefix:str, tags:str="",image:Option<str> = .None
+}
+// Contiguous preorder runs preserve z-order, including wires that cross the
+// viewport with both endpoints outside it. Rebuilt only after a layout change.
+struct Run {first:u64,end:u64,nodes:Rect,edges:Rect}
 struct Layout {
+    font:str="Auto",cjk_font:str="Auto",show_notes:bool=false,indices:Map<str,u64> = Map.new(),runs:Vec<Run> = [],
     items:Vec<Item> = [], vertical:bool=false, gap:f64=20.0,
     bounds:Rect=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
 }
 fn measure(mut l:Layout,n:Node,root:Node,winner_id:str,depth:u64,parent:u64,branch:u64,side:f64) -> u64 needs { Mac } {
     let i=l.items.len()
-    let bold=n.style.weight=="Bold" || (n.style.weight=="Auto" && depth<2)
+    let bold=weight_code(n.style.weight)>=6 || (n.style.weight=="Auto" && depth<2)
     let size=if depth==0 {19.0f64}else if depth==1 {15.0f64}else{13.5f64}
     if n.style.scale=="Small" {size-=1.5}
     if n.style.scale=="Large" {size+=2.5}
+    if n.style.size>0 {size=n.style.size.to_f64()}
+    let (fx,fy)=content_factors(n.style.shape)
+    let padding=text_inset(n.style.shape)*2.0+8.0
+    let outer=if n.style.width>0 {n.style.width.to_f64()}else{300.0f64}
+    let largest=size
+    for run in n.runs {largest=high(largest,run.size.to_f64())}
+    let limit=high(outer*fx,largest+padding)
+    let face=resolve_face(n.style,l.font)
+    if face!="" || l.cjk_font!="Auto" || type_flags(n.style)!=0 {Mac.topic_face(face,l.cjk_font,type_flags(n.style))}
     let lines:Vec<str> = []
-    let measured=Mac.measure(n.title,size,bold)
-    if measured<=268.0 && !n.title.contains("\n") && !n.title.contains("\r") {lines.push(n.title.clone())}
+    let rich=if n.runs.is_empty() {""}else{std.json.encode(n.runs)}
+    let dims=if rich=="" {0u64}else{Mac.rich(n.title,rich,size,bold,1.0,0,0.0,0.0,limit-padding,0.0,0)}
+    let measured=if rich=="" {Mac.measure(n.title,size,bold)}else{(dims>>32).to_f64()}
+    if rich!="" {lines.push(n.title.clone())}
+    else if measured<=limit-padding && !n.title.contains("\n") && !n.title.contains("\r") {lines.push(n.title.clone())}
     else {
-        let wrapped=take_text(Mac.wrap(n.title,size,bold,264.0))
+        let wrapped=take_text(Mac.wrap(n.title,size,bold,limit-padding-4.0))
         lines=wrapped.split("\n")
         if lines.is_empty() {lines.push(n.title.clone())}
     }
-    let w=high(if depth==0 {116.0}else if depth==1 {88.0}else{56.0},low(300.0,measured+32.0))
+    if face!="" || l.cjk_font!="Auto" || type_flags(n.style)!=0 {Mac.typeface("",0)}
+    let minimum=if depth==0 {116.0f64}else if depth==1 {88.0f64}else{56.0f64}
+    let w=high(minimum*fx,low(limit,measured+padding))
     let h=if depth==0 {46.0f64}else{36.0f64}
+    h=high(h,size+16.0)
     h+=(size+6.0)*(lines.len()-1).to_f64()
+    if rich!="" {h=high(h,(dims&4294967295).to_f64()+14.0)}
     let fill=if n.id==winner_id {"Mint"}else{n.style.fill.clone()}
     let tags=""
-    if n.details.note!="" {tags.push("≡  ")}
+    if n.details.note!="" && !l.show_notes {tags.push("≡  ")}
     if n.details.link!="" {tags.push("↗  ")}
     let prefix=tags.clone()
     let colored=false
@@ -62,14 +99,26 @@ fn measure(mut l:Layout,n:Node,root:Node,winner_id:str,depth:u64,parent:u64,bran
         if !colored && root.tag_colors.get_cloned(tag) is .Some(value) {fill=value.clone();colored=true}
         tags.push("#");tags.push(tag);tags.push(" ")
     }
-    if tags!="" {h+=18.0;w=high(w,low(300.0,Mac.measure(tags,11.0,false)+20.0))}
+    if tags!="" {h+=18.0;w=high(w,low(limit,Mac.measure(tags,11.0,false)+20.0))}
     if n.details.image is .Some(_) {h+=84.0;w=high(w,136.0)}
+    if n.style.width>0 {w=limit}
+    let note_lines:Vec<str> = []
+    if l.show_notes && n.details.note!="" {
+        // Leave room for optical font width changes at non-integral zoom.
+        if n.style.width==0 {w=high(w,low(low(252.0,limit),Mac.measure(n.details.note,12.0,false)+padding+4.0))}
+        note_lines=take_text(Mac.wrap(n.details.note,12.0,false,w-padding-4.0)).split("\n")
+        h+=note_lines.len().to_f64()*16.0+4.0
+    }
+    w/=fx;h/=fy
     let r=Rect{x:0.0,y:0.0,w,h}
-    l.items.push(Item{style:n.style.clone(),note:n.details.note!="",link:n.details.link!="",id:n.id.clone(),title:n.title.clone(),lines:move lines,depth,parent,branch,side,rect:r,size,bold,folded:n.collapsed,has_child:!n.children.is_empty(),shape:n.style.shape.clone(),fill:move fill,tag_list:n.details.tags.clone(),prefix:move prefix,tags:move tags,image:n.details.image.clone()})
+    let _=l.indices.insert(n.id.clone(),i)
+    l.items.push(Item{rich:move rich,vertical:l.vertical,style:n.style.clone(),note_lines:move note_lines,
+        note_preview:note_excerpt(n.details.note),link_preview:safe_label(n.details.link),note:n.details.note!="",link:n.details.link!="",id:n.id.clone(),title:n.title.clone(),lines:move lines,depth,parent,branch,side,rect:r,size,bold,folded:n.collapsed,has_child:!n.children.is_empty(),shape:n.style.shape.clone(),fill:move fill,tag_list:n.details.tags.clone(),prefix:move prefix,tags:move tags,image:n.details.image.clone()})
     let total=0.0f64
     if !n.collapsed {
-        for child in n.children {
-            let k=measure(mut l,child,root,winner_id,depth+1,i,branch,side)
+        for j in 0..n.children.len() {
+            let k=measure(mut l,n.children[j],root,winner_id,depth+1,i,branch,side)
+            l.items[k].ordinal=j
             l.items[i].children.push(k)
             if total>0.0 {total+=l.gap}
             total+=l.items[k].breadth
@@ -98,11 +147,17 @@ fn arrange(mut l:Layout,i:u64,axis:f64,cross:f64) {
 fn layout(sh:Sheet) -> Layout needs { Mac } {
     let sk=sh.canvas.skeleton
     let vertical=sk.starts_with("Org") || sk=="TimelineVertical"
-    let l=Layout{vertical,gap:if sh.canvas.compact || sk=="MindMapCompact" {12.0}else{24.0}}
+    let l=Layout{vertical,font:sh.canvas.font.clone(),cjk_font:sh.canvas.cjk_font.clone(),show_notes:sh.canvas.show_notes,gap:if sh.canvas.compact || sk=="MindMapCompact" {12.0}else{24.0}}
     let n=sh.root
-    let top=Node{id:n.id.clone(),title:n.title.clone(),children:[],collapsed:false,style:n.style.clone(),details:n.details.clone()}
+    let top=Node{id:n.id.clone(),runs:n.runs.clone(),title:n.title.clone(),children:[],collapsed:false,style:n.style.clone(),details:n.details.clone()}
     let _=measure(mut l,top,n,"",0,0,0,1.0)
-    l.items[0].has_child=!n.children.is_empty();l.items[0].folded=n.collapsed
+    let normal_count=0u64
+    let attached_count=0u64
+    for c in n.children {
+        if !positioned(c,sh.canvas.free_layout) {normal_count+=1;attached_count+=1}
+        else if c.floating is .Some(pos) && !pos.detached {attached_count+=1}
+    }
+    l.items[0].has_child=attached_count>0;l.items[0].folded=n.collapsed
     let r=l.items[0].rect
     l.items[0].rect.x= -r.w/2.0;l.items[0].rect.y= -r.h/2.0
     let win=winner(n)
@@ -113,17 +168,23 @@ fn layout(sh:Sheet) -> Layout needs { Mac } {
         let side=if pass==0 {-1.0f64}else{1.0f64}
         let group:Vec<u64> = []
         let total=0.0f64
+        let normal_idx=0u64
         for j in 0..n.children.len() {
             let c=n.children[j]
+            if positioned(c,sh.canvas.free_layout) {continue}
             let left=sk.starts_with("LogicLeft") || sk=="OrgUp"
             if sk.starts_with("MindMap") {
-                left=if c.branch_side is .Some(v) {v=="Left"}else{j<n.children.len()/2}
-                if sk=="MindMapClockwise" {left=j>=(n.children.len()+1)/2}
+                left=if c.branch_side is .Some(v) {v=="Left"}else{normal_idx<normal_count/2}
+                if sk=="MindMapClockwise" {left=normal_idx>=(normal_count+1)/2}
             }
+            let cur_idx=normal_idx
+            normal_idx+=1
             if left!=(pass==0) {continue}
             let branch=if c.branch_color is .Some(color) {color}else{j}
-            let direction=if sk=="TimelineAlternating" && j%2==1 {-1.0f64}else{side}
+            let direction=if sk=="TimelineAlternating" && cur_idx%2==1 {-1.0f64}else{side}
             let k=measure(mut l,c,n,win,1,0,branch,direction)
+            // Layout visits the two sides separately. Dragging uses document order.
+            l.items[k].ordinal=j
             group.push(k);l.items[0].children.push(k)
             total+=l.items[k].breadth+l.gap
         }
@@ -139,7 +200,26 @@ fn layout(sh:Sheet) -> Layout needs { Mac } {
             start+=b+l.gap
         }
     }
+    arrange_branches(mut l,sh.canvas)
+    layout_floating(mut l,sh,win)
+    let first_summary=l.items.len()
     attach_summaries(mut l,n)
-    for item in l.items {l.bounds=union_rect(l.bounds,item.rect)}
+    if family_index(sk)<2 && first_summary<l.items.len() {arrange_summary_branches(mut l,first_summary,sh.canvas)}
+    let previous=0u64
+    for i in 0..l.items.len() {
+        let item=l.items[i]
+        let r=item.rect
+        l.bounds=union_rect(l.bounds,r)
+        let axis=timeline && item.depth==1 && item.parent!=i && !item.floating
+        let edges=if item.parent==i || item.detached {r}else{union_rect(r,l.items[if axis {previous}else{item.parent}].rect)}
+        if axis {previous=i}
+        if i%16==0 {l.runs.push(Run{first:i,end:i+1,nodes:r,edges})}
+        else {
+            let k=l.runs.len()-1
+            l.runs[k].end=i+1
+            l.runs[k].nodes=union_rect(l.runs[k].nodes,r)
+            l.runs[k].edges=union_rect(l.runs[k].edges,edges)
+        }
+    }
     move l
 }

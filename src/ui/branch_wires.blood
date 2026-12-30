@@ -1,0 +1,99 @@
+namespace limbri
+
+fn branch_route(route:str,c:Canvas,vertical:bool) -> str {
+    if route!="Auto" {return route.clone()}
+    if c.straight {return "Straight"}
+    if c.line!="" {return c.line.clone()}
+    let sk=c.skeleton
+    if sk=="MindMapStar" {return "Straight"}
+    if sk.contains("Elbow") || sk.contains("Bracket") || (vertical && sk!="OrgDownCurve") {"Elbow"}else{"Curve"}
+}
+fn branch_width(parent:Style,c:Canvas,depth:u64,timeline:bool) -> f64 {
+    if parent.line_width>0 {return parent.line_width.to_f64()}
+    if c.line_width is .Some(w) {return w.to_f64()}
+    let width=if timeline {2.6f64}else if depth==1 {2.2f64}else{1.35f64}
+    width*if c.thin {0.68}else{1.0}
+}
+fn branch_color(parent:Style,m:MapInk,it:Item,timeline:bool) -> u32 {
+    if parent.branch_rainbow ?? false {
+        if !m.palette_lines.is_empty() {return m.palette_lines[it.ordinal%m.palette_lines.len()]}
+        return m.branches[it.ordinal%m.branches.len()].line
+    }
+    color_code(parent.line_color) ?? if timeline {m.spine}else{m.branches[it.branch%m.branches.len()].line}
+}
+fn wire(r:Rect,to:Rect,vertical:bool,side:f64,c:Canvas,color:u32,width:f64) needs { Mac } {
+    branch_wire(r,to,vertical,side,c,color,width,"Auto","None",1.0,0)
+}
+// dx,dy is the unit tangent pointing into the destination. Return the
+// amount to trim from the shaft to leave an outlined diamond unfilled.
+fn branch_tip(x:f64,y:f64,dx:f64,dy:f64,ending:str,z:f64,width:f64,color:u32) -> f64 needs { Mac } {
+    if ending=="Dot" {
+        let d=high(3.0*z,width)
+        Mac.box(x-d,y-d,d*2.0,d*2.0,d,color,0.0)
+    }else if ending=="Arrow" {
+        let d=high(7.0*z,width*2.0)
+        for dir in [-0.52f64,0.52f64] {segment(x,y,x-d*(dx+dy*dir),y-d*(dy-dx*dir),width,color)}
+    }else if ending=="Square" {
+        let d=high(3.5*z,width*0.85)
+        Mac.box(x-(dx+1.0)*d,y-(dy+1.0)*d,d*2.0,d*2.0,0.0,color,0.0)
+    }else if ending=="Tee" {
+        let d=high(5.0*z,width*1.1)
+        let u=x-dx*width/2.0;let v=y-dy*width/2.0
+        segment(u+dy*d,v-dx*d,u-dy*d,v+dx*d,width,color)
+    }else if ending=="Diamond" {
+        let d=high(5.0*z,width*1.25)
+        for sign in [-1.0f64,1.0f64] {
+            let u=x-d*(dx+dy*sign)
+            let v=y-d*(dy-dx*sign)
+            segment(x,y,u,v,width,color)
+            segment(u,v,x-2.0*d*dx,y-2.0*d*dy,width,color)
+        }
+        return 2.0*d
+    }
+    0.0
+}
+fn branch_wire(r:Rect,to:Rect,vertical:bool,side:f64,c:Canvas,color:u32,width:f64,route:str,ending:str,z:f64,pattern:u64) needs { Mac } {
+    let a=r.x+r.w/2.0
+    let b=r.y+r.h/2.0
+    let x=to.x+to.w/2.0
+    let y=to.y+to.h/2.0
+    if vertical {b+=side*r.h/2.0;y-=side*to.h/2.0}
+    else {a+=side*r.w/2.0;x-=side*to.w/2.0}
+    let kind=branch_route(route,c,vertical)
+    if ending!="None" {
+        let dx=if vertical {0.0f64}else{side}
+        let dy=if vertical {side}else{0.0f64}
+        if kind=="Straight" {
+            let size=high(0.000001,std.f64.sqrt((x-a)*(x-a)+(y-b)*(y-b)))
+            dx=(x-a)/size;dy=(y-b)/size
+        }
+        let trim=branch_tip(x,y,dx,dy,ending,z,width,color)
+        x-=trim*dx;y-=trim*dy
+    }
+    if kind=="Straight" {Mac.pattern_line(a,b,a,b,x,y,x,y,width,color,pattern);return}
+    let fraction=if kind=="Angled" {0.25f64}else{0.5f64}
+    let u=if vertical {a}else{a+(x-a)*fraction}
+    let v=if vertical {b+(y-b)*fraction}else{b}
+    let m=if vertical {x}else{x-(x-a)*fraction}
+    let n=if vertical {y-(y-b)*fraction}else{y}
+    if kind=="RoundElbow" {
+        // A cubic quarter circle at each turn, clamped for shallow and short runs.
+        let radius=low(10.0*z,low(norm(x-a),norm(y-b))/2.0)
+        if radius<=0.0 {Mac.pattern_line(a,b,a,b,x,y,x,y,width,color,pattern);return}
+        let rx=if x>a {radius}else{-radius}
+        let ry=if y>b {radius}else{-radius}
+        let dx=if vertical {0.0f64}else{rx}
+        let dy=if vertical {ry}else{0.0f64}
+        let cx=rx-dx;let cy=ry-dy
+        let k=0.44771525f64
+        Mac.pattern_line(a,b,a,b,u-dx,v-dy,u-dx,v-dy,width,color,pattern)
+        Mac.pattern_line(u-dx,v-dy,u-dx*k,v-dy*k,u+cx*k,v+cy*k,u+cx,v+cy,width,color,pattern)
+        Mac.pattern_line(u+cx,v+cy,u+cx,v+cy,m-cx,n-cy,m-cx,n-cy,width,color,pattern)
+        Mac.pattern_line(m-cx,n-cy,m-cx*k,n-cy*k,m+dx*k,n+dy*k,m+dx,n+dy,width,color,pattern)
+        Mac.pattern_line(m+dx,n+dy,m+dx,n+dy,x,y,x,y,width,color,pattern)
+    }else if kind=="Elbow" || kind=="Angled" {
+        Mac.pattern_line(a,b,a,b,u,v,u,v,width,color,pattern)
+        Mac.pattern_line(u,v,u,v,m,n,m,n,width,color,pattern)
+        Mac.pattern_line(m,n,m,n,x,y,x,y,width,color,pattern)
+    }else{Mac.pattern_line(a,b,u,v,m,n,x,y,width,color,pattern)}
+}

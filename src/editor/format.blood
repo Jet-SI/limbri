@@ -1,0 +1,92 @@
+namespace limbri
+
+fn format_number(s:App,key:str,title:str,initial:u64,min:u64,max:u64) -> Option<u64> needs { Mac } {
+    let hint=tr("$title（$min–$max，留空自动）","$title ($min–$max, blank for Auto)")
+    let .Some(text)=inline_input(s,key,if initial==0 || initial==9999 {""}else{"$initial"},hint) else {return .None}
+    let value=text.trim()
+    if value=="" {return .Some(0)}
+    let number=std.num.parse_u64(value) ?? 0u64
+    if number<min || number>max {
+        alert(tr("请输入 $min 到 $max 的整数","Enter a whole number between $min and $max."))
+        return .None
+    }
+    .Some(number)
+}
+fn format_topic(mut s:App,key:str,i:u64) needs { Mac } {
+    if s.mark!=0 || s.now.selected.is_empty() {return}
+    let st=selected_style(s)
+    match key {
+        "font"=>{
+            let face=inspector_font(s,key,st.font)
+            if font_ok(face) {write_topic(mut s,key,face)}
+        },
+        "decoration"=>{
+            if i>2 {return}
+            let bit=1u64<<i
+            write_topic(mut s,if (st.decoration&bit)==0 {"setBit"}else{"clearBit"},"$bit")
+        },
+        "customFill"|"border"|"ink"|"line_color"=>{
+            let current=match key {"ink"=>st.ink.clone(),"border"=>st.border.clone(),"line_color"=>st.line_color.clone(),_=>st.fill.clone()}
+            let color=pick_paint(mut s,key,0,current)
+            if paint_ok(color) {write_topic(mut s,if key=="customFill" {"fill"}else{key},color)}
+        },
+        "clearFill"=>write_topic(mut s,"fill","Clear"),
+        "width"=>{
+            if format_number(s,key,tr("主题宽度","Topic width"),st.width,72,960) is .Some(n) {write_topic(mut s,key,"$n")}
+        },
+        "size"=>{
+            if format_number(s,key,tr("字号","Font size"),st.size,8,72) is .Some(n) {write_topic(mut s,key,"$n")}
+        },
+        "autoWidth"=>write_topic(mut s,"width","0"),
+        _=>{}
+    }
+}
+fn palette_color(c:Canvas,i:u64) -> str {
+    if i<c.swatches.len() {return c.swatches[i].clone()}
+    color_hex(if i==4 {0xd6a044u32}else if i==5 {0xd57f99u32}else{branch_ink(if c.monochrome {"Ink"}else{c.palette.clone()},i)})
+}
+fn format_canvas(mut s:App,key:str,i:u64) needs { Mac } {
+    let c=s.now.doc.sheets[s.now.page].canvas.clone()
+    match key {
+        "canvasFont"|"cjkFont"=>{
+            let face=inspector_font(s,key,if key=="cjkFont" {c.cjk_font}else{c.font})
+            if !font_ok(face) {return}
+            if key=="cjkFont" {c.cjk_font=move face}else{c.font=move face}
+        },
+        "canvasInk"|"customPaper"|"canvasColor"|"swatch"=>{
+            if i>=6 {return}
+            let seed=match key {
+                "canvasInk"=>c.ink.clone(),"canvasColor"=>c.line_color.clone(),
+                "customPaper"=>color_hex(map_ink(c,s.dark).paper),_=>palette_color(c,i)
+            }
+            let color=pick_paint(mut s,key,i,seed)
+            if !paint_ok(color) {return}
+            match key {
+                "canvasInk"=>c.ink=move color,
+                "customPaper"=>c.background=move color,
+                "canvasColor"=>{c.line_color=move color;c.rainbow=c.line_color=="Auto"},
+                _=>{
+                    if color=="Auto" {c.swatches.clear()}
+                    else {
+                        if c.swatches.is_empty() {
+                            for j in 0..6u64 {let swatch=palette_color(c,j);c.swatches.push(move swatch)}
+                        }
+                        c.swatches[i]=move color
+                        c.rainbow=true
+                    }
+                }
+            }
+        },
+        "watermark"=>{
+            let .Some(text)=inline_input(s,key,c.watermark,tr("输入文本","Enter text")) else {return}
+            if text.len>192 {alert(tr("水印文字过长","Watermark text is too long."));return}
+            if c.watermark=="" {c.watermark_off=false}
+            c.watermark=text.trim()
+        },
+        "opacity"=>{if i>3 {return};c.opacity=[8u64,15u64,30u64,50u64][i]},
+        "angle"=>{if i>2 {return};c.angle=if i==0 {-30i64}else if i==1 {0i64}else{30i64}},
+        "density"=>{if i>2 {return};c.density=i},
+        _=>return
+    }
+    change_canvas(mut s,move c)
+}

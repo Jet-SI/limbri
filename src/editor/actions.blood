@@ -27,14 +27,24 @@ fn add_sheet(mut s:App) needs { Mac } {
     reset_selection(mut s);s.panel=0
     commit(mut s,move before);refresh(mut s,true)
 }
+fn rename_sheet(mut s:App,i:u64) needs { Mac } {
+    if i>=s.now.doc.sheets.len() {return}
+    let tab=field_bounds(s,"sheet",i)
+    if tab.w<=0.0 {return}
+    let w=high(144.0,tab.w)
+    let r=Rect{x:low(tab.x,s.w-w-8.0),y:tab.y,w,h:tab.h}
+    let name=s.now.doc.sheets[i].title.clone()
+    let .Some(t)=edit_at(r,name,tr("画布名称","Sheet Name")) else {return}
+    if t.trim()=="" || t.trim()==name {return}
+    let before=s.now.clone()
+    s.now.doc.sheets[i].title=t.trim()
+    commit(mut s,move before)
+}
 fn sheet_menu(mut s:App,i:u64) needs { Mac } {
     let k=choose(s,if s.now.doc.sheets.len()>1 {tr("重命名|复制画布|删除画布","Rename|Duplicate Sheet|Delete Sheet")}else{tr("重命名|复制画布","Rename|Duplicate Sheet")})
+    if k==1 {rename_sheet(mut s,i);return}
     let before=s.now.clone()
-    if k==1 {
-        let .Some(t)=prompt(tr("画布名称","Sheet Name"),s.now.doc.sheets[i].title) else {return}
-        if t.trim()=="" {return}
-        s.now.doc.sheets[i].title=t.trim()
-    }else if k==2 {
+    if k==2 {
         let c=s.now.doc.sheets[i].clone()
         c.id=uid();c.root=duplicate(c.root);c.title.push(tr(" 副本"," Copy"))
         s.now.page=s.now.doc.sheets.len()
@@ -51,8 +61,8 @@ fn search(mut s:App) needs { Mac } {
         else {begin_find(mut s,false)}
         return
     }
-    let .Some(q)=prompt(tr("搜索","Search"),s.search) else {return}
-    s.search=q.trim();s.home_scroll=0.0
+    if s.home_find {let _=Mac.query(3,"",0.0,0.0,0.0)}
+    s.home_find=true
 }
 fn mark(mut s:App,kind:str) needs { Mac } {
     if kind=="relation" && s.now.selected.len()<2 {
@@ -72,31 +82,23 @@ fn erase(mut s:App) needs { Mac } {
     if s.mark>0 {s.panel=0;inspect(mut s,6);return}
     let before=s.now.clone()
     let page=s.now.page
-    let changed=false
     let parent=location(s.now.doc.sheets[page].root,selected(s)).0.clone()
+    let ids=selected_ids(s.now.selected)
     for c in s.now.doc.sheets[page].root.children {
-        if s.now.selected.contains(c.id) {pin_branches(mut s.now.doc.sheets[page].root);break}
+        if ids.contains(c.id) {pin_branches(mut s.now.doc.sheets[page].root);break}
     }
-    for id in s.now.selected {if detach(mut s.now.doc.sheets[page].root,id) {changed=true}}
-    if !changed {return}
+    if !remove_selected(mut s.now.doc.sheets[page].root,ids) {s.now=move before;return}
     prune(mut s.now.doc.sheets[page].root)
-    reset_selection(mut s)
+    reset_topic(mut s)
     if lookup(s.now.doc.sheets[page].root,parent) is .Some(_) {s.now.selected=[move parent]}
     commit(mut s,move before)
-}
-fn clipboard(mut s:App,cut:bool) needs { Mac } {
-    if s.now.selected.len()!=1 {return}
-    let .Some(n)=primary(s) else {return}
-    let text=""
-    outline(n,0,false,mut text)
-    Mac.clipboard(text);s.clip_text=move text
-    let copy=copy_branch(s.now.doc.sheets[s.now.page].root,n)
-    s.clip=.Some(move copy)
-    if cut {erase(mut s)}
 }
 fn action(mut s:App,key:str,i:u64) needs { Mac } {
     let page=s.now.page
     if key!="relation" {s.connecting=false}
+    if key=="pick.palettePreset" || key.starts_with("lib.") {library_action(mut s,key,i);return}
+    if key.starts_with("pick.") {open_choice(mut s,key,i);return}
+    if key.starts_with("wm.") {watermark_action(mut s,key);return}
     if key=="sheetList" {
         let names:Vec<str> = []
         for sh in s.now.doc.sheets {names.push(sh.title.replace("|","｜"))}
@@ -132,7 +134,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     if key=="import" {import_file(mut s);return}
     if key=="new" {let sk=s.prefs.skeleton.clone();start_document(mut s,sk,false);return}
     if key=="example" {start_document(mut s,"MindMapClassic",true);return}
-    if key=="clearSearch" {s.search="";s.home_scroll=0.0;s.hint="";return}
+    if key=="clearSearch" {s.home_find=false;s.search="";s.home_scroll=0.0;s.hint="";return}
     if key=="search" {search(mut s);return}
     if key=="aiSettings" {show_settings(mut s,3);return}
     if key=="settings" {show_settings(mut s,0);return}
@@ -143,7 +145,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     if s.home {
         match key {
             "nav"=>{
-                s.search="";s.home_scroll=0.0
+                s.home_find=false;s.search="";s.home_scroll=0.0
                 if i==3 {action(mut s,"open",0)}else if i==4 {import_file(mut s)}else if i==5 {show_settings(mut s,0)}else{s.section=i}
             },
             "template"=>{
@@ -155,20 +157,20 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
                     root.comparison=.Some(Compare{profile:"Location",weights:[3,3,3]})
                     root.children=[node(tr("方案 A","Option A")),node(tr("方案 B","Option B")),node(tr("方案 C","Option C"))]
                     s.now.doc.sheets[0].root=move root;reset_selection(mut s)
-                    s.right=240.0;s.panel=2;constrain_panels(mut s);refresh(mut s,true)
+                    s.right=inspector_width();s.panel=2;constrain_panels(mut s);refresh(mut s,true)
                 }
             },
+            "showRecent"=>action(mut s,"nav",0),
             "recent" | "star"=>{
-                let paths=s.prefs.recent.clone()
-                if s.prefs.sort_name {paths.sort()}
-                let file=paths[i-1].clone()
+                if i==0 || i>s.prefs.recent.len() {return}
+                let file=s.prefs.recent[i-1].clone()
                 if key=="recent" {load_file(mut s,file);return}
                 if s.prefs.favorites.contains(file) {s.prefs.favorites.retain {p=>p!=file}}
                 else {s.prefs.favorites.push(move file)}
                 prefs(mut s)
             },
-            "grid"=>{s.prefs.grid=!s.prefs.grid;prefs(mut s)},
-            "sort"=>{s.prefs.sort_name=!s.prefs.sort_name;prefs(mut s)},
+            "grid"=>{s.prefs.grid=!s.prefs.grid;s.home_scroll=0.0;prefs(mut s)},
+            "sort"=>{s.prefs.sort_name=!s.prefs.sort_name;s.home_scroll=0.0;prefs(mut s)},
             "setting"=>prefs_action(mut s,i),
             _=>{}
         }
@@ -177,13 +179,13 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     match key {
         "save" | "saveAs"=>{let _=save(mut s,key=="saveAs")},
         "undo" | "redo"=>history(mut s,key=="redo"),
-        "child" | "sibling" | "add"=>if s.now.selected.len()==1 {add_node(mut s,key=="sibling",.None)},
+        "child" | "sibling" | "add"=>if s.now.selected.len()==1 {add_node(mut s,key=="sibling")},
         "styles"=>{if s.right==0.0 {action(mut s,"right",0)};action(mut s,"panel",0)},
         "rename"=>if s.now.selected.len()<=1 {rename(mut s,false)},
         "delete"=>erase(mut s),
         "copy" | "cut"=>clipboard(mut s,key=="cut"),
         "details"=>topic_info(mut s),
-        "paste"=>paste_text(mut s,take_text(Mac.paste())),
+        "paste"=>paste_clipboard(mut s),
         "all"=>{
             s.now.selected.clear();s.mark=0
             if s.panel!=2 {s.panel=0;s.inspector_scroll=0.0}
@@ -198,7 +200,10 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
             }
         },
         "newSheet"=>add_sheet(mut s),
-        "sheet"=>{s.now.page=i;s.panel=0;reset_selection(mut s);refresh(mut s,true)},
+        "sheet"=>if i!=s.now.page {s.now.page=i;s.panel=0;reset_selection(mut s);refresh(mut s,true)},
+        "minimap"=>s.minimap=!s.minimap,
+        "branch"=>enter_branch(mut s),
+        "parentView"=>exit_branch(mut s),
         "jump"=>select_item(mut s,i,Selection{reveal:true}),
         "mark"=>{
             s.mark=i+1;s.panel=0;s.inspector_scroll=0.0;s.now.selected.clear()
@@ -214,21 +219,50 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
             else if choice>4 {mark(mut s,if choice==5 {"relation"}else if choice==6 {"summary"}else{"boundary"})}
         },
         "inspect"=>if s.panel==0 && s.mark==0 && i==6 {tag_menu(mut s)}else{inspect(mut s,i)},
-        "strokeColor" | "strokeWidth" | "strokeDash" | "arrows" | "unbend" | "reverse"=>stroke_action(mut s,key,i),
+        "strokeColor" | "strokeWidth" | "strokeDash" | "arrows" | "unbend" | "reverse" | "markColor" | "markFillColor" | "markFont" | "markSize" | "markBold" | "markDeco" | "markLabelColor" | "resetMark"=>stroke_action(mut s,key,i),
         "tagRule"=>edit_rule(mut s,i),
+        "tagColor"=>custom_rule(mut s,i),
         "candidate" | "profile" | "rate0" | "rate1" | "rate2" | "weight0" | "weight1" | "weight2"=>compare_action(mut s,key,i),
         "panel"=>{s.panel=i;s.inspector_scroll=0.0;s.layout_group=4},
-        "shape" | "fill" | "scale" | "weight" | "resetTopic"=>apply_topic(mut s,key,i),
+        "foldGroup"=>{
+            if i==8 {s.watermark_open=!s.watermark_open}
+            else if s.folded_groups.contains(i) {let _=s.folded_groups.remove(i)}else{let _=s.folded_groups.insert(i)}
+        },
+        "font"|"ink"|"decoration"|"clearFill"|"customFill"|"size"|"border"|"width"|"autoWidth"|"line_color"=>format_topic(mut s,key,i),
+        "canvasFont"|"cjkFont"|"canvasInk"|"customPaper"|"canvasColor"|"swatch"|"watermark"|"opacity"|"angle"|"density"=>format_canvas(mut s,key,i),
+        "structure" | "align" | "line" | "line_end" | "shape" | "fill" | "scale" | "weight" | "resetTopic"=>apply_topic(mut s,key,i),
+        "branchRainbow"|"reverseChildren"=>{
+            let st=selected_style(s)
+            let on=if key=="branchRainbow" {st.branch_rainbow ?? false}else{st.reverse_children ?? false}
+            write_topic(mut s,key,if on {"off"}else{"on"})
+        },
+        "styleSiblings" | "styleDescendants"=>distribute_style(mut s,key=="styleDescendants"),
+        "branchAuto"=>{
+            let c=s.now.doc.sheets[page].canvas
+            let k=index_of(s.map,selected(s))
+            if k>=s.map.items.len() {return}
+            let tone=topic_colors(s.map.items[k],map_ink(c,s.dark))
+            let st=selected_style(s)
+            let color=if st.line_color=="Auto" && !(st.branch_rainbow ?? false) {color_hex(tone.line)}else{"Auto"}
+            write_topic(mut s,"line_color",color)
+        },
+        "compact"=>apply_canvas(mut s,"spacing",if s.now.doc.sheets[page].canvas.compact {0}else{1}),
+        "paletteEditor"=>s.palette_open=!s.palette_open,
+        "paletteTone"=>palette_tone(mut s,i),
+        "bold"=>write_topic(mut s,"weight",if selected_bold(s) {"Regular"}else{"Bold"}),
+        "layoutPicker"=>s.layout_group=if s.layout_group<4 {4}else{family_index(s.now.doc.sheets[page].canvas.skeleton)},
         "layoutGroup"=>{s.layout_group=i;s.inspector_scroll=0.0},
-        "layoutPreset" | "palettePreset" | "paper" | "spacing" | "edgeStyle" | "edgeWidth" | "resetCanvas"=>apply_canvas(mut s,key,i),
+        "resetPosition"=>reset_floating_position(mut s),
+        "layoutPreset" | "palettePreset" | "paper" | "spacing" | "edgeStyle" | "edgeWidth" | "resetCanvas" | "balance" | "freeLayout" | "flexibleFloating" | "topicOverlap" | "showNotes" | "colorFloating" | "followLinks" | "grid" | "equalWidths" | "rainbow" | "canvasEnd"=>apply_canvas(mut s,key,i),
         "left" | "right" | "focus"=>{
             let prev=canvas_rect(s)
             if key=="left" {
-                s.motion.left_width=s.left
-                s.left=if s.left>0.0 {0.0}else{216.0}
+                if s.left>0.0 {s.motion.left_width=s.left;s.left=0.0}
+                else {s.left=if s.motion.left_width>0.0 {s.motion.left_width}else{216.0}}
                 s.motion.left=s.motion.now;s.motion.left_open=s.left>0.0
             }else if key=="right" {
-                s.right=if s.right>0.0 {0.0}else{240.0}
+                if s.right>0.0 {s.motion.right_width=s.right;s.right=0.0}
+                else {s.right=if s.motion.right_width>0.0 {s.motion.right_width}else{inspector_width()}}
                 s.motion.right=s.motion.now;s.motion.right_open=s.right>0.0
             }else {s.focus=!s.focus;s.motion.left=0;s.motion.right=0}
             constrain_panels(mut s)
@@ -237,7 +271,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "ai" | "outline"=>s.ai=key=="ai",
         "minus" | "plusZoom"=>{
             let a=area(s)
-            s.cam.zoom(a.x+a.w/2.0,s.h/2.0,high(low(0.5,s.cam.z),s.cam.z+if key=="minus" {-0.1}else{0.1}))
+            zoom_by(mut s,a.x+a.w/2.0,a.y+a.h/2.0,if key=="minus" {-0.1}else{0.1})
         },
         "actual" | "fit"=>s.cam=center(s.map.bounds,area(s),key=="fit"),
         "full"=>Mac.window(0,""),

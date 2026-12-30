@@ -1,0 +1,912 @@
+namespace limbri
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct PaletteItem {
+    id:str,
+    name:str,
+    swatches:Vec<str>,
+    palette:str="Limbri",
+    monochrome:bool=false,
+    rainbow:bool=true,
+    line_color:str="Auto"
+}
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct StyleCanvas {
+    skeleton:str="MindMapClassic",
+    palette:str="Limbri",
+    monochrome:bool=false,
+    compact:bool=false,
+    background:str="Auto",
+    straight:bool=false,
+    thin:bool=false,
+    @std.Json(omit_empty:true) line:str="",
+    @std.Json(omit_empty:true) line_width:Option<u64> = .None,
+    font:str="Auto",
+    cjk_font:str="Auto",
+    ink:str="Auto",
+    grid:bool=false,
+    equal_width:bool=false,
+    balance:bool=false,
+    color_floating:bool=true,
+    follow_links:bool=false,
+    rainbow:bool=true,
+    line_color:str="Auto",
+    line_end:str="None",
+    @std.Json(omit_empty:true) swatches:Vec<str> = []
+}
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct StyleLevels {
+    @std.Json(omit_empty:true) central:Option<Style> = .None,
+    @std.Json(omit_empty:true) main:Option<Style> = .None,
+    @std.Json(omit_empty:true) subtopic:Option<Style> = .None,
+    @std.Json(omit_empty:true) floating:Option<Style> = .None,
+    @std.Json(omit_empty:true) summary:Option<Style> = .None
+}
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct StyleItem {
+    id:str,
+    name:str,
+    canvas:StyleCanvas=StyleCanvas{},
+    levels:StyleLevels=StyleLevels{}
+}
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct LibraryFile {
+    schema_version:u64=1,
+    palettes:Vec<PaletteItem> = [],
+    styles:Vec<StyleItem> = []
+}
+
+struct Library {
+    loaded:bool=false,
+    folder:str="",
+    file_name:str="style-library.json",
+    corrupted:bool=false,
+    data:LibraryFile=LibraryFile{},
+    palette_index:u64=0,
+    style_index:u64=0
+}
+
+fn library_path(s:App) -> str {
+    if s.folder=="" || s.library.file_name=="" {return ""}
+    "${s.folder}/${s.library.file_name}"
+}
+
+fn valid_library_name(name:str) -> bool {
+    let t=name.trim()
+    if t=="" || t.len>240 {return false}
+    let count=0u64
+    for ch in t.chars() {
+        count+=1
+        if ch<32 || (ch>=127 && ch<=159) {return false}
+    }
+    count>0 && count<=80
+}
+
+fn palette_known(name:str) -> bool {
+    for i in 0..8u64 {if palette(i)==name {return true}}
+    false
+}
+
+fn valid_node_style(st:Style) -> bool {
+    valid_style(st) &&
+        (st.scale=="Normal"||st.scale=="Small"||st.scale=="Large") &&
+        weight_ok(st.weight)
+}
+
+fn valid_style_canvas(sc:StyleCanvas) -> bool {
+    if !sc.swatches.is_empty() && sc.swatches.len()!=6 {return false}
+    for color in sc.swatches {if !opaque_hex(color) {return false}}
+    valid_canvas(apply_style_canvas(Canvas{},sc))
+}
+
+fn valid_palette_item(item:PaletteItem) -> bool {
+    let parsed=std.Uuid.parse(item.id) ?? std.Uuid.nil()
+    if parsed==std.Uuid.nil() || !valid_library_name(item.name) {return false}
+    if item.swatches.len()!=6 || !palette_known(item.palette) || !paint_ok(item.line_color) {return false}
+    for color in item.swatches {if !opaque_hex(color) {return false}}
+    true
+}
+
+fn valid_level_option(st:Option<Style>) -> bool {
+    if st is .Some(v) {valid_node_style(v)}else{true}
+}
+
+fn valid_style_item(item:StyleItem) -> bool {
+    let parsed=std.Uuid.parse(item.id) ?? std.Uuid.nil()
+    if parsed==std.Uuid.nil() || !valid_library_name(item.name) {return false}
+    if !valid_style_canvas(item.canvas) {return false}
+    valid_level_option(item.levels.central) &&
+        valid_level_option(item.levels.main) &&
+        valid_level_option(item.levels.subtopic) &&
+        valid_level_option(item.levels.floating) &&
+        valid_level_option(item.levels.summary)
+}
+
+fn valid_library(lib:LibraryFile) -> bool {
+    if lib.schema_version!=1 || lib.palettes.len()>64 || lib.styles.len()>64 {return false}
+    let pids:Set<str> = Set.new()
+    for p in lib.palettes {
+        if !valid_palette_item(p) || !register(mut pids,p.id) {return false}
+    }
+    let sids:Set<str> = Set.new()
+    for st in lib.styles {
+        if !valid_style_item(st) || !register(mut sids,st.id) {return false}
+    }
+    true
+}
+
+fn decode_library(text:str) -> Option<LibraryFile> {
+    if text.trim()=="" {return .None}
+    let lib=std.json.decode<LibraryFile>(text) ?? return .None
+    if !valid_library(lib) {return .None}
+    .Some(move lib)
+}
+
+fn clamp_library_selection(mut s:App) {
+    if s.library.data.palettes.is_empty() {s.library.palette_index=0}
+    else if s.library.palette_index>=s.library.data.palettes.len() {s.library.palette_index=s.library.data.palettes.len()-1}
+    if s.library.data.styles.is_empty() {s.library.style_index=0}
+    else if s.library.style_index>=s.library.data.styles.len() {s.library.style_index=s.library.data.styles.len()-1}
+}
+
+fn reload_library(mut s:App) needs { Mac } {
+    s.library.loaded=true
+    s.library.folder=s.folder.clone()
+    let path=library_path(s)
+    if path=="" {
+        s.library.corrupted=false
+        clamp_library_selection(mut s)
+        return
+    }
+    if !Mac.exists(path) {
+        s.library.data=LibraryFile{}
+        s.library.corrupted=false
+        clamp_library_selection(mut s)
+        return
+    }
+    let text=take_text(Mac.read(path))
+    if decode_library(text) is .Some(lib) {
+        s.library.data=move lib
+        s.library.corrupted=false
+        clamp_library_selection(mut s)
+    }else{
+        s.library.data=LibraryFile{}
+        s.library.corrupted=true
+        s.library.palette_index=0
+        s.library.style_index=0
+    }
+}
+
+fn ensure_library(mut s:App) needs { Mac } {
+    if !s.library.loaded || s.library.folder!=s.folder {reload_library(mut s)}
+    else {clamp_library_selection(mut s)}
+}
+
+fn library_corrupted_alert() needs { Mac } {
+    alert(tr(
+        "自定义库文件已损坏，未写入更改以保留原文件。请检查或移走 style-library.json 后重试。",
+        "The custom library file is damaged. Changes were not written so the original file is preserved. Inspect or move style-library.json and try again."
+    ))
+}
+
+fn persist_library(mut s:App,move next:LibraryFile,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if !valid_library(next) {
+        if notify {alert(tr("自定义库内容无效，未保存","Invalid custom library entry. Changes were not saved."))}
+        return false
+    }
+    if s.library.corrupted {
+        if notify {library_corrupted_alert()}
+        return false
+    }
+    let path=library_path(s)
+    if path!="" {
+        if Mac.exists(path) {
+            let disk=take_text(Mac.read(path))
+            if decode_library(disk) is .None {
+                s.library.corrupted=true
+                if notify {library_corrupted_alert()}
+                return false
+            }
+        }
+        if !Mac.write(path,std.json.encode(next),true) {
+            if notify {alert(tr("自定义库保存失败，请检查目录权限","Could not save the custom library. Check folder permissions."))}
+            return false
+        }
+    }
+    s.library.data=move next
+    clamp_library_selection(mut s)
+    true
+}
+
+fn utf8_prefix_len(s:str,max_bytes:u64) -> u64 {
+    let n=if s.len<max_bytes {s.len}else{max_bytes}
+    while n>0 && n<s.len && (s.byte(n)&192)==128 {n-=1}
+    n
+}
+
+fn duplicate_library_name(base:str,suffix:str) -> str {
+    let trimmed=base.trim()
+    let combined="$trimmed$suffix"
+    if valid_library_name(combined) {return move combined}
+    let limit=if trimmed.len>suffix.len {trimmed.len-suffix.len}else{0u64}
+    while limit>0 {
+        let cut=utf8_prefix_len(trimmed,limit)
+        let candidate="${trimmed[0..cut].trim()}$suffix"
+        if valid_library_name(candidate) {return move candidate}
+        if cut==0 {break}
+        limit=cut-1
+    }
+    suffix.trim()
+}
+
+fn capture_palette(c:Canvas,name:str) -> PaletteItem needs { Mac } {
+    let swatches:Vec<str> = []
+    for i in 0..6u64 {swatches.push(palette_color(c,i))}
+    PaletteItem{
+        id:uid(),
+        name:name.trim(),
+        swatches:move swatches,
+        palette:if palette_known(c.palette) {c.palette.clone()}else{"Limbri"},
+        monochrome:c.monochrome,
+        rainbow:c.rainbow,
+        line_color:if paint_ok(c.line_color) {c.line_color.clone()}else{"Auto"}
+    }
+}
+
+fn apply_palette_to_canvas(mut c:Canvas,item:PaletteItem) {
+    c.palette=item.palette.clone()
+    c.monochrome=item.monochrome
+    c.swatches=item.swatches.clone()
+    c.rainbow=item.rainbow
+    c.line_color=item.line_color.clone()
+}
+
+fn capture_style_canvas(c:Canvas) -> StyleCanvas {
+    StyleCanvas{
+        skeleton:c.skeleton.clone(),
+        palette:c.palette.clone(),
+        monochrome:c.monochrome,
+        compact:c.compact,
+        background:c.background.clone(),
+        straight:c.straight,
+        thin:c.thin,
+        line:c.line.clone(),line_width:c.line_width,
+        font:c.font.clone(),
+        cjk_font:c.cjk_font.clone(),
+        ink:c.ink.clone(),
+        grid:c.grid,
+        equal_width:c.equal_width,
+        balance:c.balance,
+        color_floating:c.color_floating,
+        follow_links:c.follow_links,
+        rainbow:c.rainbow,
+        line_color:c.line_color.clone(),
+        line_end:c.line_end.clone(),
+        swatches:c.swatches.clone()
+    }
+}
+
+fn apply_style_canvas(base:Canvas,sc:StyleCanvas) -> Canvas {
+    let c=base.clone()
+    c.skeleton=sc.skeleton.clone()
+    c.palette=sc.palette.clone()
+    c.monochrome=sc.monochrome
+    c.compact=sc.compact
+    c.background=sc.background.clone()
+    c.straight=sc.straight
+    c.thin=sc.thin
+    c.line=sc.line.clone();c.line_width=sc.line_width
+    c.font=sc.font.clone()
+    c.cjk_font=sc.cjk_font.clone()
+    c.ink=sc.ink.clone()
+    c.grid=sc.grid
+    c.equal_width=sc.equal_width
+    c.balance=sc.balance
+    c.color_floating=sc.color_floating
+    c.follow_links=sc.follow_links
+    c.rainbow=sc.rainbow
+    c.line_color=sc.line_color.clone()
+    c.line_end=sc.line_end.clone()
+    c.swatches=sc.swatches.clone()
+    move c
+}
+
+fn gather_subtopic_styles(n:Node,mut out:Vec<Style>) {
+    for c in n.children {
+        out.push(c.style.clone())
+        gather_subtopic_styles(c,mut out)
+    }
+}
+
+fn pick_level_style(list:Vec<Style>) -> Option<Style> {
+    if list.is_empty() {return .None}
+    let counts:Map<str,u64> = Map.new()
+    let keys:Vec<str> = []
+    let samples:Vec<Style> = []
+    for st in list {
+        if style_default(st) {continue}
+        let key=std.json.encode(st)
+        let n=counts.get(key) ?? 0u64
+        if n==0 {
+            keys.push(key.clone())
+            samples.push(st.clone())
+        }
+        counts.insert(move key,n+1)
+    }
+    if keys.is_empty() {return .Some(Style{})}
+    let best=0u64
+    let best_count=0u64
+    for i in 0..keys.len() {
+        let c=counts.get(keys[i]) ?? 0u64
+        if c>best_count {best_count=c;best=i}
+    }
+    .Some(samples[best].clone())
+}
+
+fn capture_level_styles(root:Node) -> StyleLevels {
+    let mains:Vec<Style> = []
+    let subs:Vec<Style> = []
+    let floats:Vec<Style> = []
+    let summaries:Vec<Style> = []
+    for c in root.children {
+        let detached=if c.floating is .Some(pos) {pos.detached}else{false}
+        if detached {floats.push(c.style.clone())}
+        else {mains.push(c.style.clone())}
+        gather_subtopic_styles(c,mut subs)
+    }
+    for m in root.annotations {
+        if m.summary_topic is .Some(sub) {
+            summaries.push(sub.style.clone())
+            gather_subtopic_styles(sub,mut subs)
+        }
+    }
+    StyleLevels{
+        central:.Some(root.style.clone()),
+        main:pick_level_style(mains),
+        subtopic:pick_level_style(subs),
+        floating:pick_level_style(floats),
+        summary:pick_level_style(summaries)
+    }
+}
+
+fn capture_style(sh:Sheet,name:str) -> StyleItem needs { Mac } {
+    StyleItem{
+        id:uid(),
+        name:name.trim(),
+        canvas:capture_style_canvas(sh.canvas),
+        levels:capture_level_styles(sh.root)
+    }
+}
+
+fn apply_level_styles_node(mut n:Node,depth:u64,levels:StyleLevels) {
+    if depth==0 {
+        if levels.central is .Some(st) {n.style=st.clone()}
+        for child in mut n.children {
+            let detached=if child.floating is .Some(pos) {pos.detached}else{false}
+            if detached {
+                if levels.floating is .Some(st) {child.style=st.clone()}
+                for sub in mut child.children {apply_level_styles_node(mut sub,2,levels)}
+            }else{
+                apply_level_styles_node(mut child,1,levels)
+            }
+        }
+        for mark in mut n.annotations {
+            if mark.summary_topic is .Some(topic) {
+                let sub=topic.clone()
+                if levels.summary is .Some(st) {sub.style=st.clone()}
+                for kid in mut sub.children {apply_level_styles_node(mut kid,2,levels)}
+                mark.summary_topic=.Some(move sub)
+            }
+        }
+        return
+    }
+    if depth==1 {
+        if levels.main is .Some(st) {n.style=st.clone()}
+    }else if levels.subtopic is .Some(st) {
+        n.style=st.clone()
+    }
+    for child in mut n.children {apply_level_styles_node(mut child,depth+1,levels)}
+}
+
+fn match_saved_palette(list:Vec<PaletteItem>,c:Canvas) -> Option<u64> {
+    if c.swatches.len()!=6 {return .None}
+    let fallback=list.len()
+    for i in 0..list.len() {
+        let item=list[i]
+        if item.swatches!=c.swatches {continue}
+        if item.rainbow==c.rainbow && item.line_color==c.line_color && item.palette==c.palette && item.monochrome==c.monochrome {
+            return .Some(i)
+        }
+        if fallback==list.len() {fallback=i}
+    }
+    if fallback<list.len() {return .Some(fallback)}
+    .None
+}
+
+fn palette_display_name(mut s:App,c:Canvas) -> str needs { Mac } {
+    ensure_library(mut s)
+    if !c.swatches.is_empty() {
+        if match_saved_palette(s.library.data.palettes,c) is .Some(i) {
+            return s.library.data.palettes[i].name.clone()
+        }
+        return tr("自定义","Custom")
+    }
+    palette_name(active_palette(c))
+}
+
+fn select_palette_item(mut s:App,idx:u64) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    s.library.palette_index=idx
+    true
+}
+
+fn select_style_item(mut s:App,idx:u64) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    s.library.style_index=idx
+    true
+}
+
+fn save_palette_item(mut s:App,name:str,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if !valid_library_name(name) {
+        if notify {alert(tr("请输入 1–80 个字符的有效名称","Enter a valid name (1–80 characters)."))}
+        return false
+    }
+    if s.library.data.palettes.len()>=64 {
+        if notify {alert(tr("最多保存 64 套自定义配色","You can save up to 64 custom palettes."))}
+        return false
+    }
+    let next=s.library.data.clone()
+    next.palettes.push(capture_palette(s.now.doc.sheets[s.now.page].canvas,name))
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.palette_index=s.library.data.palettes.len()-1
+    true
+}
+
+fn update_palette_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    let next=s.library.data.clone()
+    let updated=capture_palette(s.now.doc.sheets[s.now.page].canvas,next.palettes[idx].name)
+    updated.id=next.palettes[idx].id.clone()
+    next.palettes[idx]=move updated
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.palette_index=idx
+    true
+}
+
+fn rename_palette_item(mut s:App,idx:u64,name:str,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    if !valid_library_name(name) {
+        if notify {alert(tr("请输入 1–80 个字符的有效名称","Enter a valid name (1–80 characters)."))}
+        return false
+    }
+    let trimmed=name.trim()
+    if s.library.data.palettes[idx].name==trimmed {return false}
+    let next=s.library.data.clone()
+    next.palettes[idx].name=move trimmed
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.palette_index=idx
+    true
+}
+
+fn duplicate_palette_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    if s.library.data.palettes.len()>=64 {
+        if notify {alert(tr("最多保存 64 套自定义配色","You can save up to 64 custom palettes."))}
+        return false
+    }
+    let next=s.library.data.clone()
+    let copy=next.palettes[idx].clone()
+    copy.id=uid()
+    copy.name=duplicate_library_name(copy.name,tr(" 副本"," Copy"))
+    next.palettes.push(move copy)
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.palette_index=s.library.data.palettes.len()-1
+    true
+}
+
+fn delete_palette_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    let next=s.library.data.clone()
+    let _=next.palettes.try_remove(idx)
+    if !persist_library(mut s,move next,notify) {return false}
+    if s.library.palette_index>=s.library.data.palettes.len() && !s.library.data.palettes.is_empty() {
+        s.library.palette_index=s.library.data.palettes.len()-1
+    }
+    true
+}
+
+fn apply_saved_palette(mut s:App,idx:u64) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.palettes.len() {return false}
+    let item=s.library.data.palettes[idx].clone()
+    s.library.palette_index=idx
+    let page=s.now.page
+    let c=s.now.doc.sheets[page].canvas.clone()
+    apply_palette_to_canvas(mut c,item)
+    if std.json.encode(c)==std.json.encode(s.now.doc.sheets[page].canvas) {return false}
+    install_canvas(mut s,move c)
+    true
+}
+
+fn save_style_item(mut s:App,name:str,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if !valid_library_name(name) {
+        if notify {alert(tr("请输入 1–80 个字符的有效名称","Enter a valid name (1–80 characters)."))}
+        return false
+    }
+    if s.library.data.styles.len()>=64 {
+        if notify {alert(tr("最多保存 64 套自定义风格","You can save up to 64 custom styles."))}
+        return false
+    }
+    let next=s.library.data.clone()
+    next.styles.push(capture_style(s.now.doc.sheets[s.now.page],name))
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.style_index=s.library.data.styles.len()-1
+    true
+}
+
+fn update_style_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    let next=s.library.data.clone()
+    let updated=capture_style(s.now.doc.sheets[s.now.page],next.styles[idx].name)
+    updated.id=next.styles[idx].id.clone()
+    next.styles[idx]=move updated
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.style_index=idx
+    true
+}
+
+fn rename_style_item(mut s:App,idx:u64,name:str,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    if !valid_library_name(name) {
+        if notify {alert(tr("请输入 1–80 个字符的有效名称","Enter a valid name (1–80 characters)."))}
+        return false
+    }
+    let trimmed=name.trim()
+    if s.library.data.styles[idx].name==trimmed {return false}
+    let next=s.library.data.clone()
+    next.styles[idx].name=move trimmed
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.style_index=idx
+    true
+}
+
+fn duplicate_style_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    if s.library.data.styles.len()>=64 {
+        if notify {alert(tr("最多保存 64 套自定义风格","You can save up to 64 custom styles."))}
+        return false
+    }
+    let next=s.library.data.clone()
+    let copy=next.styles[idx].clone()
+    copy.id=uid()
+    copy.name=duplicate_library_name(copy.name,tr(" 副本"," Copy"))
+    next.styles.push(move copy)
+    if !persist_library(mut s,move next,notify) {return false}
+    s.library.style_index=s.library.data.styles.len()-1
+    true
+}
+
+fn delete_style_item(mut s:App,idx:u64,notify:bool) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    let next=s.library.data.clone()
+    let _=next.styles.try_remove(idx)
+    if !persist_library(mut s,move next,notify) {return false}
+    if s.library.style_index>=s.library.data.styles.len() && !s.library.data.styles.is_empty() {
+        s.library.style_index=s.library.data.styles.len()-1
+    }
+    true
+}
+
+fn apply_saved_style(mut s:App,idx:u64) -> bool needs { Mac } {
+    ensure_library(mut s)
+    if idx>=s.library.data.styles.len() {return false}
+    let item=s.library.data.styles[idx].clone()
+    s.library.style_index=idx
+    let page=s.now.page
+    let before=s.now.clone()
+    let old_sk=s.now.doc.sheets[page].canvas.skeleton.clone()
+    let next_canvas=apply_style_canvas(s.now.doc.sheets[page].canvas,item.canvas)
+    s.now.doc.sheets[page].canvas=move next_canvas
+    apply_level_styles_node(mut s.now.doc.sheets[page].root,0,item.levels)
+    if std.json.encode(s.now.doc.sheets[page])==std.json.encode(before.doc.sheets[page]) {
+        s.now=move before
+        return false
+    }
+    let fit=s.now.doc.sheets[page].canvas.skeleton!=old_sk
+    let ok=commit_checked(mut s,move before,true)
+    if ok && fit {s.layout_group=4;s.cam=center(s.map.bounds,area(s),true)}
+    ok
+}
+
+fn style_canvas_inks(sc:StyleCanvas,fallback:u32) -> Vec<u32> {
+    let inks:Vec<u32> = []
+    let base=if sc.monochrome {"Ink"}else{sc.palette.clone()}
+    for i in 0..6u64 {
+        if i<sc.swatches.len() {inks.push(color_code(sc.swatches[i]) ?? fallback)}
+        else {inks.push(if i==4 {0xd6a044u32}else if i==5 {0xd57f99u32}else{branch_ink(base,i)})}
+    }
+    move inks
+}
+
+fn palette_item_inks(item:PaletteItem,fallback:u32) -> Vec<u32> {
+    let inks:Vec<u32> = []
+    for i in 0..6u64 {
+        if i<item.swatches.len() {inks.push(color_code(item.swatches[i]) ?? fallback)}
+        else {inks.push(fallback)}
+    }
+    move inks
+}
+
+fn library_swatch_bar(x:f64,y:f64,w:f64,h:f64,inks:Vec<u32>) needs { Mac } {
+    if inks.len()!=6 {return}
+    let bw=w/6.0
+    let radius=h/2.0
+    for i in 0..6u64 {
+        let sx=x+bw*i.to_f64()
+        if i==0 || i==5 {Mac.box(sx,y,bw,h,radius,inks[i],0.0)}
+        Mac.box(if i==0 {sx+bw/2.0}else{sx},y,if i==0 || i==5 {bw/2.0+0.25}else{bw+0.25},h,0.0,inks[i],0.0)
+    }
+}
+
+fn library_icon_button(mut s:App,box:Rect,key:str,plus:bool,hint:str) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let hover=s.hover=="$key:0"
+    solid(box,7.0,if hover {p.selected}else{p.plate})
+    if s.dark {Mac.box(box.x,box.y,box.w,box.h,7.0,p.selected,0.75)}
+    let cx=box.x+box.w/2.0
+    let cy=box.y+box.h/2.0
+    if plus {
+        segment(cx-5.0,cy,cx+5.0,cy,1.4,p.fg)
+        segment(cx,cy-5.0,cx,cy+5.0,1.4,p.fg)
+    }else{
+        for i in 0..3u64 {
+            let dx=(i.to_f64()-1.0)*5.0
+            Mac.box(cx+dx-1.25,cy-1.25,2.5,2.5,1.25,p.fg,0.0)
+        }
+    }
+    field_hit(mut s,box,key,0,hint)
+}
+
+fn library_selector(mut s:App,box:Rect,key:str,name:str,inks:Vec<u32>,hint:str) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let hover=s.hover=="$key:0"
+    solid(box,7.0,if hover {p.selected}else{p.plate})
+    if s.dark {Mac.box(box.x,box.y,box.w,box.h,7.0,p.selected,0.75)}
+    let bar=30.0f64
+    library_swatch_bar(box.x+7.0,box.y+7.0,bar,10.0,inks)
+    Mac.caption(name,box.x+bar+13.0,box.y,high(12.0,box.w-bar-31.0),box.h,12.0,p.fg,false,false)
+    chevron(box.x+box.w-10.0,box.y+12.0,p.fg)
+    field_hit(mut s,box,key,0,hint)
+}
+
+fn library_corrupted_row(mut s:App,r:Rect,y:f64) -> f64 needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let bw=64.0f64
+    Mac.caption(tr("自定义库损坏，已保护原文件","Library damaged; file kept"),r.x,y,high(24.0,r.w-bw-8.0),32.0,11.0,p.dim,false,false)
+    form_field(mut s,slot(r.x+r.w-bw,y,bw),"lib.reload",tr("重试","Reload"),false,tr("重新读取自定义库","Reload Custom Library"))
+    y+32.0
+}
+
+fn library_action_row(mut s:App,r:Rect,y:f64,prefix:str,apply_tip:str,update_tip:str) -> f64 needs { Mac } {
+    let more_w=32.0f64
+    let btn_w=(r.w-more_w-16.0)/2.0
+    form_field(mut s,slot(r.x,y,btn_w),"$prefix.apply",tr("应用","Apply"),false,apply_tip)
+    form_field(mut s,slot(r.x+btn_w+8.0,y,btn_w),"$prefix.update",tr("覆盖","Update"),false,update_tip)
+    library_icon_button(mut s,slot(r.x+r.w-more_w,y,more_w),"$prefix.more",false,tr("重命名、复制或删除","Rename, Duplicate, or Delete"))
+    y+32.0
+}
+
+fn palette_library_controls(mut s:App,r:Rect,c:Canvas) -> f64 needs { Mac } {
+    ensure_library(mut s)
+    let _=c
+    let p=inspector_ink(s.dark)
+    let y=r.y+4.0
+    if s.library.corrupted {return library_corrupted_row(mut s,r,y)}
+    let count=s.library.data.palettes.len()
+    if count==0 {
+        let save=slot(r.x,y,r.w)
+        solid(save,7.0,if s.hover=="lib.palette.save:0" {p.selected}else{p.control})
+        label(save,tr("保存当前配色…","Save Palette…"),12.0,p.fg,true)
+        field_hit(mut s,save,"lib.palette.save",0,tr("命名保存当前 6 色配色方案","Save Current 6-Color Palette"))
+        return y+32.0
+    }
+    form_caption(r,y,tr("已存配色 ($count)","Saved Palettes ($count)"),p)
+    y+=20.0
+    let item=s.library.data.palettes[s.library.palette_index]
+    let inks=palette_item_inks(item,p.dim)
+    library_selector(mut s,slot(r.x,y,r.w-40.0),"lib.palette.pick",item.name,inks,item.name)
+    library_icon_button(mut s,slot(r.x+r.w-32.0,y,32.0),"lib.palette.save",true,tr("保存当前配色","Save Current Palette"))
+    y+=32.0
+    library_action_row(mut s,r,y,"lib.palette",tr("应用所选配色到画布","Apply Selected Palette to Canvas"),tr("用当前画布配色覆盖","Overwrite with Current Canvas Palette"))
+}
+
+fn style_library_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
+    ensure_library(mut s)
+    let p=inspector_ink(s.dark)
+    let y=r.y
+    if s.library.corrupted {
+        form_caption(r,y,tr("自定义风格","Custom Styles"),p)
+        return library_corrupted_row(mut s,r,y+20.0)
+    }
+    let count=s.library.data.styles.len()
+    if count==0 {
+        let save=Rect{x:r.x,y:y+4.0,w:r.w,h:28.0}
+        solid(save,7.0,if s.hover=="lib.style.save:0" {p.selected}else{p.control})
+        label(save,tr("保存为自定义风格…","Save Custom Style…"),13.0,p.fg,true)
+        field_hit(mut s,save,"lib.style.save",0,tr("保存到本地自定义风格库","Save to Local Custom Style Library"))
+        return y+36.0
+    }
+    form_caption(r,y,tr("自定义风格 ($count)","Custom Styles ($count)"),p)
+    y+=20.0
+    let item=s.library.data.styles[s.library.style_index]
+    let inks=style_canvas_inks(item.canvas,p.dim)
+    library_selector(mut s,slot(r.x,y,r.w-40.0),"lib.style.pick",item.name,inks,item.name)
+    library_icon_button(mut s,slot(r.x+r.w-32.0,y,32.0),"lib.style.save",true,tr("保存当前画布为新风格","Save Current Sheet as New Style"))
+    y+=32.0
+    library_action_row(mut s,r,y,"lib.style",tr("应用所选风格到当前画布","Apply Selected Style to Current Sheet"),tr("用当前画布和层级样式覆盖","Overwrite with Current Canvas & Level Styles"))
+}
+
+fn open_palette_preset_menu(mut s:App) needs { Mac } {
+    ensure_library(mut s)
+    let r=field_bounds(s,"pick.palettePreset",0)
+    if r.w==0.0 {return}
+    let c=s.now.doc.sheets[s.now.page].canvas
+    let options:Vec<str> = []
+    for j in 0..8u64 {options.push(palette_name(j))}
+    for item in s.library.data.palettes {options.push(item.name.replace("|","｜"))}
+    let current=9999u64
+    if c.swatches.is_empty() {current=active_palette(c)}
+    else if match_saved_palette(s.library.data.palettes,c) is .Some(idx) {current=8+idx}
+    let n=Mac.inspector_menu(join(options,"|"),"",current,r.x,r.y+4.0,r.w,r.h-8.0)
+    if n==0 || n>options.len() {return}
+    let picked=n-1
+    if picked<8 {apply_canvas(mut s,"palettePreset",picked)}
+    else {let _=apply_saved_palette(mut s,picked-8)}
+}
+
+fn open_library_picker(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    let key=if styles {"lib.style.pick"}else{"lib.palette.pick"}
+    let r=field_bounds(s,key,0)
+    let options:Vec<str> = []
+    if styles {
+        for item in s.library.data.styles {options.push(item.name.replace("|","｜"))}
+    }else{
+        for item in s.library.data.palettes {options.push(item.name.replace("|","｜"))}
+    }
+    if options.is_empty() || r.w==0.0 {return}
+    let current=if styles {s.library.style_index}else{s.library.palette_index}
+    let n=Mac.inspector_menu(join(options,"|"),"",current,r.x,r.y+4.0,r.w,r.h-8.0)
+    if n>0 && n<=options.len() {
+        if styles {let _=select_style_item(mut s,n-1)}
+        else {let _=select_palette_item(mut s,n-1)}
+    }
+}
+
+fn library_name(s:App,styles:bool,seed:str,title:str) -> Option<str> needs { Mac } {
+    let key=if styles {"lib.style"}else{"lib.palette"}
+    let pick=field_bounds(s,"${key}.pick",0)
+    let save=field_bounds(s,"${key}.save",0)
+    let r=if pick.w>0.0 {Rect{x:pick.x,y:pick.y,w:save.x+save.w-pick.x,h:pick.h}}else{save}
+    edit_at(r,seed,title)
+}
+fn prompt_save_library(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    if s.library.corrupted {library_corrupted_alert();return}
+    let n=if styles {s.library.data.styles.len()+1}else{s.library.data.palettes.len()+1}
+    let title=if styles {tr("自定义风格名称","Custom Style Name")}else{tr("自定义配色名称","Custom Palette Name")}
+    let seed=if styles {tr("自定义风格 $n","Custom Style $n")}else{tr("自定义配色 $n","Custom Palette $n")}
+    let .Some(name)=library_name(s,styles,seed,title) else {return}
+    if styles {let _=save_style_item(mut s,name,true)}
+    else {let _=save_palette_item(mut s,name,true)}
+}
+
+fn confirm_update_library(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    if s.library.corrupted {library_corrupted_alert();return}
+    if styles {
+        if s.library.data.styles.is_empty() {return}
+        let idx=s.library.style_index
+        let name=s.library.data.styles[idx].name
+        let detail=tr("将使用当前画布安全设置与各层级节点样式覆盖这条记录（不含内容与水印）。","Replaces this saved style with the current safe canvas settings and per-level topic styles (without content or watermark).")
+        if Mac.ask(tr("覆盖「$name」？","Overwrite \"$name\"?"),detail,tr("覆盖|取消","Overwrite|Cancel"))!=0 {return}
+        let _=update_style_item(mut s,idx,true)
+    }else{
+        if s.library.data.palettes.is_empty() {return}
+        let idx=s.library.palette_index
+        let name=s.library.data.palettes[idx].name
+        let detail=tr("将使用当前画布的 6 色与分支着色方式覆盖这条配色记录。","Replaces this saved palette with the current canvas 6 colors and branch tint mode.")
+        if Mac.ask(tr("覆盖「$name」？","Overwrite \"$name\"?"),detail,tr("覆盖|取消","Overwrite|Cancel"))!=0 {return}
+        let _=update_palette_item(mut s,idx,true)
+    }
+}
+
+fn prompt_rename_library(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    if s.library.corrupted {library_corrupted_alert();return}
+    if styles {
+        if s.library.data.styles.is_empty() {return}
+        let idx=s.library.style_index
+        let .Some(name)=library_name(s,true,s.library.data.styles[idx].name,tr("重命名风格","Rename Style")) else {return}
+        let _=rename_style_item(mut s,idx,name,true)
+    }else{
+        if s.library.data.palettes.is_empty() {return}
+        let idx=s.library.palette_index
+        let .Some(name)=library_name(s,false,s.library.data.palettes[idx].name,tr("重命名配色","Rename Palette")) else {return}
+        let _=rename_palette_item(mut s,idx,name,true)
+    }
+}
+
+fn confirm_delete_library(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    if s.library.corrupted {library_corrupted_alert();return}
+    let name=if styles {
+        if s.library.data.styles.is_empty() {return}
+        s.library.data.styles[s.library.style_index].name.clone()
+    }else{
+        if s.library.data.palettes.is_empty() {return}
+        s.library.data.palettes[s.library.palette_index].name.clone()
+    }
+    let detail=tr("仅从本地自定义库移除，不会修改当前导图内容。","Removed from the local library only. Your current map will not be changed.")
+    if Mac.ask(tr("删除「$name」？","Delete \"$name\"?"),detail,tr("删除|取消","Delete|Cancel"))!=0 {return}
+    if styles {let _=delete_style_item(mut s,s.library.style_index,true)}
+    else {let _=delete_palette_item(mut s,s.library.palette_index,true)}
+}
+
+fn open_library_more(mut s:App,styles:bool) needs { Mac } {
+    ensure_library(mut s)
+    let key=if styles {"lib.style.more"}else{"lib.palette.more"}
+    let r=field_bounds(s,key,0)
+    if r.w==0.0 {return}
+    let items=tr("应用到画布|覆盖更新|重命名…|复制|删除…","Apply to Canvas|Overwrite with Current|Rename…|Duplicate|Delete…")
+    let n=Mac.inspector_menu(items,"",9999,r.x,r.y+4.0,r.w,r.h-8.0)
+    match n {
+        1=>if styles {let _=apply_saved_style(mut s,s.library.style_index)}else{let _=apply_saved_palette(mut s,s.library.palette_index)},
+        2=>confirm_update_library(mut s,styles),
+        3=>prompt_rename_library(mut s,styles),
+        4=>if styles {let _=duplicate_style_item(mut s,s.library.style_index,true)}else{let _=duplicate_palette_item(mut s,s.library.palette_index,true)},
+        5=>confirm_delete_library(mut s,styles),
+        _=>{}
+    }
+}
+
+fn library_action(mut s:App,key:str,i:u64) needs { Mac } {
+    let _=i
+    match key {
+        "pick.palettePreset"=>open_palette_preset_menu(mut s),
+        "lib.reload"=>reload_library(mut s),
+        "lib.palette.pick"=>open_library_picker(mut s,false),
+        "lib.palette.save"=>prompt_save_library(mut s,false),
+        "lib.palette.apply"=>{ensure_library(mut s);let _=apply_saved_palette(mut s,s.library.palette_index)},
+        "lib.palette.update"=>confirm_update_library(mut s,false),
+        "lib.palette.more"=>open_library_more(mut s,false),
+        "lib.style.pick"=>open_library_picker(mut s,true),
+        "lib.style.save"=>prompt_save_library(mut s,true),
+        "lib.style.apply"=>{ensure_library(mut s);let _=apply_saved_style(mut s,s.library.style_index)},
+        "lib.style.update"=>confirm_update_library(mut s,true),
+        "lib.style.more"=>open_library_more(mut s,true),
+        _=>{}
+    }
+}

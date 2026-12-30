@@ -79,10 +79,75 @@ def check(tmp):
         assert m["members"] == [a["id"], b["id"]]
     assert marks["summary"]["summary_topic"]["children"][0]["title"] == "后续"
     assert convert("--roundtrip", out, tmp / "roundtrip.limbri") == doc
+    # Default settings should still round-trip through the older, strict v1 reader.
+    assert set(first["canvas"]) == {"skeleton", "palette", "monochrome", "compact", "background", "straight", "thin"}
+    assert set(a["style"]) == {"shape", "fill", "scale", "weight"}
+    assert "floating" not in a and "runs" not in a
+    first["canvas"].update(font="Menlo", grid=True, show_notes=True, free_layout=True,
+                           swatches=["#487DAC", "#488152", "#BB7033", "#806493", "#BD4978", "#116596"])
+    a["style"].update(size=24, align="Right", width=160, border="#FFFFFF", border_width=2,
+                      font="Georgia", decoration=7, line_end="Arrow", line_width=4)
+    b["floating"] = {"x": 321.25, "y": -245, "detached": True}
+    styled = tmp / "styled.limbri"
+    styled.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    saved = tmp / "saved.limbri"
+    updated = convert("--roundtrip", styled, saved)
+    assert convert("--roundtrip", saved, tmp / "reopened.limbri") == updated
+    first_saved = updated["sheets"][0]
+    for k, v in first["canvas"].items():
+        assert first_saved["canvas"][k] == v
+    new_a, new_b = first_saved["root"]["children"]
+    for k, v in a["style"].items():
+        assert new_a["style"][k] == v
+    assert new_b["floating"] == b["floating"] and new_b["details"] == b["details"]
+    assert first_saved["root"]["annotations"] == first["root"]["annotations"]
+    for key, value in (("width", 1), ("font", ""), ("size", 200), ("border", "#XXFF11"), ("unknown", 2)):
+        prev = a["style"].get(key)
+        a["style"][key] = value
+        bad.write_text(json.dumps(doc))
+        convert("--roundtrip", bad, tmp / "absent", 1)
+        if prev is None:
+            del a["style"][key]
+        else:
+            a["style"][key] = prev
+
+    # Exercise extensions together, including UTF-16 offsets around an emoji.
+    a["title"] = "新🌱 Ideas 枝间"
+    a["runs"] = [dict(start=4, end=9, weight="Heavy", ink="#774411", size=22,
+                      font="Auto", mask=3, bits=2)]
+    a["style"].update(shape="Diamond", weight="Light", line="RoundElbow",
+                      line_end="Tee", line_width=10, reverse_children=True, branch_rainbow=True)
+    first["canvas"].update(flexible_floating=True, topic_overlap=True, line="Angled", line_width=3)
+    marks["relation"]["style"] = dict(start_arrow="Ring", end_arrow="Diamond", label_size=18, pattern=2)
+    marks["boundary"]["style"] = dict(shape="Bracket", fill="#EEEEDD")
+    rich = tmp / "rich.limbri"
+    rich.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    roundtrip = tmp / "rich-saved.limbri"
+    extended = convert("--roundtrip", rich, roundtrip)
+    assert convert("--roundtrip", roundtrip, tmp / "rich-reopened.limbri") == extended
+    reloaded = extended["sheets"][0]
+    assert reloaded["root"]["children"][0]["runs"] == a["runs"]
+    for key, expected in a["style"].items():
+        assert reloaded["root"]["children"][0]["style"][key] == expected
+    for key, expected in first["canvas"].items():
+        assert reloaded["canvas"][key] == expected
+    for mark in reloaded["root"]["annotations"]:
+        if mark["kind"] in ("relation", "boundary"):
+            for key, expected in marks[mark["kind"]]["style"].items():
+                assert mark["style"][key] == expected
+    for field, name, invalid in [(a["runs"][0], "start", 2), (a["runs"][0], "end", 1000),
+                                 (a["runs"][0], "mask", 1), (a["style"], "weight", "Huge"),
+                                 (marks["relation"]["style"], "end_arrow", "???")]:
+        previous = field[name]
+        field[name] = invalid
+        bad.write_text(json.dumps(doc))
+        convert("--roundtrip", bad, tmp / "absent", 1)
+        field[name] = previous
+
     with ZipFile(fixture, "a") as archive:
         archive.writestr("manifest.json", '{"encryption":{}}')
     convert("--xmind", fixture, tmp / "no-export", 1)
-    print("OK  legacy upgrade, strict v1, no overwrite, multi-sheet XMind, resources and annotations")
+    print("OK  legacy upgrade, strict v1, rich titles, styles and free topics, no overwrite, multi-sheet XMind, resources and annotations")
 
 
 if __name__ == "__main__":

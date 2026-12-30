@@ -10,7 +10,6 @@ struct HomeItem {
 fn home_items(s:App) -> Vec<HomeItem> needs { Mac } {
     let out:Vec<HomeItem> = []
     let paths=s.prefs.recent.clone()
-    if s.prefs.sort_name {paths.sort()}
     let count=if s.section==2 {19u64+s.templates.len()}else{paths.len()+1}
     for i in 0..count {
         let key=if s.section==2 {"template"}else if i==0 {"new"}else{"recent"}
@@ -22,9 +21,24 @@ fn home_items(s:App) -> Vec<HomeItem> needs { Mac } {
         if s.section==1 && (i==0 || !s.prefs.favorites.contains(paths[i-1])) {continue}
         if s.search!="" && Mac.match_text(title,s.search)==0 {continue}
         let path=if key=="recent" {paths[i-1].clone()}else{""}
-        out.push(HomeItem{key:move key,arg:i,title:move title,path:move path})
+        // Only reorder visible rows. Actions always address the original recent list.
+        let row=HomeItem{key:move key,arg:i,title:move title,path:move path}
+        if row.key=="recent" && s.prefs.sort_name {
+            let at=out.len()
+            while at>0 && out[at-1].key=="recent" && Mac.name_before(row.title,out[at-1].title) {at-=1}
+            out.insert(at,move row) ?? continue
+        }else{out.push(move row)}
     }
     move out
+}
+
+fn home_item_hint(items:Vec<HomeItem>,item:HomeItem,clipped:bool) -> str {
+    if item.key=="recent" {
+        for other in items {
+            if other.arg!=item.arg && other.title==item.title {return item.path.clone()}
+        }
+    }
+    if clipped {item.title.clone()}else{""}
 }
 
 fn home_limit(s:App) -> f64 needs { Mac } {
@@ -40,9 +54,23 @@ fn home_scroll_limit(s:App,count:u64) -> f64 {
     high(0.0,104.0+rows.to_f64()*step+16.0-s.h)
 }
 
+fn favorite_button(mut s:App,item:HomeItem,x:f64,y:f64,p:Ink) needs { Mac } {
+    let r=Rect{x,y,w:32.0,h:32.0}
+    let i=item.arg
+    let active=s.prefs.favorites.contains(item.path)
+    let hover=s.hover=="star:$i"
+    if hover {solid(r,8.0,p.selected)}
+    Mac.image(if active {"symbol:star.fill"}else{"symbol:star"},x+8.0,y+8.0,16.0,16.0,if active || hover {p.fg}else{p.dim},false)
+    let hint=if active {tr("取消收藏","Remove from Favorites")}else{tr("加入收藏","Add to Favorites")}
+    s.hits.push(Hit{key:"star",arg:i,rect:r,radius:8.0,hint})
+}
+
 fn home_search_pill(mut s:App,p:Ink) needs { Mac } {
-    if s.search=="" {return}
-    let right_edge=if s.section<2 {s.w-156.0}else{s.w-76.0}
+    let right_edge=if s.section<2 {s.w-112.0}else{s.w-32.0}
+    if !s.home_find && s.search=="" {
+        tool(mut s,right_edge-32.0,48.0,"search","search",tr("搜索  ⌘F","Search  ⌘F"),true)
+        return
+    }
     let avail=right_edge-344.0
     if avail<96.0 {return}
     let w=low(224.0,avail)
@@ -51,15 +79,16 @@ fn home_search_pill(mut s:App,p:Ink) needs { Mac } {
     let pill=Rect{x,y,w,h:32.0}
     solid(pill,8.0,if s.hover=="search:0" {p.selected}else{p.control})
     Mac.image("icons/kubai/search.svg",x+8.0,y+8.0,16.0,16.0,p.dim,false)
-    let text_w=w-60.0
+    let text_w=w-64.0
     let query=s.search.clone()
-    Mac.caption(query,x+28.0,y,text_w,32.0,12.0,p.fg,false,false)
+    if s.home_find {let _=Mac.query(4,query,x+28.0,y+6.0,text_w)}
+    else {Mac.caption(query,x+28.0,y,text_w,32.0,12.0,p.fg,false,false)}
     let hint=if Mac.measure(query,12.0,false)>text_w {query.clone()}else{tr("修改搜索","Edit Search")}
-    s.hits.push(Hit{key:"search",arg:0,rect:Rect{x,y,w:w-28.0,h:32.0},radius:8.0,hint})
+    s.hits.push(Hit{key:"search",arg:0,rect:Rect{x,y,w:w-32.0,h:32.0},hint})
     let clear_r=Rect{x:x+w-28.0,y:y+4.0,w:24.0,h:24.0}
     if s.hover=="clearSearch:0" {solid(clear_r,6.0,p.selected)}
     label(clear_r,"×",14.0,p.dim,false)
-    s.hits.push(Hit{key:"clearSearch",arg:0,rect:clear_r,radius:6.0,hint:tr("清除搜索","Clear Search")})
+    s.hits.push(Hit{key:"clearSearch",arg:0,rect:Rect{x:x+w-32.0,y,w:32.0,h:32.0},hint:tr("清除搜索  Esc","Clear Search  Esc")})
 }
 
 fn home_empty_state(mut s:App,p:Ink) needs { Mac } {
@@ -70,13 +99,14 @@ fn home_empty_state(mut s:App,p:Ink) needs { Mac } {
     let searching=s.search!=""
     let title=if searching {tr("没有与「${s.search}」匹配的导图","No maps match “${s.search}”")}else if s.section==1 {tr("暂无收藏","No favorites yet")}else{tr("暂无导图","No maps yet")}
     let sub=if searching {tr("试试其他关键词，或清除搜索查看全部导图","Try a different search or clear it to see all maps.")}else if s.section==1 {tr("点击导图卡片上的星标即可加入收藏","Click the star on a map to add it to Favorites.")}else{tr("新建空白导图、从模板开始或打开已有文件","Start with a blank map or template, or open a file.")}
-    Mac.text(title,x,y,w,24.0,14.0,p.fg,true,true)
+    Mac.caption(title,x,y,w,24.0,14.0,p.fg,true,true)
     Mac.text(sub,x,y+28.0,w,20.0,12.0,p.dim,false,true)
-    let btn_key=if searching {"clearSearch"}else if s.section==1 {"nav"}else{"new"}
+    let btn_key=if searching {"clearSearch"}else if s.section==1 {"showRecent"}else{"new"}
+    let arg=if searching {1u64}else{0u64}
     let btn_label=if searching {tr("清除搜索","Clear Search")}else if s.section==1 {tr("浏览最近导图","View Recent")}else{tr("新建导图","New Map")}
     let btn_w=if s.section==1 && !searching {116.0f64}else{96.0f64}
     let r=Rect{x:cx-btn_w/2.0,y:y+64.0,w:btn_w,h:32.0}
-    solid(r,8.0,if s.hover=="$btn_key:0" {p.selected}else{p.control})
+    solid(r,8.0,if s.hover=="$btn_key:$arg" {p.selected}else{p.control})
     label(r,btn_label,12.0,p.fg,true)
-    s.hits.push(Hit{key:btn_key,arg:0,rect:r,radius:8.0})
+    s.hits.push(Hit{key:btn_key,arg,rect:r,radius:8.0})
 }

@@ -7,7 +7,7 @@
 <p align="center">
   <strong>Where ideas branch out.</strong><br>
   A native Mac mind mapping app written in <a href="https://github.com/anomalyco/blood">Blood</a>.<br>
-  A 2.2 MB app bundle. Edit offline, no account required.
+  Edit offline, no account required.
 </p>
 
 <p align="center">
@@ -69,6 +69,10 @@ Each line becomes a child topic. To share just this branch, right-click **Collec
 </p>
 
 ## Write with the keyboard, organize on the canvas
+
+**Source preview · v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘4</kbd> to focus on a branch, <kbd>Esc</kbd> to return, and <kbd>⌘3</kbd> to toggle the minimap. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
+
+The packaged app will support signed in-app updates. Go to **Settings → About** to check manually or enable checks at launch and every 24 hours. **Settings → Release Notes** works offline. Users on v0.0.2 will need to upgrade manually once.
 
 - **Keep typing.** Press <kbd>Tab</kbd> for a child or <kbd>Return</kbd> for a sibling. Drag a branch to move it, or draw a selection around several topics to style them together.
 - **Change the view.** Combine 18 layouts with 8 palettes. Connect topics across branches, draw a boundary around a group, or give it a summary.

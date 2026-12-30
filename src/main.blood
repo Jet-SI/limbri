@@ -4,12 +4,12 @@ fn main_app() -> u8 needs { Mac } {
     let arg=take_text(Mac.arg(1))
     if arg=="--xmind" {
         let .Some(d)=xmind(take_text(Mac.arg(2))) else {return 1}
-        if valid(d) && Mac.write(take_text(Mac.arg(3)),std.json.encode(d),false) {return 0}
+        if valid(d) && Mac.write(take_text(Mac.arg(3)),encode_map(d),false) {return 0}
         return 2
     }
     if arg=="--roundtrip" {
         let .Some(d)=decode(take_text(Mac.read(take_text(Mac.arg(2))))) else {return 1}
-        if Mac.write(take_text(Mac.arg(3)),std.json.encode(d),false) {return 0}
+        if Mac.write(take_text(Mac.arg(3)),encode_map(d),false) {return 0}
         return 2
     }
     let folder=take_text(Mac.path())
@@ -18,7 +18,7 @@ fn main_app() -> u8 needs { Mac } {
     if arg=="--preview" {
         Mac.prepare("../assets")
         start_document(mut s,"MindMapClassic",true)
-        s.right=240.0;s.cam=center(s.map.bounds,area(s),true)
+        s.right=inspector_width();s.cam=center(s.map.bounds,area(s),true)
         let out=take_text(Mac.arg(2))
         if !out.ends_with(".png") || Mac.exists(out) {return 2}
         Mac.begin();paint(mut s)
@@ -29,6 +29,10 @@ fn main_app() -> u8 needs { Mac } {
     if !Mac.lock(folder) {alert(tr("请使用已打开的 Limbri 窗口","Use the existing Limbri window."));return 1}
     defer Mac.flush()
     s.templates=template_list()
+    if take_text(Mac.app_version())!="" {
+        let ready=Mac.start_updates()
+        if arg=="--smoke" {assert ready}
+    }
     menus()
     if arg=="--smoke" {return smoke(mut s)}
     Mac.window(2,s.prefs.look)
@@ -50,7 +54,10 @@ fn main_app() -> u8 needs { Mac } {
         let now=std.perf.now_ns()/1000000
         s.motion.now=now
         if ev.kind==1 {s.motion.reduced=Mac.reduced()}
-        if event(mut s,ev) {
+        let panning=s.drag=="rightPan"
+        let repaint=event(mut s,ev)
+        if panning!=(s.drag=="rightPan") {Mac.pan_cursor(!panning)}
+        if repaint {
             Mac.begin();paint(mut s);Mac.end()
             Mac.wake(frame_delay(s.motion))
         }

@@ -1,134 +1,23 @@
 namespace limbri
 
-fn index_of(l:Layout,id:str) -> u64 {
-    for i in 0..l.items.len() {if l.items[i].id==id {return i}}
-    l.items.len()
-}
 fn segment(x:f64,y:f64,a:f64,b:f64,width:f64,c:u32) needs { Mac } {
     Mac.line(x,y,x,y,a,b,a,b,width,c,false)
 }
-fn wire(r:Rect,to:Rect,vertical:bool,side:f64,c:Canvas,color:u32,width:f64) needs { Mac } {
-    let a=r.x+r.w/2.0
-    let b=r.y+r.h/2.0
-    let x=to.x+to.w/2.0
-    let y=to.y+to.h/2.0
-    if vertical {b+=side*r.h/2.0;y-=side*to.h/2.0}
-    else {a+=side*r.w/2.0;x-=side*to.w/2.0}
-    let sk=c.skeleton
-    if c.straight || sk=="MindMapStar" {segment(a,b,x,y,width,color);return}
-    let elbow=sk.contains("Elbow") || sk.contains("Bracket") || (vertical && sk!="OrgDownCurve")
-    let u=if vertical {a}else{(a+x)/2.0}
-    let v=if vertical {(b+y)/2.0}else{b}
-    let m=if vertical {x}else{u}
-    let n=if vertical {v}else{y}
-    if elbow {
-        segment(a,b,u,v,width,color);segment(u,v,m,n,width,color);segment(m,n,x,y,width,color)
-    }else{Mac.line(a,b,u,v,m,n,x,y,width,color,false)}
+fn marks(mut s:App,p:Ink,exporting:bool,mapping:MapInk) needs { Mac } {
+    draw_marks(mut s,p,exporting,mapping)
 }
-fn marks(mut s:App,p:Ink,exporting:bool) needs { Mac } {
-    let cam=s.cam
-    let list=s.now.doc.sheets[s.now.page].root.annotations
-    for i in 0..list.len() {
-        let m=list[i]
-        let st=if m.style is .Some(t) {t.clone()}else{Stroke{}}
-        let col=if st.color is .Some(c) {custom_fill(c,p.dim)}else{p.dim}
-        let active=s.mark==i+1 && !exporting
-        let color=if active && st.color is .None {p.accent}else{col}
-        let thick=if st.thick {3.0f64}else{1.5f64}
-        let points:Vec<Rect> = []
-        for id in m.members {
-            let k=index_of(s.map,id)
-            if k<s.map.items.len() {points.push(cam.project(s.map.items[k].rect))}
-        }
-        if points.len()!=m.members.len() || points.is_empty() {continue}
-        let .Some(bound)=mark_bounds(s.map,m) else {continue}
-        let r=cam.project(bound)
-        r=r.grow(12.0*cam.z)
-        let cx=r.x+r.w/2.0
-        let cy=r.y-14.0
-        if m.kind=="relation" {
-            let a=points[0];let b=points[1]
-            let x=a.x+a.w/2.0;let y=a.y+a.h/2.0
-            let u=b.x+b.w/2.0;let v=b.y+b.h/2.0
-            let bend=if st.bend==0 {-64.0f64}else{st.bend.to_f64()}
-            if active && s.drag=="bend" {bend=high(-2048.0,low(2048.0,bend+(s.py-s.start_y)/cam.z/0.75))}
-            let mid=(v+y)/2.0+bend*cam.z
-            let start_side=if mid<y {-1.0f64}else{1.0f64}
-            let end_side=if mid<v {-1.0f64}else{1.0f64}
-            let start=y+start_side*(a.h/2.0+2.0)
-            let end=v+end_side*(b.h/2.0+2.0)
-            Mac.line(x,start,x,mid,u,mid,u,end,thick,color,st.dashed)
-            if !exporting {relation_hits(mut s,i,x,start,u,end,mid)}
-            cy=(start+end)/8.0+mid*0.75
-            if st.arrows!="none" {
-                arrow(u,end,end_side,thick,color)
-                if st.arrows=="both" {arrow(x,start,start_side,thick,color)}
-            }
-            if active {
-                handle(mut s,"first",i,x,start+start_side*6.0)
-                handle(mut s,"last",i,u,end+end_side*6.0)
-                handle(mut s,"bend",i,cx,cy)
-            }
-            if m.label=="" {continue}
-            cy-=20.0
-        }else if m.kind=="boundary" {
-            if st.dashed {
-                let ax=r.x+r.w;let ay=r.y+r.h
-                Mac.line(r.x,r.y,r.x,r.y,ax,r.y,ax,r.y,thick,color,true)
-                Mac.line(ax,r.y,ax,r.y,ax,ay,ax,ay,thick,color,true)
-                Mac.line(ax,ay,ax,ay,r.x,ay,r.x,ay,thick,color,true)
-                Mac.line(r.x,ay,r.x,ay,r.x,r.y,r.x,r.y,thick,color,true)
-            }else{Mac.box(r.x,r.y,r.w,r.h,12.0,color,thick)}
-        }else{
-            let side=s.map.items[index_of(s.map,m.members[0])].side
-            let x=cx+side*r.w/2.0
-            cy=r.y+r.h/2.0
-            let u=x+side*16.0
-            if s.map.vertical {
-                let yy=cy+side*r.h/2.0
-                let vv=yy+side*16.0
-                Mac.line(r.x,yy,r.x,vv,cx,yy,cx,vv,thick,color,st.dashed)
-                Mac.line(r.x+r.w,yy,r.x+r.w,vv,cx,yy,cx,vv,thick,color,st.dashed)
-                if !exporting {s.hits.push(Hit{key:"mark",rect:span(r.x,yy,r.x+r.w,vv).grow(3.0),arg:i})}
-                cy=vv
-            }else{
-            Mac.line(x,r.y,u,r.y,x,cy,u,cy,thick,color,st.dashed)
-            Mac.line(x,r.y+r.h,u,r.y+r.h,x,cy,u,cy,thick,color,st.dashed)
-            if !exporting {s.hits.push(Hit{key:"mark",rect:span(x,r.y,u,r.y+r.h).grow(3.0),arg:i})}
-            cx=u
-            }
-        }
-        let t=if m.summary_topic is .Some(_) {""}else if m.label=="" && !exporting {if m.kind=="boundary" {tr("+ 标题","+ Title")}else{"↗"}}else{m.label.clone()}
-        let width=high(24.0,Mac.measure(t,13.0,false)+16.0)
-        let hit=Rect{x:cx-width/2.0,y:cy-12.0,w:width,h:24.0}
-        if t!="" {solid(hit,8.0,p.plate);label(hit,t,13.0,color,active)}
-        if !exporting {
-            s.hits.push(Hit{key:"mark",rect:hit,arg:i})
-            if m.kind=="boundary" {
-                for edge in 0..4u64 {
-                    let strip=match edge {
-                        0=>Rect{x:r.x,y:r.y-4.0,w:r.w,h:8.0},1=>Rect{x:r.x,y:r.y+r.h-4.0,w:r.w,h:8.0},
-                        2=>Rect{x:r.x-4.0,y:r.y,w:8.0,h:r.h},_=>Rect{x:r.x+r.w-4.0,y:r.y,w:8.0,h:r.h}
-                    }
-                    s.hits.push(Hit{key:"mark",rect:strip,arg:i})
-                }
-            }
-            if active && m.kind!="relation" {
-                let a=points[0];let b=points[points.len()-1]
-                handle(mut s,"first",i,a.x+a.w/2.0,a.y-8.0)
-                handle(mut s,"last",i,b.x+b.w/2.0,b.y+b.h+8.0)
-            }
-        }
-    }
+fn topic_box(shape:str,r:Rect,radius:f64,color:u32,width:f64,pattern:u64) needs { Mac } {
+    Mac.topic_shape(shape_id(shape),r.x,r.y,r.w,r.h,radius,color,width,pattern)
 }
 fn title_band(it:Item,r:Rect,z:f64) -> Rect {
     let text=r
     if it.image is .Some(_) {text.y+=84.0*z;text.h-=84.0*z}
     if it.tags!="" {text.h-=18.0*z}
+    if !it.note_lines.is_empty() {text.h-=(it.note_lines.len().to_f64()*16.0+4.0)*z}
     text
 }
 fn edit_box(s:App,it:Item) -> Rect {
-    let band=title_band(it,s.cam.project(it.rect),s.cam.z)
+    let band=title_band(it,topic_content(it.shape,s.cam.project(it.rect)),s.cam.z)
     let a=area(s)
     let w=low(a.w,high(64.0,band.w))
     let h=low(a.h,high(24.0,band.h))
@@ -136,8 +25,16 @@ fn edit_box(s:App,it:Item) -> Rect {
     let y=high(a.y,low(a.y+a.h-h,band.y+(band.h-h)/2.0))
     Rect{x,y,w,h}
 }
-fn inline_editor(it:Item,box:Rect,z:f64,fg:u32,begin:bool) needs { Mac } {
-    Mac.edit(it.title,box.x+4.0,box.y,box.w-8.0,box.h,high(12.0,it.size*z),it.bold,fg,begin)
+fn topic_ink(st:Style,c:Canvas,fallback:u32) -> u32 {
+    color_code(st.ink) ?? (color_code(c.ink) ?? fallback)
+}
+fn inline_editor(it:Item,box:Rect,z:f64,fg:u32,begin:bool,c:Canvas) needs { Mac } {
+    Mac.topic_face(resolve_face(it.style,c.font),c.cjk_font,type_flags(it.style))
+    if begin && it.rich!="" {
+        let _=Mac.rich(it.title,it.rich,it.size,it.bold,z,topic_ink(it.style,c,fg),box.x,box.y,box.w,box.h,2)
+    }
+    Mac.edit(it.title,box.x+4.0,box.y,box.w-8.0,box.h,high(12.0,it.size*z),it.bold,topic_ink(it.style,c,fg),begin)
+    Mac.typeface("",0)
 }
 // Intersect a ray from the topic centre with the outer edge of its selection.
 fn socket(r:Rect,x:f64,y:f64) -> (f64,f64) {
@@ -145,25 +42,32 @@ fn socket(r:Rect,x:f64,y:f64) -> (f64,f64) {
     let scale=high(1.0,high(norm(x-cx)*2.0/r.w,norm(y-cy)*2.0/r.h))
     (cx+(x-cx)/scale,cy+(y-cy)/scale)
 }
+fn shape_socket(shape:str,r:Rect,x:f64,y:f64) -> (f64,f64) {
+    if shape_id(shape)<4 {return socket(r,x,y)}
+    let cx=r.x+r.w/2.0;let cy=r.y+r.h/2.0
+    let scale=high(1.0,shape_extent(shape,r,x,y))
+    (cx+(x-cx)/scale,cy+(y-cy)/scale)
+}
 fn connection_preview(s:App,p:Ink) needs { Mac } {
     if s.now.selected.len()!=1 || !area(s).has(s.px,s.py) {return}
     let i=index_of(s.map,s.now.selected[0])
     if i>=s.map.items.len() {return}
     let r=s.cam.project(s.map.items[i].rect).grow(4.0)
-    if r.has(s.px,s.py) {return}
+    if shape_extent(s.map.items[i].shape,r,s.px,s.py)<=1.0 {return}
     let x=s.px;let y=s.py
     if hit_test(s,x,y) is .Some(h) {
         if h.key!="node" && h.key!="tagChip" {return}
         let target=s.cam.project(s.map.items[h.arg].rect).grow(3.0)
-        Mac.box(target.x,target.y,target.w,target.h,8.0,p.accent,1.5)
-        let end=socket(target,r.x+r.w/2.0,r.y+r.h/2.0)
+        let shape=s.map.items[h.arg].shape
+        topic_box(shape,target,8.0,p.accent,1.5,0)
+        let end=shape_socket(shape,target,r.x+r.w/2.0,r.y+r.h/2.0)
         x=end.0;y=end.1
     }
-    let start=socket(r,x,y)
+    let start=shape_socket(s.map.items[i].shape,r,x,y)
     Mac.line(start.0,start.1,start.0,start.1,x,y,x,y,1.5,p.accent,true)
 }
 fn canvas(mut s:App,exporting:bool) needs { Mac } {
-    let c=s.now.doc.sheets[s.now.page].canvas
+    let c=s.now.doc.sheets[s.now.page].canvas.clone()
     let dark=s.dark && c.background=="Auto" && !exporting
     let p=colors(dark)
     let m=map_ink(c,dark)
@@ -178,102 +82,176 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
     }
     let cam=s.cam
     let z=cam.z
+    if c.grid && !exporting && z>0.0 {
+        let step=24.0*z
+        while step<12.0 {step*=2.0}
+        Mac.grid(clip.x,clip.y,clip.w,clip.h,cam.x,cam.y,step,blend(bg,readable(bg),18))
+    }
+    if c.watermark!="" && !c.watermark_off {
+        let face=if c.watermark_font=="Auto" {c.font.clone()}else{c.watermark_font.clone()}
+        if face!="Auto" {Mac.typeface(face,0)}
+        if !exporting {preview_slider(s,mut c)}
+        Mac.watermark(c.watermark,clip.x,clip.y,clip.w,clip.h,cam.x,cam.y,z,c.angle.to_f64(),c.opacity.to_f64()/100.0,c.density,color_code(c.watermark_color) ?? readable(bg),c.watermark_size.to_f64(),c.watermark_bold)
+        if face!="Auto" {Mac.typeface("",0)}
+    }
+    mark_fills(s,m)
     let total=s.map.items.len()
     let fold=if exporting || s.motion.reduced {1.0f64}else{progress(s.motion.now,s.motion.fold,140)}
     let opening=fold<1.0 && s.motion.end>s.motion.parent+1
+    let timeline_map=c.skeleton.starts_with("Timeline")
     let last=0u64
-    for i in 1..total {
-        if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
-        if opening && i==s.motion.end {Mac.fade_group(false,fold)}
-        let it=s.map.items[i]
-        if it.parent==i {continue}
-        let timeline=c.skeleton.starts_with("Timeline") && it.depth==1
-        let from=cam.project(s.map.items[if timeline {last}else{it.parent}].rect)
-        if timeline {last=i}
-        let to=cam.project(it.rect)
-        if !clip.crosses(union_rect(from,to)) {continue}
-        let stroke=if timeline {m.spine}else{m.branches[it.branch%4].line}
-        let width=if timeline {2.6f64}else if it.depth==1 {2.2f64}else{1.35f64}
-        wire(from,to,if timeline {!s.map.vertical}else{s.map.vertical},if timeline {1.0}else{it.side},c,stroke,width*z*if c.thin {0.68}else{1.0})
+    for run in s.map.runs {
+        if !opening && !timeline_map && !clip.crosses(cam.project(run.edges)) {continue}
+        for i in run.first..run.end {
+            if i==0 {continue}
+            if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
+            if opening && i==s.motion.end {Mac.fade_group(false,fold)}
+            let it=s.map.items[i]
+            if it.parent==i || it.detached {continue}
+            let timeline=timeline_map && it.depth==1 && !it.floating
+            let source=s.map.items[if timeline {last}else{it.parent}]
+            let from=wire_bounds(source.shape,cam.project(source.rect))
+            if timeline {last=i}
+            let to=wire_bounds(it.shape,cam.project(it.rect))
+            if !clip.crosses(union_rect(from,to)) {continue}
+            let parent=s.map.items[it.parent].style
+            let breadth=branch_width(parent,c,it.depth,timeline)
+            let edge=branch_color(parent,m,it,timeline)
+            let vertical=if timeline {!s.map.vertical}else{it.vertical}
+            let side=if timeline {1.0f64}else{it.side}
+            branch_wire(from,to,vertical,side,c,edge,breadth*z,parent.line,if parent.line_end=="Auto" {c.line_end}else{parent.line_end},z,parent.line_pattern)
+        }
     }
     if opening && s.motion.end==total {Mac.fade_group(false,fold)}
-    marks(mut s,p,exporting)
-    for i in 0..total {
-        if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
-        if opening && i==s.motion.end {Mac.fade_group(false,fold)}
-        let it=s.map.items[i]
-        let r=cam.project(it.rect)
-        if !r.grow(24.0).crosses(clip) {continue}
-        let tone=topic_colors(it,m)
-        let ink=tone.line
-        let chosen= !exporting && (s.now.selected.len()==total || s.now.selected.contains(it.id))
-        let radius=topic_radius(it,c.skeleton,z)
-        let base=it.depth==0 && it.fill=="Auto"
-        let fg=tone.text
-        let fill=tone.fill
-        if it.depth<2 || it.fill!="Auto" || it.shape!="Auto" {solid(r,radius,fill)}
-        else if c.skeleton.contains("Underline") {segment(r.x,r.y+r.h,r.x+r.w,r.y+r.h,1.2*z,ink)}
-        let text=title_band(it,r,z)
-        if it.image is .Some(data) {
-            Mac.image(data,r.x+4.0,r.y+4.0*z,r.w-8.0,z*80.0,0,true)
-        }
-        if it.tags!="" {
-            let order=it.tag_list.clone()
-            if s.prefs.sorted_tags {order.sort()}
-            let line=if order.is_empty() {it.prefix.clone()}else{"${it.prefix}#${join(order," #")}"}
-            Mac.text(line,r.x,r.y+r.h-22.0*z,r.w,18.0*z,11.0*z,if base || it.fill!="Auto" {fg}else{p.dim},false,true)
-        }
-        if !exporting && s.editing==it.id {
-            // The native editor replaces the title. Draw just one selection
-            // outline and leave the fold/add handle out of the hit list.
-            let box=edit_box(s,it)
-            let expanded=box.w>text.w || box.h>text.h
-            if expanded {solid(box,8.0,if it.depth<2 || it.fill!="Auto" || it.shape!="Auto" {fill}else{p.plate})}
-            let k=if expanded {box.grow(2.0)}else{r.grow(2.0)}
-            Mac.box(k.x,k.y,k.w,k.h,if expanded {10.0}else{radius+2.0},p.accent,1.6)
-            inline_editor(it,box,z,fg,false)
-            s.hits.push(Hit{key:"node",rect:r,arg:i})
-            continue
-        }
-        let line_h=(it.size+6.0)*z
-        text.y+=(text.h-line_h*it.lines.len().to_f64())/2.0
-        text.h=line_h
-        for line in it.lines {
-            if text.y>clip.y+clip.h {break}
-            if text.y+text.h>=clip.y {label(text,line,it.size*z,fg,it.bold)}
-            text.y+=line_h
-        }
-        if chosen {let k=r.grow(2.0);Mac.box(k.x,k.y,k.w,k.h,radius+2.0,p.accent,1.6)}
-        if exporting {continue}
-        if s.highlight!="" && !it.tag_list.contains(s.highlight) {solid(r,radius,bg|0xa8000000)}
-        s.hits.push(Hit{key:"node",rect:r,arg:i})
-        if !it.tag_list.is_empty() {
-            s.hits.push(Hit{key:"tagChip",arg:i,rect:Rect{x:r.x,y:r.y+r.h-20.0*z,w:r.w,h:20.0*z}})
-        }
-        if s.connecting || s.editing!="" {continue}
-        let add=chosen && s.now.selected.len()==1
-        if it.has_child || add {
-            let dx=if s.map.vertical {0.0f64}else{it.side}
-            let dy=if s.map.vertical {it.side}else{0.0f64}
-            let x=r.x+r.w/2.0+dx*(r.w/2.0+12.0)
-            let y=r.y+r.h/2.0+dy*(r.h/2.0+12.0)
-            if it.has_child {
-                let dot=Rect{x:x-8.0,y:y-8.0,w:16.0,h:16.0}
-                if fold<1.0 && i==s.motion.parent {
-                    let halo=dot.grow(4.0*(1.0-fold))
-                    solid(halo,halo.w/2.0,ink|0x55000000)
+    marks(mut s,p,exporting,m)
+    let many= !exporting && s.now.selected.len()>32 && s.now.selected.len()!=total
+    let selection:Set<str> = if many {selected_ids(s.now.selected)}else{Set.new()}
+    for run in s.map.runs {
+        if !opening && !clip.grow(24.0).crosses(cam.project(run.nodes)) {continue}
+        for i in run.first..run.end {
+            if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
+            if opening && i==s.motion.end {Mac.fade_group(false,fold)}
+            let it=s.map.items[i]
+            let r=cam.project(it.rect)
+            if !r.grow(24.0).crosses(clip) {continue}
+            if !exporting && z<0.20 && s.editing!=it.id {
+                let color=if it.depth==0 {p.fg}else{m.branches[it.branch%m.branches.len()].line}
+                topic_box(it.shape,r,low(2.0,r.h/2.0),color,0.0,0)
+                if s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}) {
+                    topic_box(it.shape,r.grow(1.0),2.0,p.accent,1.0,0)
                 }
-                solid(dot,8.0,p.plate)
-                Mac.box(dot.x,dot.y,16.0,16.0,8.0,ink,1.0)
-                label(dot,if it.folded {"+"}else{"−"},13.0,p.fg,false)
-                s.hits.push(Hit{key:"fold",arg:i,rect:dot.grow(2.0),hint:if it.folded {tr("展开","Expand")}else{tr("折叠","Collapse")}})
+                s.hits.push(Hit{key:"node",rect:r,arg:i})
+                continue
             }
-            if add {
-                let offset=if it.has_child {24.0f64}else{0.0f64}
-                let dot=Rect{x:x+dx*offset-10.0,y:y+dy*offset-10.0,w:20.0,h:20.0}
-                solid(dot,10.0,if s.hover=="add:$i" {p.accent}else{p.fg})
-                label(dot,"+",16.0,p.bg,false)
-                s.hits.push(Hit{key:"add",arg:i,rect:dot.grow(2.0),hint:tr("子主题  Tab","Subtopic  Tab")})
+            let tone=topic_colors(it,m)
+            if it.detached && !c.color_floating && it.fill=="Auto" {
+                let neutral=blend(m.paper,m.leaf,10)
+                tone=tint(m.spine,neutral,readable(neutral))
+            }
+            let ink=tone.line
+            let chosen= !exporting && (s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}))
+            let radius=topic_radius(it,c.skeleton,z)
+            let base=it.depth==0 && it.fill=="Auto"
+            let fg=topic_ink(it.style,c,tone.text)
+            let fill=tone.fill
+            if it.fill!="Clear" && (it.depth<2 || it.fill!="Auto" || it.shape!="Auto") {topic_box(it.shape,r,radius,fill,0.0,0)}
+            else if c.skeleton.contains("Underline") {segment(r.x,r.y+r.h,r.x+r.w,r.y+r.h,1.2*z,ink)}
+            if it.style.border_width>0 || it.style.border!="Auto" {
+                let width=high(1.0,it.style.border_width.to_f64())*z
+                topic_box(it.shape,r,radius,color_code(it.style.border) ?? ink,width,it.style.border_pattern)
+            }
+            let content=topic_content(it.shape,r)
+            let inset=text_inset(it.shape)*z
+            let text=title_band(it,content,z)
+            if it.image is .Some(data) {
+                Mac.image(data,content.x+4.0*z,content.y+4.0*z,content.w-8.0*z,z*80.0,0,true)
+            }
+            if !it.note_lines.is_empty() {
+                let y=text.y+text.h-4.0*z
+                let note_ink=blend(fg,fill,16)
+                for line in it.note_lines {
+                    if y>clip.y+clip.h {break}
+                    if y+16.0*z>=clip.y {Mac.text(line,content.x+inset,y,content.w-2.0*inset,16.0*z,12.0*z,note_ink,false,false)}
+                    y+=16.0*z
+                }
+            }
+            if it.tags!="" {
+                let order=it.tag_list.clone()
+                if s.prefs.sorted_tags {order.sort()}
+                let line=if order.is_empty() {it.prefix.clone()}else{"${it.prefix}#${join(order," #")}"}
+                // SVG text has no intrinsic width limit. Keep the tag row in the
+                // same safe band as the native single-line label.
+                if exporting && shape_id(it.shape)>=4 && Mac.measure(line,11.0,false)>content.w/z {
+                    let first=take_text(Mac.wrap(line,11.0,false,content.w/z-14.0)).split("\n")
+                    if !first.is_empty() {line="${first[0]}…"}
+                }
+                Mac.text(line,content.x,content.y+content.h-22.0*z,content.w,18.0*z,11.0*z,if base || it.fill!="Auto" {fg}else{p.dim},false,true)
+            }
+            if !exporting && s.editing==it.id {
+                // The native editor replaces the title. Draw just one selection
+                // outline and leave the fold/add handle out of the hit list.
+                let box=edit_box(s,it)
+                let expanded=box.w>text.w || box.h>text.h
+                if expanded {solid(box,8.0,if it.depth<2 || it.fill!="Auto" || it.shape!="Auto" {fill}else{p.plate})}
+                if expanded {topic_box("Rounded",box.grow(2.0),10.0,p.accent,1.6,0)}
+                else {topic_box(it.shape,r.grow(2.0),radius+2.0,p.accent,1.6,0)}
+                inline_editor(it,box,z,fg,false,c)
+                s.hits.push(Hit{key:"node",rect:r,arg:i})
+                continue
+            }
+            if it.rich!="" {
+                Mac.topic_face(resolve_face(it.style,c.font),c.cjk_font,type_flags(it.style))
+                let _=Mac.rich(it.title,it.rich,it.size,it.bold,z,fg,text.x+inset,text.y,text.w-2.0*inset,text.h,1)
+                Mac.typeface("",0)
+            }else{
+                let line_h=(it.size+6.0)*z
+                text.y+=(text.h-line_h*it.lines.len().to_f64())/2.0
+                text.h=line_h
+                let styled=it.style.font!="Auto" || c.font!="Auto" || c.cjk_font!="Auto" || type_flags(it.style)!=0
+                if styled {Mac.topic_face(resolve_face(it.style,c.font),c.cjk_font,type_flags(it.style))}
+                if it.style.align!="Center" {text.x+=inset;text.w-=2.0*inset}
+                for line in it.lines {
+                    if text.y>clip.y+clip.h {break}
+                    if text.y+text.h>=clip.y {label(text,line,it.size*z,fg,it.bold)}
+                    text.y+=line_h
+                }
+                if styled {Mac.typeface("",0)}
+            }
+            if chosen {topic_box(it.shape,r.grow(2.0),radius+2.0,p.accent,1.6,0)}
+            if exporting {continue}
+            if s.highlight!="" && !it.tag_list.contains(s.highlight) {topic_box(it.shape,r,radius,bg|0xa8000000,0.0,0)}
+            s.hits.push(Hit{key:"node",rect:r,arg:i})
+            if !it.tag_list.is_empty() {
+                s.hits.push(Hit{key:"tagChip",arg:i,rect:Rect{x:content.x,y:content.y+content.h-20.0*z,w:content.w,h:20.0*z}})
+            }
+            if s.connecting || s.editing!="" || z<0.5 {continue}
+            let add=chosen && s.now.selected.len()==1
+            if it.has_child || add {
+                let child=if it.children.is_empty() || i==0 {i}else{it.children[0]}
+                let down=s.map.items[child].vertical
+                let dir=s.map.items[child].side
+                let dx=if down {0.0f64}else{dir}
+                let dy=if down {dir}else{0.0f64}
+                let x=r.x+r.w/2.0+dx*(wire_bounds(it.shape,r).w/2.0+12.0)
+                let y=r.y+r.h/2.0+dy*(r.h/2.0+12.0)
+                if it.has_child {
+                    let dot=Rect{x:x-8.0,y:y-8.0,w:16.0,h:16.0}
+                    if fold<1.0 && i==s.motion.parent {
+                        let halo=dot.grow(4.0*(1.0-fold))
+                        solid(halo,halo.w/2.0,ink|0x55000000)
+                    }
+                    solid(dot,8.0,p.plate)
+                    Mac.box(dot.x,dot.y,16.0,16.0,8.0,ink,1.0)
+                    label(dot,if it.folded {"+"}else{"−"},13.0,p.fg,false)
+                    s.hits.push(Hit{key:"fold",arg:i,rect:dot.grow(2.0),hint:if it.folded {tr("展开","Expand")}else{tr("折叠","Collapse")}})
+                }
+                if add {
+                    let offset=if it.has_child {24.0f64}else{0.0f64}
+                    let dot=Rect{x:x+dx*offset-10.0,y:y+dy*offset-10.0,w:20.0,h:20.0}
+                    solid(dot,10.0,if s.hover=="add:$i" {p.accent}else{p.fg})
+                    label(dot,"+",16.0,p.bg,false)
+                    s.hits.push(Hit{key:"add",arg:i,rect:dot.grow(2.0),hint:tr("子主题  Tab","Subtopic  Tab")})
+                }
             }
         }
     }
@@ -286,6 +264,7 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
     if !exporting && (s.drag=="first" || s.drag=="last") && norm(s.px-s.start_x)+norm(s.py-s.start_y)>5.0 {
         Mac.line(s.start_x,s.start_y,s.start_x,s.start_y,s.px,s.py,s.px,s.py,1.5,p.accent,true)
     }
+    if !exporting && s.drag=="node" {draw_free_drag_preview(s,p)}
     if s.connecting && !exporting {connection_preview(s,p)}
     Mac.clip(0.0,0.0,0.0,0.0)
 }

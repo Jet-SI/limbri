@@ -1,0 +1,107 @@
+namespace limbri
+
+// Half-open UTF-16 offsets match AppKit's selection. Only overridden
+// attributes travel with a span. Unset properties follow the topic.
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct RichRun {
+    start:u64, end:u64, font:str="Auto", ink:str="Auto", weight:str="Auto",
+    size:u64=0, bits:u64=0, mask:u64=0
+}
+fn weight_code(name:str) -> u64 {
+    match name {
+        "Thin"=>2,"Light"=>3,"Regular"=>4,"Medium"=>5,"Semibold"=>6,
+        "Bold"=>7,"Heavy"=>8,"Black"=>9,_=>0
+    }
+}
+fn weight_ok(name:str) -> bool {name=="Auto" || weight_code(name)>0}
+fn text_units(t:str) -> u64 {
+    let pos=0u64
+    for ch in t.chars() {pos+=if ch>65535 {2}else{1}}
+    pos
+}
+fn valid_runs(title:str,runs:Vec<RichRun>) -> bool {
+    if runs.is_empty() {return true}
+    if runs.len()>4096 {return false}
+    let prev=0u64
+    for r in runs {
+        if r.start<prev || r.start>=r.end || !font_ok(r.font) || !paint_ok(r.ink) || !weight_ok(r.weight) ||
+            (r.size!=0 && (r.size<8 || r.size>72)) || r.mask>7 || (r.bits&r.mask)!=r.bits {return false}
+        prev=r.end
+    }
+    // Reject a boundary in the middle of a surrogate pair.
+    let i=0u64
+    let pos=0u64
+    for ch in title.chars() {
+        if ch>65535 && (runs[i].start==pos+1 || runs[i].end==pos+1) {return false}
+        pos+=if ch>65535 {2}else{1}
+        if pos==runs[i].end {i+=1;if i==runs.len() {return true}}
+    }
+    false
+}
+fn add_run(mut out:Vec<RichRun>,base:RichRun,a:u64,b:u64) {
+    if b<=a || (base.size==0 && base.mask==0 && base.font=="Auto" && base.ink=="Auto" && base.weight=="Auto") {return}
+    if !out.is_empty() {
+        let i=out.len()-1
+        let p=out[i]
+        if p.end==a && p.size==base.size && p.mask==base.mask && p.bits==base.bits &&
+            p.font==base.font && p.ink==base.ink && p.weight==base.weight {out[i].end=b;return}
+    }
+    let r=base.clone()
+    r.start=a;r.end=b
+    out.push(move r)
+}
+fn patch_run(mut r:RichRun,key:str,value:str) {
+    match key {
+        "font"=>r.font=value.clone(),
+        "ink"=>r.ink=value.clone(),
+        "weight"=>r.weight=value.clone(),
+        "size"=>r.size=std.num.parse_u64(value) ?? 0,
+        "setBit"|"clearBit"|"inheritBit"=>{
+            let bit=std.num.parse_u64(value) ?? return
+            r.mask=if key=="inheritBit" {r.mask&(7-bit)}else{r.mask|bit}
+            r.bits=if key=="setBit" {r.bits|bit}else{r.bits&(7-bit)}
+        },
+        _=>{}
+    }
+}
+fn format_runs(old:Vec<RichRun>,a:u64,b:u64,key:str,value:str) -> Vec<RichRun> {
+    let out:Vec<RichRun> = []
+    let gap=RichRun{start:a,end:b}
+    patch_run(mut gap,key,value)
+    let cursor=a
+    for r in old {
+        if r.end<=a {add_run(mut out,r,r.start,r.end);continue}
+        if cursor<b && r.start>cursor {
+            let stop=if r.start<b {r.start}else{b}
+            add_run(mut out,gap,cursor,stop)
+            cursor=stop
+        }
+        if r.start>=b {add_run(mut out,r,r.start,r.end);continue}
+        if r.start<a {add_run(mut out,r,r.start,a)}
+        let part=r.clone()
+        patch_run(mut part,key,value)
+        let stop=if r.end<b {r.end}else{b}
+        add_run(mut out,part,cursor,stop)
+        cursor=stop
+        if r.end>b {add_run(mut out,r,b,r.end)}
+    }
+    add_run(mut out,gap,cursor,b)
+    move out
+}
+// Rebase each individual replacement (including IME commits and trimming).
+// New text within a styled word inherits that word's overrides.
+fn move_runs(old:Vec<RichRun>,a:u64,b:u64,length:u64) -> Vec<RichRun> {
+    let out:Vec<RichRun> = []
+    for r in old {
+        if r.end<=a {add_run(mut out,r,r.start,r.end)}
+        else if r.start>=b {
+            add_run(mut out,r,r.start-b+a+length,r.end-b+a+length)
+        }else{
+            if r.start<a {add_run(mut out,r,r.start,a)}
+            if r.start<=a && (b<=r.end || b==a) {add_run(mut out,r,a,a+length)}
+            if r.end>b {add_run(mut out,r,a+length,r.end-b+a+length)}
+        }
+    }
+    move out
+}

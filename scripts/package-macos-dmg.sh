@@ -8,18 +8,24 @@ DEST="$(cd "$DEST" && pwd)"
 STAGE="$(mktemp -d "$DEST/dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-# Build in isolation so the image never includes logs, test maps or an old app.
-CONTENTS="$STAGE/Limbri"
-"$ROOT/scripts/package-macos-app.sh" "$CONTENTS"
-VERSION="$(plutil -extract CFBundleShortVersionString raw "$CONTENTS/Limbri.app/Contents/Info.plist")"
-NAME="Limbri-${VERSION}-macOS-arm64.dmg"
-ln -s /Applications "$CONTENTS/Applications"
-
-if diskutil image create from --help >/dev/null 2>&1; then
-    diskutil image create from --format UDZO "$CONTENTS" "$STAGE/$NAME"
-else
-    hdiutil create -format UDZO -volname Limbri -fs HFS+ -srcfolder "$CONTENTS" "$STAGE/$NAME"
+# Cache only the pinned, pure-Python packaging tools. They never ship in the app.
+DMG="$ROOT/scripts/dmg"
+LOCK="$DMG/requirements.txt"
+TOOLS="$ROOT/target/dmg-tools/$(shasum -a 256 < "$LOCK" | cut -d' ' -f1)"
+if [[ ! -d "$TOOLS" ]]; then
+    python3 -m pip install --disable-pip-version-check --no-input --no-compile \
+        --require-hashes --only-binary=:all: --target "$STAGE/tools" -r "$LOCK"
+    mkdir -p "$ROOT/target/dmg-tools"
+    mv "$STAGE/tools" "$TOOLS"
 fi
+
+"$ROOT/scripts/package-macos-app.sh" "$STAGE"
+APP="$STAGE/Limbri.app"
+VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
+NAME="Limbri-${VERSION}-macOS-arm64.dmg"
+
+swift "$DMG/background.swift" "$ROOT/assets/brand/limbri.png" "$STAGE/installer.tiff"
+PYTHONPATH="$TOOLS" python3 -BS "$DMG/layout.py" "$APP" "$STAGE/installer.tiff" "$STAGE/$NAME"
 hdiutil verify "$STAGE/$NAME" >/dev/null
 if [[ -d "$DEST/$NAME" || -L "$DEST/$NAME" ]]; then
     echo "Expected a regular file at $DEST/$NAME. Choose another output directory." >&2

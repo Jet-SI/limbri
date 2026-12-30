@@ -1,0 +1,217 @@
+namespace limbri
+
+// A 24 pt field and its 32 pt hit target share the same centre.
+fn slot(x:f64,y:f64,w:f64) -> Rect {Rect{x,y:y+4.0,w,h:24.0}}
+fn field_hit(mut s:App,r:Rect,key:str,arg:u64,hint:str) {
+    if key!="" {s.hits.push(Hit{key:key.clone(),arg,rect:Rect{x:r.x,y:r.y-4.0,w:r.w,h:r.h+8.0},hint:hint.clone()})}
+}
+fn chevron(x:f64,y:f64,c:u32) needs { Mac } {
+    segment(x-4.0,y-2.0,x,y+2.0,1.2,c)
+    segment(x,y+2.0,x+4.0,y-2.0,1.2,c)
+}
+fn section_gap(r:Rect,y:f64,p:Ink) -> f64 needs { Mac } {
+    segment(r.x,y+16.0,r.x+r.w,y+16.0,1.0,p.selected)
+    y+32.0
+}
+fn group_heading(mut s:App,r:Rect,y:f64,index:u64,title:str,reserve:f64) -> bool needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let open=if index==8 {s.watermark_open}else{!s.folded_groups.contains(index)}
+    let color=if s.hover=="foldGroup:$index" {p.dim}else{p.fg}
+    let cx=r.x+5.0
+    for i in 0..4u64 {
+        let d=i.to_f64()
+        let a=3.2-d*0.9
+        if open {segment(cx-a,y+14.5+d,cx+a,y+14.5+d,1.4,color)}
+        else {segment(cx-1.5+d,y+16.0-a,cx-1.5+d,y+16.0+a,1.4,color)}
+    }
+    Mac.text(title,r.x+16.0,y,r.w-reserve-16.0,32.0,13.0,color,true,false)
+    field_hit(mut s,slot(r.x,y,r.w-reserve),"foldGroup",index,title)
+    open
+}
+fn form_field(mut s:App,r:Rect,key:str,t:str,arrow:bool,tip:str) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let hover=s.hover=="$key:0"
+    let color=if key=="" {p.dim}else{p.fg}
+    solid(r,7.0,if hover {p.selected}else{p.plate})
+    if s.dark {Mac.box(r.x,r.y,r.w,r.h,7.0,p.selected,0.75)}
+    if arrow {chevron(r.x+r.w-12.0,r.y+12.0,color)}
+    let hint=tip.clone()
+    if t!="" {
+        if arrow {
+            let pad=if r.w<88.0 {6.0f64}else{8.0f64}
+            let width=r.w-pad-21.0
+            let size=if r.w<100.0 {12.0f64}else{13.0f64}
+            Mac.text(t,r.x+pad,r.y,width,r.h,size,color,false,false)
+            if Mac.measure(t,size,false)>width {hint=if tip=="" || tip==t {t.clone()}else{"$tip · $t"}}
+        }else{label(r,t,12.0,color,false)}
+    }
+    field_hit(mut s,r,key,0,hint)
+}
+fn inspector_color(mut s:App,r:Rect,key:str,c:u32,clear:bool,hint:str) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    if !clear {
+        if paint_alpha(c)<255 {solid(r,7.0,p.plate)}
+        solid(r,7.0,c)
+    }
+    if clear || paint_alpha(c)<255 || c==p.side || c==p.plate || s.hover=="$key:0" {
+        Mac.box(r.x,r.y,r.w,r.h,7.0,if s.hover=="$key:0" {p.dim}else{p.selected},1.0)
+    }
+    if clear {Mac.line(r.x+6.0,r.y+21.0,r.x+6.0,r.y+21.0,r.x+r.w-6.0,r.y+3.0,r.x+r.w-6.0,r.y+3.0,1.0,p.dim,true)}
+    field_hit(mut s,r,key,0,hint)
+    s.hits[s.hits.len()-1].swatch=.Some(c)
+}
+fn switch_button(mut s:App,r:Rect,y:f64,key:str,t:str,on:bool) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let x=r.x+r.w-36.0
+    if t!="" {Mac.text(t,r.x,y,r.w-40.0,32.0,13.0,p.fg,false,false)}
+    let track=if on {if s.dark {0x878b90u32}else{0x646b74u32}}else{if s.dark {p.control}else{0xd7dadeu32}}
+    Mac.box(x,y+8.0,36.0,16.0,8.0,if s.hover=="$key:0" {blend(track,p.fg,20)}else{track},0.0)
+    Mac.box(if on {x+14.0}else{x+2.0},y+9.5,20.0,13.0,6.5,0xffffff,0.0)
+    field_hit(mut s,slot(r.x,y,r.w),key,0,t)
+}
+fn form_caption(r:Rect,y:f64,t:str,p:Ink) needs { Mac } {
+    Mac.text(t,r.x,y,r.w,20.0,11.0,p.dim,false,false)
+}
+fn field_width(r:Rect) -> f64 {low(72.0,(r.w-16.0)/3.0)}
+fn face_title(family:str,inherited:str) -> str needs { Mac } {
+    if family=="" {return "–"}
+    if family!="Auto" {return family.clone()}
+    if inherited!="Auto" {return inherited.clone()}
+    tr("系统字体","System Font")
+}
+fn selected_bold(s:App) -> bool {
+    let k=index_of(s.map,selected(s))
+    if k>=s.map.items.len() {return false}
+    if s.now.selected.len()==1 {
+        if s.span_to>s.span_from {
+            let weight=selected_style(s).weight
+            if weight!="Auto" {return weight_code(weight)>=6}
+        }
+        return s.map.items[k].bold
+    }
+    let ids=selected_ids(s.now.selected)
+    for item in s.map.items {if ids.contains(item.id) && !item.bold {return false}}
+    true
+}
+fn type_bar(mut s:App,r:Rect,y:f64,st:Style) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let names:Vec<str> = [tr("粗体","Bold"),tr("斜体","Italic"),tr("删除线","Strikethrough"),tr("下划线","Underline"),tr("字号与大小写","Size and Case")]
+    let symbols:Vec<str> = ["B","I","S","U","Tᵀ"]
+    let order=[0u64,0u64,2u64,1u64,0u64]
+    let bold=selected_bold(s)
+    for row in 0..2u64 {
+        let n=if row==0 {5u64}else{3u64}
+        let w=r.w/n.to_f64()
+        let top=y+row.to_f64()*36.0
+        let track=slot(r.x,top,r.w)
+        solid(track,7.0,p.plate)
+        if s.dark {Mac.box(track.x,track.y,track.w,track.h,7.0,p.selected,0.75)}
+        for i in 0..n {
+            let a=slot(r.x+i.to_f64()*w,top,w)
+            let key=if row==1 {"align"}else if i==0 {"bold"}else if i==4 {"pick.scale"}else{"decoration"}
+            let arg=if row==1 {i}else{order[i]}
+            let flag=1u64<<arg
+            let active=if row==1 {choice_index("align",st.align)==i}else if i==0 {bold}else{i<4 && (st.decoration&flag)!=0}
+            if active || s.hover=="$key:$arg" {
+                solid(a,6.0,if active && s.dark {p.active}else{p.selected})
+            }
+            if row==0 {
+                if i>0 && i<4 {Mac.typeface("",flag)}
+                Mac.text(symbols[i],a.x,a.y,if i==4 {w-11.0}else{w},a.h,if i==4 {13.0}else{16.0},p.fg,i==0,true)
+                if i>0 && i<4 {Mac.typeface("",0)}
+                if i==4 {chevron(a.x+w-9.0,a.y+12.0,p.fg)}
+            }else{
+                for j in 0..4u64 {
+                    let len=if j%2==0 {14.0f64}else{9.0f64}
+                    let x=a.x+w/2.0-7.0+(14.0-len)*i.to_f64()/2.0
+                    let v=a.y+7.5+3.0*j.to_f64()
+                    segment(x,v,x+len,v,1.25,p.fg)
+                }
+            }
+            let hint=if row==0 {names[i].clone()}else if i==0 {tr("左对齐","Align Left")}else if i==1 {tr("居中","Center")}else{tr("右对齐","Align Right")}
+            field_hit(mut s,a,key,arg,hint)
+        }
+    }
+}
+fn text_fields(mut s:App,r:Rect,y:f64,face:str,size:str,watermark:bool) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let small=field_width(r)
+    let a=slot(r.x,y,r.w-small-8.0)
+    let b=slot(r.x+r.w-small,y,small)
+    form_field(mut s,a,if watermark {"wm.font"}else{"font"},face,true,tr("选择字体","Choose Font"))
+    let key=if watermark {"wm.size"}else{"size"}
+    form_field(mut s,b,"", "",false,"")
+    Mac.text(size,b.x+8.0,b.y,b.w-26.0,b.h,13.0,p.fg,false,false)
+    chevron(b.x+b.w-10.0,b.y+12.0,p.fg)
+    field_hit(mut s,slot(b.x,y,b.w-20.0),key,0,tr("精确字号","Font Size"))
+    field_hit(mut s,slot(b.x+b.w-20.0,y,20.0),if watermark {"pick.wmSize"}else{"pick.size"},0,tr("常用字号","Font Sizes"))
+}
+fn stroke_preview(r:Rect,pattern:u64,c:u32) needs { Mac } {
+    let x=r.x+10.0;let y=r.y+12.0;let end=r.x+r.w-24.0
+    if pattern==9999 {segment(x,y,x+8.0,y,1.4,c);return}
+    Mac.pattern_line(x,y,x,y,end,y,end,y,1.5,c,pattern)
+}
+
+fn axis_icon(x:f64,y:f64,axis:str,c:u32) needs { Mac } {
+    if axis=="Vertical" || axis=="Up" {
+        let sign=if axis=="Up" {-1.0f64}else{1.0f64}
+        Mac.box(x-4.0,y-4.0*sign-2.0,8.0,4.0,1.0,c,1.3)
+        segment(x,y-2.0*sign,x,y+sign,1.2,c)
+        segment(x-6.0,y+sign,x+6.0,y+sign,1.2,c)
+        for j in 0..2u64 {
+            let u=x-6.0+j.to_f64()*12.0
+            segment(u,y+sign,u,y+4.0*sign,1.2,c)
+            Mac.box(u-3.0,y+5.5*sign-1.5,6.0,3.0,1.0,c,0.0)
+        }
+    }else{
+        Mac.box(x-4.0,y-2.0,8.0,4.0,1.0,c,1.2)
+        for i in 0..4u64 {
+            let a=if i<2 {-1.0f64}else{1.0f64}
+            let v=if i%2==0 {y-5.0}else{y+5.0}
+            Mac.line(x+4.0*a,y,x+8.0*a,y,x+5.0*a,v,x+10.0*a,v,1.4,c,false)
+        }
+    }
+}
+fn route_icon(x:f64,y:f64,route:str,c:u32) needs { Mac } {
+    segment(x-7.0,y,x-2.0,y,1.5,c)
+    for i in 0..2u64 {
+        let v=if i==0 {y-6.0}else{y+6.0}
+        if route=="Elbow" {
+            segment(x-2.0,y,x-2.0,v,1.4,c)
+            segment(x-2.0,v,x+6.0,v,1.4,c)
+        }else if route=="RoundElbow" {
+            Mac.line(x-2.0,y,x-2.0,v,x-2.0,v,x+3.0,v,1.4,c,false)
+            segment(x+3.0,v,x+6.0,v,1.4,c)
+        }else if route=="Angled" {
+            segment(x-2.0,y,x+2.0,v,1.4,c)
+            segment(x+2.0,v,x+6.0,v,1.4,c)
+        }else if route=="Straight" {segment(x-2.0,y,x+6.0,v,1.4,c)}
+        else {Mac.line(x-2.0,y,x+1.0,y,x,v,x+6.0,v,1.5,c,false)}
+    }
+}
+fn end_icon(x:f64,y:f64,ending:str,c:u32) needs { Mac } {
+    let trim=branch_tip(x+7.0,y,1.0,0.0,ending,0.8,1.5,c)
+    segment(x-7.0,y,x+7.0-trim,y,1.5,c)
+}
+fn rainbow_icon(cx:f64,cy:f64,c:Canvas,p:Ink) needs { Mac } {
+    for i in 0..6u64 {
+        let x=cx+[-6.0f64,-3.0f64,3.0f64,6.0f64,3.0f64,-3.0f64][i]
+        let v=cy+[0.0f64,-5.0f64,-5.0f64,0.0f64,5.0f64,5.0f64][i]
+        Mac.box(x-3.5,v-3.5,7.0,7.0,3.5,color_code(palette_color(c,i)) ?? p.dim,0.0)
+    }
+    Mac.box(cx-3.5,cy-3.5,7.0,7.0,3.5,p.plate,0.0)
+}
+fn inspector_slider(mut s:App,r:Rect,y:f64,title:str,angle:bool,value:i64) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    form_caption(r,y,title,p)
+    let sw=field_width(r)
+    let w=r.w-sw-16.0
+    let t=if angle {(value+90).to_f64()/180.0}else{value.to_f64()/100.0}
+    let cy=y+36.0
+    let x=r.x+w*t
+    segment(r.x,cy,r.x+w,cy,3.0,p.control)
+    if x>r.x {segment(r.x,cy,x,cy,3.0,p.dim)}
+    Mac.box(x-7.0,cy-7.0,14.0,14.0,7.0,p.fg,0.0)
+    field_hit(mut s,slot(r.x,y+20.0,w),if angle {"slideAngle"}else{"slideOpacity"},0,title)
+    form_field(mut s,slot(r.x+r.w-sw,y+20.0,sw),if angle {"wm.angle"}else{"wm.opacity"},if angle {"$value°"}else{"$value%"},false,title)
+}

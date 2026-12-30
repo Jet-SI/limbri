@@ -58,12 +58,19 @@ fn parity_smoke(mut s:App,output:str) needs { Mac } {
     assert s.highlight==""
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"panel",1,0)
-    let scroll_down=Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -900.0}
+    let scroll_down=Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -s.inspector_limit-100.0}
     scroll(mut s,scroll_down)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"tagRule",3,0)
     assert s.map.items[4].fill=="Mint" && s.map.items[1].fill=="Mint"
     click_control(mut s,"tagRule",0,0)
+    assert s.map.items[4].fill=="Auto"
+    set_rule(mut s,"重点","#12345680")
+    assert s.map.items[4].fill=="#12345680" && s.map.items[1].fill=="#12345680"
+    let rev=s.now.rev
+    set_rule(mut s,"重点","")
+    assert s.now.rev==rev
+    history(mut s,false)
     assert s.map.items[4].fill=="Auto"
     while !s.past.is_empty() {history(mut s,false)}
     s.now.selected=[s.map.items[1].id.clone(),s.map.items[7].id.clone()]

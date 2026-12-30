@@ -12,8 +12,19 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     for i in 1..32u64 {filtered.prefs.recent.push("/tmp/demo-$i.limbri")}
     scroll(mut filtered,Input{dy: -3000.0})
     assert filtered.home_scroll>0.0
-    filtered.search="DEMO-22"
+    keyboard(mut filtered,3,1)
     Mac.begin();paint(mut filtered);Mac.end()
+    assert filtered.home_find && Mac.find_test("DEMO-22")
+    let query=Input{}
+    while query.kind!=19 {Mac.poll(mut query)}
+    let _=event(mut filtered,query)
+    assert filtered.search=="DEMO-22" && filtered.home_scroll==0.0
+    keyboard(mut filtered,36,0)
+    assert !filtered.home_find && filtered.search=="DEMO-22"
+    Mac.begin();paint(mut filtered);Mac.end()
+    assert Mac.icon_test("brand/limbri.png",92.0,46.0)
+    assert Mac.icon_test("icons/kubai/list-tree.svg",16.0,16.0)
+    assert Mac.controls_test(116.0,toolbar_center())
     assert filtered.home_scroll==0.0 && home_items(filtered).len()==1
     Mac.begin();paint(mut filtered)
     assert Mac.render("$output-filter.png",filtered.w,filtered.h)
@@ -33,10 +44,12 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     assert Mac.render("$output-home.png",s.w,s.h)
     show_settings(mut s,0)
     Mac.begin();paint(mut s);Mac.end()
+    let general=control_rect(s,"tab",0)
+    assert Mac.controls_test(general.x+14.0,general.y+4.0)
     settings_event(mut s,Input{kind:2,x:60.0,y:104.0})
     assert s.settings_tab==1
     Mac.begin();paint(mut s)
-    assert Mac.render("$output-settings.png",640.0,480.0)
+    assert Mac.render("$output-settings.png",720.0,536.0)
     let original_prefs=s.prefs.clone()
     let scale=control_rect(s,"zoom",4)
     settings_event(mut s,Input{kind:2,x:scale.x+8.0,y:scale.y+16.0})
@@ -49,9 +62,9 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     assert s.prefs.palette=="Ocean"
     s.prefs=move original_prefs
     s.settings_tab=2;Mac.begin();paint(mut s)
-    assert Mac.render("$output-keys.png",640.0,480.0)
+    assert Mac.render("$output-keys.png",720.0,536.0)
     s.settings_tab=3;Mac.begin();paint(mut s)
-    assert Mac.render("$output-aiSettings.png",640.0,480.0)
+    assert Mac.render("$output-aiSettings.png",720.0,536.0)
     settings_event(mut s,Input{kind:16})
     assert !s.settings
     start_document(mut s,"MindMapClassic",true)
@@ -61,13 +74,20 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     let ai_button=control_rect(s,"extend",0)
     point(mut s,2,ai_button.x+16.0,ai_button.y+16.0,0)
     assert s.settings && s.settings_tab==3 && s.token==0
+    assert Mac.controls_test(general.x+14.0,general.y+4.0)
     settings_event(mut s,Input{kind:16})
     s.ai=false
     assert s.map.items.len()==13
+    let editors=s.clone()
+    inline_smoke(mut editors,output)
     let design=s.clone()
     design_smoke(mut design,output)
+    let nav=s.clone()
+    navigation_smoke(mut nav,output)
     let demo=s.clone()
     floating_smoke(mut demo,output)
+    let styled=s.clone()
+    format_smoke(mut styled,output)
     let controls=s.clone()
     inspector_smoke(mut controls,output)
     let parity=s.clone()
@@ -213,6 +233,10 @@ fn floating_smoke(mut s:App,output:str) needs { Mac } {
     point(mut s,2,left,200.0,0);point(mut s,3,64.0,200.0,0);point(mut s,4,64.0,200.0,0)
     assert s.left==0.0
     assert Mac.controls_test(116.0,toolbar_center())
+    action(mut s,"focus",0)
+    Mac.begin();paint(mut s);Mac.end()
+    assert Mac.controls_test(116.0,toolbar_center())
+    action(mut s,"focus",0)
     s.w=1024.0;s.h=640.0;s.right=240.0;s.dark=false
     refresh(mut s,true)
     Mac.begin();paint(mut s);check_trays(s)
@@ -262,6 +286,12 @@ fn pointer_smoke(mut s:App) needs { Mac } {
     let child_id=s.map.items[2].id.clone()
     let dest_id=s.map.items[4].id.clone()
     let dest=s.cam.project(s.map.items[4].rect)
+    // Undo restores the previous multi-selection. A click without a drag
+    // isolates one topic, while a drag directly from this state moves both.
+    assert s.now.selected.len()==2
+    point(mut s,2,second.x+12.0,second.y+12.0,0)
+    point(mut s,4,second.x+12.0,second.y+12.0,0)
+    assert s.now.selected.len()==1 && selected(s)==child_id
     point(mut s,2,second.x+12.0,second.y+12.0,0)
     point(mut s,3,dest.x+16.0,dest.y+dest.h/2.0,0)
     point(mut s,4,dest.x+16.0,dest.y+dest.h/2.0,0)
@@ -289,9 +319,40 @@ fn text_smoke(mut s:App,t:str,accept:bool) needs { Mac } {
     assert s.editing==""
 }
 
+fn inline_smoke(mut s:App,output:str) needs { Mac } {
+    s.w=840.0;s.h=500.0;s.right=0.0;s.focus=true
+    s.now.doc.sheets[0].root.details.note="第一行\n第二行"
+    s.now.doc.sheets[0].root.details.link="https://example.org/"
+    refresh(mut s,true)
+    let _=s.folded_groups.insert(3)
+    keyboard(mut s,40,1)
+    Mac.begin();paint(mut s);Mac.end()
+    assert !s.focus && s.right>0.0 && s.panel==0 && !s.folded_groups.contains(3)
+    assert s.map.items[0].note_preview=="第一行…"
+    for i in 4..8u64 {
+        let box=control_rect(s,"inspect",i)
+        assert hit_test(s,box.x+12.0,box.y+12.0) is .Some(h) && h.key=="inspect" && h.arg==i
+    }
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-inline.png",s.w,s.h)
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    s.left=216.0;s.ai=true
+    Mac.begin();paint(mut s);Mac.end()
+    let draft="想法\n第二行 🌱"
+    assert Mac.composer_test(draft)
+    s.ai=false;Mac.begin();paint(mut s);Mac.end()
+    assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0
+    s.ai=true;Mac.begin();paint(mut s);Mac.end()
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==draft
+    s.now.doc.id=uid()
+    Mac.begin();paint(mut s);Mac.end()
+    assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0 && s.token==0
+    s.home=true;Mac.begin();paint(mut s);Mac.end()
+}
 fn click_control(mut s:App,key:str,index:u64,mods:u64) needs { Mac } {
     let hit=control_rect(s,key,index)
     let x=hit.x+hit.w/2.0;let y=hit.y+hit.h/2.0
+    if !(hit_test(s,x,y) is .Some(h) && h.key==key && h.arg==index) {Mac.log("Unreachable control $key / $index, y=$y")}
     assert hit_test(s,x,y) is .Some(h) && h.key==key && h.arg==index
     point(mut s,2,x,y,mods);point(mut s,4,x,y,mods)
 }
@@ -301,47 +362,70 @@ fn control_rect(s:App,key:str,index:u64) -> Rect needs { Mac } {
     assert false
     Rect{x:0.0,y:0.0,w:0.0,h:0.0}
 }
+fn reveal_inspector(mut s:App,key:str,index:u64) needs { Mac } {
+    let r=control_rect(s,key,index)
+    let a=inspector_rect(s)
+    let dy=if r.y<a.y+64.0 {a.y+64.0-r.y}else if r.y+r.h>a.y+a.h-8.0 {a.y+a.h-8.0-r.y-r.h}else{0.0}
+    if dy!=0.0 {
+        scroll(mut s,Input{x:a.x+8.0,y:a.y+80.0,dy})
+        Mac.begin();paint(mut s);Mac.end()
+    }
+}
+// Test menu anchors, item order and actions without waiting on a modal NSMenu.
+fn pick_control(mut s:App,key:str,index:u64) needs { Mac } {
+    reveal_inspector(mut s,key,0)
+    let rect=control_rect(s,key,0)
+    assert hit_test(s,rect.x+rect.w/2.0,rect.y+rect.h/2.0) is .Some(h) && h.key==key
+    let (options,_,_)=menu_choices(s,key)
+    assert index<options.len()
+    choose_index(mut s,key,index)
+    Mac.begin();paint(mut s);Mac.end()
+}
 fn inspector_smoke(mut s:App,output:str) needs { Mac } {
     s.left=0.0;s.right=240.0
     refresh(mut s,true)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"node",1,0)
-    click_control(mut s,"shape",3,0)
-    click_control(mut s,"fill",4,0)
-    click_control(mut s,"scale",2,0)
-    click_control(mut s,"weight",1,0)
+    pick_control(mut s,"pick.shape",3)
+    pick_control(mut s,"pick.fill",4)
+    pick_control(mut s,"pick.scale",2)
+    pick_control(mut s,"pick.weight",1)
     let st=selected_style(s)
     assert st.shape=="Capsule" && st.fill=="Peach" && st.weight=="Regular" && st.scale=="Large"
     assert s.past.len()==4
-    click_control(mut s,"scale",2,0)
+    pick_control(mut s,"pick.scale",2)
     assert s.past.len()==4
     s.dark=false;Mac.begin();paint(mut s)
     assert Mac.render("$output-topic.png",s.w,s.h)
     click_control(mut s,"node",4,1)
     assert s.now.selected.len()==2 && selected_style(s).fill==""
-    click_control(mut s,"fill",3,0)
+    pick_control(mut s,"pick.fill",3)
     assert s.map.items[1].fill=="Mint" && s.map.items[4].fill=="Mint"
     assert s.map.items[1].shape=="Capsule" && s.map.items[4].shape=="Auto"
     assert s.past.len()==5
     history(mut s,false)
     assert s.map.items[1].fill=="Peach" && s.map.items[4].fill=="Auto"
     Mac.begin();paint(mut s);Mac.end()
+    reveal_inspector(mut s,"resetTopic",0)
     click_control(mut s,"resetTopic",0,0)
     assert style_default(selected_style(s))
     let a=area(s)
     point(mut s,2,a.x+12.0,a.y+12.0,0);point(mut s,4,a.x+12.0,a.y+12.0,0)
     assert s.now.selected.is_empty() && s.panel==1
+    click_control(mut s,"layoutPicker",0,0)
     click_control(mut s,"layoutGroup",1,0)
     click_control(mut s,"layoutPreset",8,0)
-    click_control(mut s,"palettePreset",6,0)
+    pick_control(mut s,"pick.palettePreset",6)
     assert s.now.doc.sheets[0].canvas.skeleton=="LogicRightElbow"
     assert s.now.doc.sheets[0].canvas.palette=="Ocean"
-    scroll(mut s,Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -800.0})
+    scroll(mut s,Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -s.inspector_limit-100.0})
     assert s.inspector_scroll==s.inspector_limit
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"paper",2,0)
-    click_control(mut s,"spacing",1,0)
+    pick_control(mut s,"pick.paper",2)
+    reveal_inspector(mut s,"compact",0)
+    click_control(mut s,"compact",0,0)
     assert s.now.doc.sheets[0].canvas.compact && s.now.doc.sheets[0].canvas.background=="Paper"
+    reveal_inspector(mut s,"resetCanvas",0)
     click_control(mut s,"resetCanvas",0,0)
     assert canvas_default(s.now.doc.sheets[0].canvas)
     click_control(mut s,"node",0,0)

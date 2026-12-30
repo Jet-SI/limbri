@@ -31,8 +31,91 @@ fn language_smoke(mut s:App,output:str) needs { Mac } {
         assert selected(s)==selected_id && s.past.len()==previous && !dirty(s)
         assert std.json.encode(s.now.doc)==original && take_text(Mac.read(s.path))==saved
         Mac.begin();paint(mut s)
-        assert Mac.render("$output-language-$id.png",640.0,480.0)
+        assert Mac.render("$output-language-$id.png",720.0,536.0)
+        for hit in s.hits {assert hit.key!="automaticChecks" && hit.key!="checkUpdates"}
+        if id!=0 {settings_info_smoke(mut s,"$output-$id")}
     }
     settings_event(mut s,Input{kind:16})
     assert s.prefs.language=="" && !s.settings
+}
+
+// Drive the actual hit targets. Never open a browser or query the update feed.
+fn settings_target(s:App,key:str,arg:u64) -> Rect needs { Mac } {
+    let r=control_rect(s,key,arg)
+    assert r.x>=0.0 && r.x+r.w<=720.0 && r.y>=0.0 && r.y+r.h<=536.0
+    assert hit_test(s,r.x+r.w/2.0,r.y+r.h/2.0) is .Some(h) && h.key==key && h.arg==arg
+    r
+}
+fn settings_click(mut s:App,key:str,arg:u64) needs { Mac } {
+    let r=settings_target(s,key,arg)
+    settings_event(mut s,Input{kind:2,x:r.x+r.w/2.0,y:r.y+r.h/2.0})
+    Mac.begin();paint(mut s);Mac.end()
+}
+fn settings_info_smoke(mut s:App,output:str) needs { Mac } {
+    let dark=s.dark
+    let packaged=take_text(Mac.app_version())!=""
+    settings_click(mut s,"tab",5)
+    assert s.settings_tab==5 && display_version()==release_versions()[0]
+    let guide=settings_target(s,"guidePage",0)
+    let _=settings_target(s,"releasePage",0)
+    assert !guide.crosses(settings_target(s,"projectPage",0))
+    if packaged {
+        assert Mac.update_state()==1 && !Mac.automatic_checks()
+        let check=settings_target(s,"checkUpdates",0)
+        assert !check.crosses(settings_target(s,"automaticChecks",0))
+        s.dark=false;Mac.begin();paint(mut s)
+        assert Mac.render("$output-about-default.png",720.0,536.0)
+        // A missing feed may still yield public version info, never an installer.
+        s.hits.clear()
+        let p=settings_ink(false)
+        Mac.begin();settings_frame(mut s,p)
+        pref_about_tab(mut s,p,10,true,"0.0.2")
+        assert Mac.render("$output-about-public.png",720.0,536.0)
+        let _=settings_target(s,"releasePage",0)
+        let _=settings_target(s,"checkUpdates",0)
+        settings_click(mut s,"automaticChecks",0)
+        assert Mac.automatic_checks()
+    }else{
+        assert Mac.update_state()==0
+        for hit in s.hits {assert hit.key!="automaticChecks" && hit.key!="checkUpdates"}
+    }
+    s.dark=false;Mac.begin();paint(mut s)
+    assert Mac.render("$output-about.png",720.0,536.0)
+    s.dark=true;Mac.begin();paint(mut s)
+    assert Mac.render("$output-about-dark.png",720.0,536.0)
+    settings_click(mut s,"tab",4)
+    assert s.settings_tab==4 && s.release_open==0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-notes-dark.png",720.0,536.0)
+    s.dark=false;Mac.begin();paint(mut s)
+    assert Mac.render("$output-notes.png",720.0,536.0)
+    let _=settings_target(s,"previousPage",0)
+    for index in 0..release_versions().len() {
+        let items=release_details(index)
+        assert !items.is_empty()
+        for item in items {assert Mac.measure(item,13.0,false)<=400.0}
+        if s.release_open!=index {settings_click(mut s,"release",index)}
+        assert s.release_open==index
+        let more=settings_target(s,"releasePage",0)
+        assert !more.crosses(settings_target(s,"release",2))
+        settings_click(mut s,"release",index)
+        assert s.release_open==release_versions().len()
+    }
+    settings_click(mut s,"tab",5)
+    if packaged {
+        assert Mac.automatic_checks()
+        settings_click(mut s,"automaticChecks",0)
+        assert !Mac.automatic_checks()
+    }
+    assert event(mut s,Input{kind:6,key:211,w:s.w,h:s.h})
+    assert s.settings_tab==4 && s.release_open==0
+    assert event(mut s,Input{kind:6,key:210,w:s.w,h:s.h})
+    assert s.settings_tab==5
+    s.dark=dark;Mac.begin();paint(mut s);Mac.end()
+    for tab in [1u64,2u64,3u64,0u64] {
+        settings_click(mut s,"tab",tab)
+        assert s.settings_tab==tab
+        Mac.begin();paint(mut s)
+        assert Mac.render("$output-preference-$tab.png",720.0,536.0)
+    }
 }

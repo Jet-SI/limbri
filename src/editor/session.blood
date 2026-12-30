@@ -3,29 +3,34 @@ namespace limbri
 @derive(std.Json)
 struct Prefs {
     language:str="",
+    recent_colors:Vec<str> = [],
     previews:Map<str,Preview> = Map.new(),
     positions:Map<str,Position> = Map.new(), archives:Map<str,str> = Map.new(),
     recent:Vec<str> = [], favorites:Vec<str> = [], sorted_tags:bool=false,zoom:u64=0,look:str="", skeleton:str="MindMapClassic",
     palette:str="Limbri", grid:bool=true, sort_name:bool=false, endpoint:str="", model:str=""
 }
 struct Snapshot { doc:Doc,page:u64,selected:Vec<str>,rev:u64 }
-struct Hit { key:str,rect:Rect,arg:u64=0,hint:str="",radius:f64=0.0,inspector:bool=false,icon:bool=false }
+struct Hit { key:str,rect:Rect,arg:u64=0,hint:str="",radius:f64=0.0,inspector:bool=false,icon:bool=false,mark_title:bool=false,swatch:Option<u32> = .None }
 struct App {
+    span_from:u64=0,span_to:u64=0,
+    views:Vec<BranchView> = [],minimap:bool=false,
     motion:Motion=Motion{},
     picker:TagPicker=TagPicker{},tabs:SheetStrip=SheetStrip{},
     find:Find=Find{},highlight:str="",
-    settings:bool=false,settings_tab:u64=0,
+    settings:bool=false,settings_tab:u64=0,release_open:u64=0,
     templates:Vec<Template> = [],
+    library:Library=Library{},
     now:Snapshot, past:Vec<Snapshot> = [], future:Vec<Snapshot> = [],
     serial:u64=0, saved:u64=0, original:str="", path:str="", folder:str, prefs:Prefs,
-    home:bool=true, section:u64=0, search:str="", left:f64=216.0, right:f64=0.0,
+    home:bool=true, home_find:bool=false, reveal_content:bool=false, section:u64=0, search:str="", left:f64=216.0, right:f64=0.0,
     outline_scroll:f64=0.0, inspector_scroll:f64=0.0, home_scroll:f64=0.0,
-    inspector_limit:f64=0.0,layout_group:u64=4,
+    inspector_limit:f64=0.0,layout_group:u64=4, watermark_open:bool=false, palette_open:bool=false,
+    slider_start:f64=0.0,slider_width:f64=0.0,slider_value:i64=0,folded_groups:Set<u64> = Set.new(),
     focus:bool=false, panel:u64=0, ai:bool=false, dark:bool=false,
     w:f64=1100.0,h:f64=720.0,cam:Camera=Camera{},map:Layout=Layout{},hits:Vec<Hit> = [],
     hover:str="",hint:str="",drag:str="",source:str="",start_x:f64=0.0,start_y:f64=0.0,
     px:f64=0.0,py:f64=0.0,origin:Camera=Camera{},editing:str="",pending:bool=false,
-    connecting:bool=false,mark:u64=0,clip:Option<Node> = .None,clip_text:str="",quit:bool=false, token:u64=0, ai_doc:str="", ai_page:str="",ai_title:str="", ai_target:str="", ai_new:bool=false
+    connecting:bool=false,mark:u64=0,clip:Clip=Clip{},quit:bool=false, token:u64=0, ai_doc:str="", ai_page:str="",ai_title:str="", ai_target:str="", ai_new:bool=false
 }
 fn selected(s:App) -> str {if s.now.selected.is_empty() {""}else{s.now.selected[0].clone()}}
 fn primary(s:App) -> Option<Node> {
@@ -35,10 +40,24 @@ fn primary(s:App) -> Option<Node> {
 fn refresh(mut s:App,fit:bool) needs { Mac } {
     s.motion.fold=0;s.motion.left=0;s.motion.right=0
     s.find=Find{}
-    s.map=layout(s.now.doc.sheets[s.now.page])
-    if fit {s.cam=center(s.map.bounds,area(s),true)}
+    let depth=s.views.len()
+    let id=selected(s)
+    if !fit && s.pending && !s.past.is_empty() && !s.past[s.past.len()-1].selected.is_empty() {
+        id=s.past[s.past.len()-1].selected[0].clone()
+    }
+    let i=index_of(s.map,id)
+    let keep= !fit && s.drag!="node" && s.now.selected.len()==1 && i<s.map.items.len()
+    let parent=if keep {s.map.items[s.map.items[i].parent].id.clone()}else{""}
+    let old=if keep {s.cam.project(s.map.items[i].rect)}else{area(s)}
+    rebuild_view(mut s)
+    if fit || depth!=s.views.len() {s.cam=center(s.map.bounds,area(s),true)}
+    else if keep && old.crosses(area(s)) {anchor(mut s,id,parent,old)}
 }
 fn reset_selection(mut s:App) {
+    s.views.clear()
+    reset_topic(mut s)
+}
+fn reset_topic(mut s:App) {
     s.inspector_scroll=0.0;s.layout_group=4
     s.highlight="";s.mark=0;s.connecting=false;s.editing="";s.pending=false;s.drag="";s.source=""
     s.now.selected=[s.now.doc.sheets[s.now.page].root.id.clone()]
@@ -56,9 +75,13 @@ fn prefs(mut s:App) needs { Mac } {
             let v=preview(s);s.prefs.previews.insert(s.path.clone(),move v)
         }
     }
-    let _=Mac.write("${s.folder}/preferences.json",std.json.encode(s.prefs),true)
+    write_preferences(s)
+}
+fn write_preferences(s:App) needs { Mac } {
+    if s.folder!="" {let _=Mac.write("${s.folder}/preferences.json",std.json.encode(s.prefs),true)}
 }
 fn remember(s:App) needs { Mac } {
+    if s.folder=="" {return}
     Mac.window(1,if dirty(s) {"1"}else{""})
     let content=if dirty(s) {std.json.encode(s.now.doc)}else{""}
     Mac.recover("${s.folder}/recovery.limbri",content)
@@ -66,9 +89,11 @@ fn remember(s:App) needs { Mac } {
 fn open_doc(mut s:App,move doc:Doc,path:str,original:str) needs { Mac } {
     if s.token!=0 {let _=Mac.request("","");s.token=0}
     end_find(mut s,false)
+    let _=Mac.composer(0,"",0.0,0.0,0.0,0.0)
+    s.reveal_content=false
     s.now=Snapshot{doc:move doc,page:0,selected:[],rev:0}
     s.past.clear();s.future.clear();s.saved=0;s.serial=0;s.tabs=SheetStrip{}
-    s.search="";s.path=path.clone();s.original=original.clone();s.home=false;s.focus=false
+    s.home_find=false;s.search="";s.path=path.clone();s.original=original.clone();s.home=false;s.focus=false
     s.panel=0;s.outline_scroll=0.0;s.inspector_scroll=0.0
     reset_selection(mut s);refresh(mut s,true)
     if s.prefs.zoom>=75 && s.prefs.zoom<=150 {
@@ -77,16 +102,20 @@ fn open_doc(mut s:App,move doc:Doc,path:str,original:str) needs { Mac } {
     }
     resume_position(mut s);prefs(mut s)
 }
-fn commit(mut s:App,move before:Snapshot) needs { Mac } {
+fn commit_checked(mut s:App,move before:Snapshot,notify:bool) -> bool needs { Mac } {
     if !valid(s.now.doc) {
         s.now=move before;s.mark=0;refresh(mut s,false)
-        alert(tr("操作超出文档限制，已保留原内容","This change exceeds the document limits. The original content was kept."))
-        return
+        if notify {alert(tr("操作超出文档限制，已保留原内容","This change exceeds the document limits. The original content was kept."))}
+        return false
     }
     s.serial+=1;s.now.rev=s.serial
     s.past.push(move before)
     if s.past.len()>80 {let _=s.past.try_remove(0)}
     s.future.clear();refresh(mut s,false);remember(s)
+    true
+}
+fn commit(mut s:App,move before:Snapshot) needs { Mac } {
+    let _=commit_checked(mut s,move before,true)
 }
 fn history(mut s:App,redo:bool) needs { Mac } {
     if redo {
@@ -110,12 +139,19 @@ fn save(mut s:App,save_as:bool) -> bool needs { Mac } {
         return false
     }
     if !valid(s.now.doc) {alert(tr("文档无效，未写入","The document is invalid and was not saved."));return false}
-    let data=std.json.encode(s.now.doc)
+    let data=encode_map(s.now.doc)
     if exists && old!=data {
         if old=="" {alert(tr("无法备份目标文件，请另存为","Could not back up the destination. Use Save As."));return false}
         if !backup(mut s,path,old) {alert(tr("历史备份写入失败","Could not save a version backup."));return false}
         if (std.json.decode<Legacy>(old) ?? Legacy{title:"",children:[],collapsed:false}).title!="" || !old.contains("\"schema_version\"") {
             if take_text(Mac.read("${path}.bak"))!=old && !Mac.write("${path}.bak",old,false) {alert(tr("旧版备份已存在，请另存为","A backup of the earlier format already exists. Use Save As."));return false}
+        }
+        if needs_new_reader(data) && !needs_new_reader(old) && old.contains("\"schema_version\"") {
+            let copy="${path}.pre-style.bak"
+            if !Mac.exists(copy) && !Mac.write(copy,old,false) {
+                alert(tr("无法保留原版副本，请另存为","Could not preserve the original map. Use Save As."))
+                return false
+            }
         }
         if take_text(Mac.read(path))!=old {alert(tr("文件已更改，请另存为","The file changed. Use Save As."));return false}
     }

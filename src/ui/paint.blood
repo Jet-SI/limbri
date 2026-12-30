@@ -27,7 +27,9 @@ fn tool(mut s:App,x:f64,y:f64,key:str,icon:str,hint:str,enabled:bool) needs { Ma
         if !s.motion.reduced {bump=4.0*t*(1.0-t)}
     }
     Mac.image("icons/kubai/$icon.svg",x+8.0-bump,y+8.0-bump,16.0+2.0*bump,16.0+2.0*bump,if enabled {ink.fg}else{ink.dim|0x73000000},false)
-    s.hits.push(Hit{key:if enabled {key.clone()}else{"disabled"},rect:r,radius:12.0,hint:hint.clone(),icon:true})
+    // Adjacent disabled tools still have distinct help text.
+    let arg=if enabled {0u64}else{s.hits.len()}
+    s.hits.push(Hit{key:if enabled {key.clone()}else{"disabled"},arg,rect:r,radius:12.0,hint:hint.clone(),icon:true})
 }
 fn path_name(path:str) -> str {
     let parts=path.split("/")
@@ -42,7 +44,7 @@ fn home(mut s:App) needs { Mac } {
     let p=colors(s.dark)
     Mac.box(0.0,0.0,s.w,s.h,0.0,p.bg,0.0)
     Mac.box(0.0,0.0,208.0,s.h,0.0,p.side,0.0)
-    Mac.image("brand/limbri.png",20.0,52.0,92.0,46.0,p.fg,false)
+    Mac.image("brand/limbri.png",20.0,60.0,92.0,46.0,p.fg,false)
     let nav:Vec<str> = [tr("最近","Recent"),tr("收藏","Favorites"),tr("模板","Templates"),tr("打开文件","Open File"),tr("导入导图","Import Map"),tr("设置","Settings")]
     let icons:Vec<str> = ["list-tree","focus","layers","layers-plus","import","palette"]
     for i in 0..6u64 {
@@ -59,10 +61,9 @@ fn home(mut s:App) needs { Mac } {
     }
     Mac.text(nav[s.section],232.0,48.0,104.0,32.0,20.0,p.fg,true,false)
     home_search_pill(mut s,p)
-    tool(mut s,s.w-64.0,48.0,"search","search",tr("搜索","Search"),true)
     if s.section<2 {
-        tool(mut s,s.w-104.0,48.0,"grid",if s.prefs.grid {"list"}else{"layout-grid"},tr("切换视图","Switch View"),true)
-        tool(mut s,s.w-144.0,48.0,"sort","arrow-down-a-z",tr("切换排序","Change Sort Order"),true)
+        tool(mut s,s.w-64.0,48.0,"grid",if s.prefs.grid {"list"}else{"layout-grid"},if s.prefs.grid {tr("列表视图","List View")}else{tr("网格视图","Grid View")},true)
+        tool(mut s,s.w-104.0,48.0,"sort",if s.prefs.sort_name {"clock-arrow-down"}else{"arrow-down-a-z"},if s.prefs.sort_name {tr("按最近打开排序","Sort by Recency")}else{tr("按名称排序","Sort by Name")},true)
     }
     let cols=high(2.0,(s.w-256.0)/216.0).to_u64()
     let grid=s.prefs.grid || s.section==2
@@ -102,24 +103,24 @@ fn home(mut s:App) needs { Mac } {
             }
             Mac.clip(0.0,0.0,0.0,0.0)
             let text_w=if key=="recent" {tw-56.0}else{tw-24.0}
-            let hint=if Mac.measure(title,13.0,true)>text_w {title.clone()}else{""}
-            Mac.caption(file_label(title,key=="recent" && hint!=""),x+12.0,y+116.0,text_w,44.0,13.0,p.fg,true,false)
+            let clipped=Mac.measure(title,13.0,true)>text_w
+            let hint=home_item_hint(items,item,clipped)
+            Mac.caption(file_label(title,key=="recent" && clipped),x+12.0,y+116.0,text_w,44.0,13.0,p.fg,true,false)
             s.hits.push(Hit{key:key.clone(),arg:i,rect:r,radius:16.0,hint})
-            if key=="recent" {button(mut s,"star",i,Rect{x:x+tw-40.0,y:y+122.0,w:32.0,h:32.0},if s.prefs.favorites.contains(item.path) {"★"}else{"☆"},false)}
+            if key=="recent" {favorite_button(mut s,item,x+tw-40.0,y+122.0,p)}
         }else{
             Mac.image(if key=="new" {"icons/kubai/plus.svg"}else{"icons/kubai/list-tree.svg"},x+12.0,y+14.0,16.0,16.0,p.dim,false)
             let text_w=if key=="recent" {tw-84.0}else{tw-48.0}
-            let hint=if Mac.measure(title,13.0,key=="new")>text_w {title.clone()}else{""}
-            Mac.caption(file_label(title,key=="recent" && hint!=""),x+36.0,y,text_w,44.0,13.0,p.fg,key=="new",false)
+            let clipped=Mac.measure(title,13.0,key=="new")>text_w
+            let hint=home_item_hint(items,item,clipped)
+            Mac.caption(file_label(title,key=="recent" && clipped),x+36.0,y,text_w,44.0,13.0,p.fg,key=="new",false)
             s.hits.push(Hit{key:key.clone(),arg:i,rect:r,radius:8.0,hint})
-            if key=="recent" {button(mut s,"star",i,Rect{x:x+tw-40.0,y:y+6.0,w:32.0,h:32.0},if s.prefs.favorites.contains(item.path) {"★"}else{"☆"},false)}
+            if key=="recent" {favorite_button(mut s,item,x+tw-40.0,y+6.0,p)}
         }
     }
     Mac.clip(0.0,0.0,0.0,0.0)
     if items.is_empty() {home_empty_state(mut s,p)}
     if tip_ready(s) {
-        let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+20.0)
-        let rect=Rect{x:low(s.w-w-4.0,high(4.0,s.px-w/2.0)),y:if s.py>100.0 {s.py-44.0}else{s.py+28.0},w,h:24.0}
-        solid(rect,8.0,p.fg);label(rect,s.hint,12.0,p.bg,false)
+        hover_tip(s,p)
     }
 }

@@ -4,22 +4,36 @@ namespace limbri
 // only a mixed value in the inspector and is never written to the document.
 fn style_choices(key:str) -> Vec<str> {
     match key {
-        "shape"=>["Auto","Rounded","Rectangle","Capsule"],
+        "align"=>["Left","Center","Right"],
+        "structure"=>["Auto","Horizontal","Vertical","Up"],
+        "line"=>["Auto","Curve","Straight","Elbow","RoundElbow","Angled"],
+        "edgeStyle"=>["Auto","Straight","Curve","Elbow","RoundElbow","Angled"],
+        "line_end"=>["Auto","None","Dot","Arrow","Square","Diamond","Tee"],
+        "shape"=>topic_shapes(),
         "fill"=>["Auto","Graphite","Violet","Mint","Peach","Blue"],
         "scale"=>["Small","Normal","Large"],
-        "weight"=>["Auto","Regular","Bold"],
+        "weight"=>["Auto","Regular","Bold","Thin","Light","Medium","Semibold","Heavy","Black"],
         "paper"=>["Auto","White","Paper","Gray"],
         _=>[]
     }
 }
 fn style_default(st:Style) -> bool {
-    st.shape=="Auto" && st.fill=="Auto" && st.scale=="Normal" && st.weight=="Auto"
+    st.shape=="Auto" && st.fill=="Auto" && st.scale=="Normal" && st.weight=="Auto" &&
+        st.font=="Auto" && st.ink=="Auto" && st.size==0 && st.width==0 && st.align=="Center" && st.decoration==0 &&
+        st.border=="Auto" && st.border_width==0 && st.border_pattern==0 && st.line_pattern==0 && st.structure=="Auto" && st.line=="Auto" &&
+        st.line_color=="Auto" && st.line_width==0 && st.line_end=="Auto" && st.reverse_children is .None && st.branch_rainbow is .None
 }
 fn selected_style(s:App) -> Style {
     let i=index_of(s.map,selected(s))
     if i>=s.map.items.len() {return Style{}}
     let st=s.map.items[i].style.clone()
-    if s.now.selected.len()==1 {return move st}
+    if s.now.selected.len()==1 {
+        if s.span_to>s.span_from && s.map.items[i].rich!="" {
+            let runs=std.json.decode<Vec<RichRun>>(s.map.items[i].rich) ?? []
+            span_style(mut st,runs,s.span_from)
+        }
+        return move st
+    }
     let ids:Set<str> = Set.new()
     for id in s.now.selected {let _=ids.insert(id.clone())}
     for it in s.map.items {
@@ -28,16 +42,82 @@ fn selected_style(s:App) -> Style {
         if st.fill!=it.style.fill {st.fill=""}
         if st.scale!=it.style.scale {st.scale=""}
         if st.weight!=it.style.weight {st.weight=""}
+        if st.font!=it.style.font {st.font=""}
+        if st.ink!=it.style.ink {st.ink=""}
+        if st.border!=it.style.border {st.border=""}
+        if st.align!=it.style.align {st.align=""}
+        if st.structure!=it.style.structure {st.structure=""}
+        if st.line!=it.style.line {st.line=""}
+        if (st.reverse_children ?? false)!=(it.style.reverse_children ?? false) {st.reverse_children=.Some(false)}
+        if (st.branch_rainbow ?? false)!=(it.style.branch_rainbow ?? false) {st.branch_rainbow=.Some(false);st.line_color=""}
+        if st.line_color!=it.style.line_color {st.line_color=""}
+        if st.line_end!=it.style.line_end {st.line_end=""}
+        if st.size!=it.style.size {st.size=9999}
+        if st.width!=it.style.width {st.width=9999}
+        if st.border_width!=it.style.border_width {st.border_width=9999}
+        if st.border_pattern!=it.style.border_pattern {st.border_pattern=9999}
+        if st.line_pattern!=it.style.line_pattern {st.line_pattern=9999}
+        if st.line_width!=it.style.line_width {st.line_width=9999}
+        if st.decoration!=it.style.decoration {st.decoration=((st.decoration & it.style.decoration)&7)|8}
     }
     move st
 }
 fn change_styles(mut n:Node,ids:Set<str>,key:str,value:str) -> bool {
     let changed=false
     if ids.contains(n.id) {
+        if clear_overrides(mut n,key,value) {changed=true}
         match key {
             "shape"=>if n.style.shape!=value {n.style.shape=value.clone();changed=true},
             "fill"=>if n.style.fill!=value {n.style.fill=value.clone();changed=true},
-            "scale"=>if n.style.scale!=value {n.style.scale=value.clone();changed=true},
+            "scale"=>if n.style.scale!=value || n.style.size!=0 {n.style.scale=value.clone();n.style.size=0;changed=true},
+            "font"=>if n.style.font!=value {n.style.font=value.clone();changed=true},
+            "ink"=>if n.style.ink!=value {n.style.ink=value.clone();changed=true},
+            "border"=>if n.style.border!=value {
+                n.style.border=value.clone()
+                if value!="Auto" && n.style.border_width==0 {n.style.border_width=1}
+                changed=true
+            },
+            "align"=>if n.style.align!=value {n.style.align=value.clone();changed=true},
+            "structure"=>if n.style.structure!=value {n.style.structure=value.clone();changed=true},
+            "line"=>if n.style.line!=value {n.style.line=value.clone();changed=true},
+            "line_color"=>if n.style.line_color!=value || n.style.branch_rainbow is .Some(_) {
+                n.style.line_color=value.clone();n.style.branch_rainbow=.None;changed=true
+            },
+            "branchRainbow"=>if (n.style.branch_rainbow ?? false)!=(value=="on") {
+                n.style.branch_rainbow=if value=="on" {.Some(true)}else{.None}
+                changed=true
+            },
+            "reverseChildren"=>if (n.style.reverse_children ?? false)!=(value=="on") {
+                n.style.reverse_children=if value=="on" {.Some(true)}else{.None}
+                changed=true
+            },
+            "line_end"=>if n.style.line_end!=value {n.style.line_end=value.clone();changed=true},
+            "size"|"width"|"border_width"|"line_width"|"borderPattern"|"linePattern"=>{
+                let number=std.num.parse_u64(value) ?? return false
+                match key {
+                    "size"=>if n.style.size!=number {n.style.size=number;changed=true},
+                    "width"=>if n.style.width!=number {n.style.width=number;changed=true},
+                    "border_width"=>if n.style.border_width!=number {
+                        n.style.border_width=number
+                        if number==0 {n.style.border="Auto";n.style.border_pattern=0}
+                        changed=true
+                    },
+                    "borderPattern"=>{
+                        if n.style.border_width==0 {n.style.border_width=1;changed=true}
+                        if n.style.border_pattern!=number {n.style.border_pattern=number;changed=true}
+                    },
+                    "linePattern"=>if valid_branch_pattern(number) && n.style.line_pattern!=number {n.style.line_pattern=number;changed=true},
+                    "line_width"=>if number<=max_branch_width() && n.style.line_width!=number {n.style.line_width=number;changed=true},
+                    _=>{}
+                }
+                if key=="size" && n.style.scale!="Normal" {n.style.scale="Normal";changed=true}
+            },
+            "setBit"|"clearBit"=>{
+                let bit=std.num.parse_u64(value) ?? return false
+                let prev=n.style.decoration
+                n.style.decoration=if key=="setBit" {prev|bit}else{prev&(7-bit)}
+                if n.style.decoration!=prev {changed=true}
+            },
             "weight"=>if n.style.weight!=value {n.style.weight=value.clone();changed=true},
             "resetTopic"=>if !style_default(n.style) {n.style=Style{};changed=true},
             _=>{}
@@ -56,31 +136,74 @@ fn apply_topic(mut s:App,key:str,index:u64) needs { Mac } {
     if s.mark>0 || s.now.selected.is_empty() {return}
     let choices=style_choices(key)
     let value=if key=="resetTopic" {""}else if index<choices.len() {choices[index].clone()}else{return}
-    let ids:Set<str> = Set.new()
-    for id in s.now.selected {let _=ids.insert(id.clone())}
+    write_topic(mut s,key,value)
+}
+fn write_topic(mut s:App,key:str,value:str) needs { Mac } {
+    if s.mark>0 || s.now.selected.is_empty() {return}
+    if s.span_to>s.span_from {write_span(mut s,key,value);return}
+    let ids=selected_ids(s.now.selected)
     let before=s.now.clone()
     if change_styles(mut s.now.doc.sheets[s.now.page].root,ids,key,value) {commit(mut s,move before)}
 }
 fn family_index(sk:str) -> u64 {
     if sk.starts_with("Logic") {1}else if sk.starts_with("Org") {2}else if sk.starts_with("Timeline") {3}else{0}
 }
+// Keep the original straight and thin flags for strict v1 readers.
+fn canvas_route(c:Canvas) -> str {
+    if c.straight {"Straight"}else if c.line!="" {c.line.clone()}else{"Auto"}
+}
+fn canvas_width_index(c:Canvas) -> u64 {
+    if c.line_width is .Some(w) {w+1}else if c.thin {1}else{0}
+}
 fn canvas_default(c:Canvas) -> bool {
     c.skeleton=="MindMapClassic" && c.palette=="Limbri" && c.background=="Auto" &&
-        !c.compact && !c.thin && !c.straight && !c.monochrome
+        !c.compact && !c.thin && !c.straight && !c.monochrome && c.line=="" && c.line_width is .None &&
+        c.font=="Auto" && c.cjk_font=="Auto" && c.ink=="Auto" && c.rainbow && c.line_color=="Auto" && c.line_end=="None" &&
+        c.swatches.is_empty() && !c.grid && !c.equal_width && !c.balance && !c.free_layout && !c.flexible_floating && !c.topic_overlap && !c.show_notes && c.color_floating && !c.follow_links && c.watermark=="" &&
+        !c.watermark_off && c.watermark_font=="Auto" && c.watermark_size==18 && !c.watermark_bold && c.watermark_color=="Auto" &&
+        c.opacity==15 && c.angle== -30 && c.density==1
 }
 fn apply_canvas(mut s:App,key:str,i:u64) needs { Mac } {
     let page=s.now.page
     let c=s.now.doc.sheets[page].canvas.clone()
     match key {
-        "layoutPreset"=>{if i>=18 || skeleton(i)==c.skeleton {return};c.skeleton=skeleton(i)},
-        "palettePreset"=>{if i>=8 || (!c.monochrome && c.palette==palette(i)) {return};c.palette=palette(i);c.monochrome=false},
+        "layoutPreset"=>{s.layout_group=4;if i>=18 || skeleton(i)==c.skeleton {return};c.skeleton=skeleton(i)},
+        "palettePreset"=>{if i>=8 || (c.rainbow && c.line_color=="Auto" && !c.monochrome && c.palette==palette(i) && c.swatches.is_empty()) {return};c.palette=palette(i);c.monochrome=false;c.swatches.clear();c.rainbow=true;c.line_color="Auto"},
         "paper"=>{let choices=style_choices(key);if i>=choices.len() || choices[i]==c.background {return};c.background=choices[i].clone()},
         "spacing"=>{if c.compact==(i==1) {return};c.compact=i==1},
-        "edgeStyle"=>{if c.straight==(i==1) {return};c.straight=i==1},
-        "edgeWidth"=>{if c.thin==(i==1) {return};c.thin=i==1},
+        "edgeStyle"=>{
+            let choices=style_choices(key)
+            if i>=choices.len() || choices[i]==canvas_route(c) {return}
+            c.straight=i==1
+            c.line=if i<2 {""}else{choices[i].clone()}
+        },
+        "edgeWidth"=>{
+            if i>max_branch_width()+1 || i==canvas_width_index(c) {return}
+            c.thin=i==1
+            c.line_width=if i<2 {.None}else{.Some(i-1)}
+        },
+        "grid"=>c.grid=!c.grid,
+        "balance"=>c.balance=!c.balance,
+        "freeLayout"=>c.free_layout=!c.free_layout,
+        "flexibleFloating"=>c.flexible_floating=!c.flexible_floating,
+        "topicOverlap"=>c.topic_overlap=!c.topic_overlap,
+        "showNotes"=>c.show_notes=!c.show_notes,
+        "colorFloating"=>c.color_floating=!c.color_floating,
+        "followLinks"=>c.follow_links=!c.follow_links,
+        "equalWidths"=>c.equal_width=!c.equal_width,
+        "rainbow"=>c.rainbow=!c.rainbow,
+        "canvasEnd"=>{
+            let list=style_choices("line_end")
+            if i>=list.len()-1 || list[i+1]==c.line_end {return}
+            c.line_end=list[i+1].clone()
+        },
         "resetCanvas"=>{if canvas_default(c) {return};c=Canvas{}},
         _=>return
     }
+    install_canvas(mut s,move c)
+}
+fn install_canvas(mut s:App,move c:Canvas) needs { Mac } {
+    let page=s.now.page
     let fit=c.skeleton!=s.now.doc.sheets[page].canvas.skeleton
     let before=s.now.clone()
     s.now.doc.sheets[page].canvas=move c
@@ -104,6 +227,18 @@ fn edit_rule(mut s:App,i:u64) needs { Mac } {
     if i/colors.len()>=list.len() {return}
     let key=list[i/colors.len()]
     let value=colors[i%colors.len()]
+    set_rule(mut s,key,value)
+}
+fn custom_rule(mut s:App,i:u64) needs { Mac } {
+    let list=visible_rules(s)
+    if i>=list.len() {return}
+    let key=list[i]
+    let current=s.now.doc.sheets[s.now.page].root.tag_colors.get_cloned(key) ?? "Auto"
+    let value=pick_paint(mut s,"tagColor",i,current)
+    set_rule(mut s,key,value)
+}
+fn set_rule(mut s:App,key:str,value:str) needs { Mac } {
+    if key.trim()=="" || (!fill_ok(value) && !hex_ok(value)) {return}
     let page=s.now.page
     if (s.now.doc.sheets[page].root.tag_colors.get(key) ?? "Auto")==value {return}
     let before=s.now.clone()
@@ -112,30 +247,5 @@ fn edit_rule(mut s:App,i:u64) needs { Mac } {
     commit(mut s,move before)
 }
 fn stroke_action(mut s:App,key:str,i:u64) needs { Mac } {
-    let page=s.now.page
-    if s.mark==0 || s.mark>s.now.doc.sheets[page].root.annotations.len() {return}
-    let m=s.now.doc.sheets[page].root.annotations[s.mark-1].clone()
-    let st=if m.style is .Some(v) {v.clone()}else{Stroke{}}
-    let relation=m.kind=="relation"
-    match key {
-        "strokeColor"=>{
-            let options=style_choices("fill")
-            if i>=options.len() || (st.color ?? "Auto")==options[i] {return}
-            st.color=if i==0 {.None}else{.Some(options[i].clone())}
-        },
-        "strokeDash"=>{if st.dashed==(i==1) {return};st.dashed=i==1},
-        "strokeWidth"=>{if st.thick==(i==1) {return};st.thick=i==1},
-        "arrows"=>{
-            let options:Vec<str> = ["end","both","none"]
-            if !relation || i>=options.len() || st.arrows==options[i] {return}
-            st.arrows=options[i].clone()
-        },
-        "reverse"=>{if !relation {return};m.members.reverse()},
-        "unbend"=>{if !relation || st.bend==0 {return};st.bend=0},
-        _=>return
-    }
-    if key!="reverse" {m.style=.Some(move st)}
-    let before=s.now.clone()
-    s.now.doc.sheets[page].root.annotations[s.mark-1]=move m
-    commit(mut s,move before)
+    mark_action(mut s,key,i)
 }

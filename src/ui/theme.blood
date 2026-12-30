@@ -1,5 +1,18 @@
 namespace limbri
 
+// A single surface separates the property fields from the canvas.
+fn inspector_ink(dark:bool) -> Ink {
+    let p=colors(dark)
+    if dark {
+        p.side=0x1e2022;p.control=0x373a3d;p.plate=0x2c2f32;p.active=0x434649
+        p.selected=0x393c40;p.fg=0xe8e9eb;p.dim=0xa4a7ab
+    }else{
+        p.side=0xf2f3f5;p.control=0xe4e7eb;p.plate=0xffffff;p.active=0xffffff
+        p.selected=0xe0e3e7;p.fg=0x212428;p.dim=0x74777c
+    }
+    move p
+}
+
 // Window colours and document colours have different lifetimes. Never
 // persist an appearance-dependent value into a .limbri file.
 @derive(Copy)
@@ -19,7 +32,7 @@ fn colors(dark:bool) -> Ink {
 
 @derive(Copy)
 struct BranchInk {line:u32,fill:u32,text:u32}
-struct MapInk {paper:u32,root:u32,title:u32,leaf:u32,spine:u32,branches:Vec<BranchInk>}
+struct MapInk {paper:u32,root:u32,title:u32,leaf:u32,spine:u32,branches:Vec<BranchInk>,palette_lines:Vec<u32> = []}
 fn tint(line:u32,fill:u32,text:u32) -> BranchInk {BranchInk{line,fill,text}}
 
 // Resolve the document palette once per frame, not once per node.
@@ -58,8 +71,16 @@ fn blend(a:u32,b:u32,pct:u32) -> u32 {
 }
 fn map_ink(c:Canvas,dark:bool) -> MapInk {
     let m=palette_ink(if c.monochrome {"Ink"}else{c.palette.clone()})
+    if !c.swatches.is_empty() {
+        m.branches.clear()
+        for swatch in c.swatches {
+            let ink=color_code(swatch) ?? m.spine
+            m.branches.push(tint(ink,blend(0xffffff,ink,18),blend(0x121217,ink,38)))
+        }
+    }
     if c.background!="Auto" {
-        m.paper=match c.background {"Paper"=>0xfcf8efu32,"Gray"=>0xf1f2f5u32,_=>0xffffffu32}
+        m.paper=match c.background {"Paper"=>0xfcf8efu32,"Gray"=>0xf1f2f5u32,_=>color_code(c.background) ?? 0xffffffu32}
+        if readable(m.paper)==0xffffff {m.leaf=0xf0f0f4;m.spine=0xc4c4cf}
     }else if dark {
         m.paper=blend(0x141416,m.root,20)
         m.title=m.root;m.root=blend(0xffffff,m.spine,8)
@@ -70,10 +91,27 @@ fn map_ink(c:Canvas,dark:bool) -> MapInk {
             b.line=blend(b.line,0xffffff,22)
         }
     }
+    if !c.rainbow {
+        let ink=color_code(c.line_color) ?? m.spine
+        // Preserve the palette for explicit local rainbow overrides.
+        for b in mut m.branches {
+            m.palette_lines.push(b.line)
+            b.line=ink
+            b.fill=blend(m.paper,ink,18)
+            b.text=readable(b.fill)
+        }
+        m.spine=ink
+    }
     move m
 }
 fn topic_colors(it:Item,m:MapInk) -> BranchInk {
-    let b=m.branches[it.branch%4]
+    let b=m.branches[it.branch%m.branches.len()]
+    if it.fill=="Clear" {return tint(b.line,m.paper,readable(m.paper))}
+    if color_code(it.fill) is .Some(ink) {
+        let visible=blend(m.paper,ink,(paint_alpha(ink)*100+127)/255)
+        return tint(b.line,ink,readable(visible))
+    }
+    if it.depth>=2 && it.fill=="Auto" && shape_id(it.shape)>=4 {return tint(b.line,blend(m.paper,b.line,12),m.leaf)}
     match it.fill {
         "Graphite"=>tint(b.line,0x242427,0xffffff),
         "Violet"=>tint(b.line,0xf2effb,0x3f3173),

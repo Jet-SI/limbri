@@ -1,0 +1,118 @@
+namespace limbri
+
+fn distribution_app(move root:Node,id:str) -> App needs { Mac } {
+    let s=App{now:Snapshot{doc:document(move root),page:0,selected:[id.clone()],rev:0},
+        prefs:Prefs{},folder:"",home:false,left:0.0,right:216.0,w:850.0,h:520.0}
+    s.now.doc.sheets[0].canvas.free_layout=true
+    refresh(mut s,true)
+    move s
+}
+fn distribution_click(mut s:App,key:str) needs { Mac } {
+    s.hits.clear()
+    s.inspector_scroll=9999.0
+    Mac.begin();sidebar(mut s);Mac.end()
+    let r=control_rect(s,key,0)
+    let x=r.x+r.w/2.0;let y=r.y+r.h/2.0
+    assert hit_test(s,x,y) is .Some(h) && h.key==key && h.inspector
+    down(mut s,Input{kind:2,x,y})
+}
+test "inspector sibling style keeps each branch intact and commits exactly once" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Central")
+        let source=node("Source")
+        let id=source.id.clone()
+        source.style=Style{shape:"Capsule",fill:"Peach",width:132,border:"#AA2233",border_width:3,border_pattern:1,
+            font:"Georgia",size:17,weight:"Bold",align:"Left",decoration:3,ink:"#4D0022",structure:"Vertical",line:"Elbow"}
+        let other=node("Other")
+        other.runs=[RichRun{start:0,end:3,weight:"Heavy"}]
+        other.branch_side=.Some("Right");other.branch_color=.Some(5)
+        other.details=Details{note:"Keep",link:"https://example.org",tags:["Design"]}
+        other.children=[node("Grandchild")];other.collapsed=true
+        other.style=Style{structure:"Horizontal",line:"Curve",line_end:"Arrow",line_color:"#004488",line_width:4,line_pattern:2}
+        let positioned=node("Moved")
+        positioned.floating=.Some(FloatPos{x:200.0,y:160.0,detached:false})
+        let floating=node("Independent")
+        floating.floating=.Some(FloatPos{x:220.0,y:400.0})
+        root.children=[move source,move other,move positioned,move floating]
+        let s=distribution_app(move root,id)
+        let initial=std.json.encode(s.now.doc)
+        distribution_click(mut s,"styleSiblings")
+        assert s.now.doc.sheets[0].root.children[1].runs[0].weight=="Heavy"
+        let styled=std.json.encode(s.now.doc)
+        assert s.past.len()==1 && selected(s)==id
+        let children=s.now.doc.sheets[0].root.children
+        assert children[1].style.shape=="Capsule" && children[1].style.fill=="Peach" && children[1].style.width==132
+        assert children[1].style.border=="#AA2233" && children[1].style.border_width==3 && children[1].style.border_pattern==1
+        assert children[1].style.font=="Georgia" && children[1].style.size==17 && children[1].style.weight=="Bold"
+        assert children[1].style.align=="Left" && children[1].style.ink=="#4D0022" && children[1].style.decoration==3
+        assert children[1].style.structure=="Horizontal" && children[1].style.line=="Curve" && children[1].style.line_end=="Arrow"
+        assert children[1].style.line_width==4 && children[1].style.line_pattern==2 && children[1].style.line_color=="#004488"
+        assert children[1].collapsed && children[1].title=="Other" && children[1].details.note=="Keep" && children[1].details.tags[0]=="Design"
+        assert children[1].branch_color is .Some(color) && color==5 && style_default(children[1].children[0].style)
+        assert children[2].style.fill=="Peach" && children[2].floating is .Some(f) && !f.detached && f.y==160.0
+        assert style_default(children[3].style)
+        action(mut s,"styleSiblings",0)
+        assert s.past.len()==1
+        history(mut s,false)
+        assert std.json.encode(s.now.doc)==initial && selected(s)==id
+        history(mut s,true)
+        assert std.json.encode(s.now.doc)==styled && selected(s)==id
+    }
+}
+
+test "all descendant styles include folded levels and respect focused and independent roots" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Map")
+        let branch=node("Branch")
+        let id=branch.id.clone()
+        branch.style=Style{fill:"Mint",scale:"Large"}
+        branch.children=[node("Child"),node("Another child")]
+        branch.children[0].children=[node("Hidden grandchild")]
+        branch.children[0].collapsed=true
+        root.children=[move branch,node("Outside"),node("Detached")]
+        root.children[2].floating=.Some(FloatPos{x:180.0,y:180.0})
+        root.children[2].style.fill="Violet"
+        let s=distribution_app(move root,id)
+        enter_branch(mut s)
+        assert s.map.items[0].id==id && !can_distribute_style(s,0,false)
+        action(mut s,"styleSiblings",0)
+        assert s.past.is_empty()
+        let initial=std.json.encode(s.now.doc)
+        distribution_click(mut s,"styleDescendants")
+        let children=s.now.doc.sheets[0].root.children
+        assert children[0].children[0].collapsed && children[0].children[0].style.fill=="Mint"
+        assert children[0].children[0].children[0].style.scale=="Large" && children[0].children[1].style.fill=="Mint"
+        assert style_default(children[1].style) && s.past.len()==1
+        history(mut s,false)
+        assert std.json.encode(s.now.doc)==initial
+        exit_branch(mut s)
+        reset_selection(mut s)
+        action(mut s,"styleDescendants",0)
+        assert style_default(s.now.doc.sheets[0].root.children[0].style)
+        assert s.now.doc.sheets[0].root.children[2].style.fill=="Violet"
+        s.now.selected.push(id.clone())
+        action(mut s,"styleDescendants",0)
+        action(mut s,"styleSiblings",0)
+        assert s.past.len()==1
+    }
+}
+
+test "summary topic style distribution stays inside its own subtree" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        let sub=node("Summary")
+        let id=sub.id.clone()
+        sub.style.fill="Blue";sub.children=[node("Child"),node("Peer")]
+        root.annotations=[Mark{kind:"summary",members:[root.children[0].id.clone()],label:"Summary",summary_topic:.Some(move sub)}]
+        let s=distribution_app(move root,id)
+        assert !can_distribute_style(s,index_of(s.map,id),false)
+        action(mut s,"styleDescendants",0)
+        let .Some(updated)=lookup(s.now.doc.sheets[0].root,id) else {assert false;return}
+        assert updated.children[0].style.fill=="Blue" && updated.children[1].style.fill=="Blue"
+        assert style_default(s.now.doc.sheets[0].root.children[0].style) && s.past.len()==1
+    }
+}

@@ -1,0 +1,99 @@
+namespace limbri
+
+test "transparent and opaque paints preserve the sRGB channels through the drawing API" {
+    for key in ["#0A91CB00","#0A91CB01","#FFFFFF80","#210B32FE","#000000","#FFFFFF"] {
+        let .Some(c)=color_code(key) else {assert false;return}
+        assert color_hex(c)==key
+    }
+    assert color_code("#8090a0ff") is .Some(c) && c==0x8090a0
+    assert !paint_ok("#11AA229") && !paint_ok("#112233ag") && !paint_ok("#112233000")
+    assert !valid_canvas(Canvas{background:"#00000080"})
+    assert !valid_canvas(Canvas{watermark_color:"#00000080"})
+}
+
+test "recent paint history is local, unique and bounded" {
+    let p=std.json.decode<Prefs>("{\"language\":\"en\"}")?
+    assert p.language=="en" && p.recent_colors.is_empty()
+    for i in 0..11u64 {remember_paint(mut p.recent_colors,color_hex(i.to_u32()))}
+    remember_paint(mut p.recent_colors,"#000004")
+    remember_paint(mut p.recent_colors,"Auto")
+    remember_paint(mut p.recent_colors,"")
+    assert p.recent_colors.len()==9 && p.recent_colors[0]=="#000004" && p.recent_colors[1]=="#00000A"
+    assert p.recent_colors[8]=="#000002"
+}
+
+test "custom tag rules, text spans and translucent styles round trip" {
+    provide { Mac } {
+        let d=document(node("Draft"))
+        d.sheets[0].root.tag_colors.insert("重点","#318CFB66")
+        assert needs_new_reader(encode_map(d))
+        d.sheets[0].root.style.fill="#FF552200"
+        d.sheets[0].root.runs=format_runs([],0,3,"ink","#01020344")
+        let text=encode_map(d)
+        let .Some(restored)=decode(text) else {assert false;return}
+        assert encode_map(restored)==text && !text.contains("recent_colors")
+        d.sheets[0].root.tag_colors.insert("重点","#1234")
+        assert !valid(d)
+    }
+}
+
+test "custom paints validate all digits and preserve zero components" {
+    assert color_hex(0x00A00B)=="#00A00B"
+    assert color_code("#00a00b") is .Some(v) && v==0x00A00B
+    assert !paint_ok("#0a3") && !paint_ok("#00000g") && !paint_ok("123456")
+    assert readable(0xffffff)==0x19191d && readable(0x000000)==0xffffff
+    assert !valid_paint(Canvas{swatches:["#fffaaa"]})
+    assert !valid_paint(Canvas{angle:91}) && !valid_paint(Canvas{opacity:101})
+    assert !valid_paint(Canvas{density:3}) && !valid_paint(Canvas{line_end:"Unknown"})
+}
+
+test "format limits and font inheritance keep invalid values out of saved styles" {
+    assert valid_style(Style{size:8,width:72,decoration:7,fill:"Clear"})
+    assert valid_style(Style{size:72,width:960,border_width:6,line_width:6,line:"Curve"})
+    assert !valid_style(Style{size:73}) && !valid_style(Style{width:71})
+    assert !valid_style(Style{align:"Mixed"}) && !valid_style(Style{decoration:8})
+    assert !valid_style(Style{font:""}) && !valid_style(Style{font:"a\nb"})
+    assert !valid_style(Style{line_color:"#XXXXXX"}) && !valid_style(Style{structure:"Bad"})
+    assert resolve_face(Style{},"Auto")==""
+    assert resolve_face(Style{},"Georgia")=="Georgia"
+    assert resolve_face(Style{font:"Menlo"},"Georgia")=="Menlo"
+    assert type_flags(Style{align:"Right",decoration:5})==21
+}
+
+test "compact maps keep old keys and never change stored notes or explicit overrides" {
+    provide { Mac } {
+        let root=node("测试")
+        root.children=[node("Child")]
+        root.details.note=std.json.encode(Style{})
+        root.children[0].details.note=std.json.encode(Canvas{})
+        root.style.fill="Mint"
+        let d=document(move root)
+        d.sheets[0].canvas.background="Paper"
+        let plain=encode_map(d)
+        assert !needs_new_reader(plain)
+        let .Some(restored)=decode(plain) else {assert false;return}
+        assert std.json.encode(restored)==std.json.encode(d)
+        d.sheets[0].canvas.background="#1299AA"
+        assert needs_new_reader(encode_map(d))
+        d.sheets[0].canvas.background="Paper"
+        d.sheets[0].root.children[0].style.line_width=3
+        let extended=encode_map(d)
+        assert needs_new_reader(extended)
+        let .Some(styled)=decode(extended) else {assert false;return}
+        assert std.json.encode(styled)==std.json.encode(d)
+    }
+}
+
+test "line styles and watermark controls round trip and reject invalid presets" {
+    provide { Mac } {
+        assert !valid_style(Style{line_pattern:3}) && !valid_style(Style{border_pattern:3})
+        assert !valid_canvas(Canvas{watermark_size:7}) && !valid_canvas(Canvas{watermark_size:73})
+        assert !valid_canvas(Canvas{watermark_color:"?"}) && !valid_canvas(Canvas{cjk_font:""})
+        assert !valid_canvas(Canvas{density:3}) && !valid_canvas(Canvas{skeleton:"Unknown"})
+        let d=document(node("🌿 中 A"))
+        d.sheets[0].root.style=Style{border_pattern:1,border_width:3,line_pattern:2}
+        d.sheets[0].canvas=Canvas{cjk_font:"PingFang SC",watermark:"草稿",watermark_off:true,watermark_color:"#663722",watermark_size:26,watermark_bold:true,angle:42,opacity:51}
+        let .Some(result)=decode(encode_map(d)) else {assert false;return}
+        assert std.json.encode(d)==std.json.encode(result)
+    }
+}

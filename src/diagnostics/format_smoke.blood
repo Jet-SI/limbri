@@ -1,0 +1,204 @@
+namespace limbri
+
+// Exercise real inspector hit targets. Use deterministic values in place of modal dialogs.
+fn format_smoke(mut s:App,output:str) needs { Mac } {
+    assert Mac.format_test()
+    assert Mac.inspector_test()
+    let rich=s.clone()
+    rich_smoke(mut rich,output)
+    topic_shape_smoke(output)
+    let branches=s.clone()
+    branch_style_smoke(mut branches,output)
+    s.now.doc.sheets[0].root.children[0].title="Map 中日한글"
+    s.now.doc.sheets[0].root.children[1].details.note="Note visible only when expanded"
+    let path="$output-format.limbri"
+    let old=encode_map(s.now.doc)
+    assert !needs_new_reader(old) && Mac.write(path,old,false)
+    s.path=path.clone();s.original=old.clone()
+    s.left=0.0;s.right=inspector_width()
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    click_control(mut s,"foldGroup",0,0)
+    for h in s.hits {assert h.key!="pick.fill"}
+    assert s.past.is_empty()
+    click_control(mut s,"foldGroup",0,0)
+    reveal_inspector(mut s,"align",2)
+    for i in 0..3u64 {click_control(mut s,"decoration",i,0)}
+    click_control(mut s,"align",2,0)
+    click_control(mut s,"node",4,1)
+    assert s.now.selected.len()==2 && selected_style(s).align==""
+    reveal_inspector(mut s,"decoration",1)
+    click_control(mut s,"decoration",1,0)
+    assert s.map.items[1].style.decoration==7 && s.map.items[4].style.decoration==2
+    history(mut s,false)
+    assert s.map.items[1].style.decoration==7 && s.map.items[4].style.decoration==0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    write_topic(mut s,"width","128")
+    write_topic(mut s,"size","24")
+    write_topic(mut s,"font","Georgia")
+    write_topic(mut s,"ink","#FAFAFA")
+    write_topic(mut s,"fill","#265C5480")
+    write_topic(mut s,"border","#52AF95")
+    assert selected_style(s).border_width==1
+    pick_control(mut s,"pick.borderPattern",2)
+    pick_control(mut s,"pick.border_width",2)
+    pick_control(mut s,"pick.linePattern",2)
+    assert selected_style(s).border_pattern==1 && selected_style(s).line_pattern==2
+    write_topic(mut s,"line","Elbow")
+    write_topic(mut s,"line_end","Arrow")
+    write_topic(mut s,"line_width","3")
+    write_topic(mut s,"line_color","#52AF95")
+    write_topic(mut s,"structure","Vertical")
+    let c=s.now.doc.sheets[0].canvas.clone()
+    c.font="Menlo";c.cjk_font="PingFang SC";c.grid=true;c.equal_width=true
+    c.watermark="DRAFT & <草稿>"
+    c.watermark_color="#816B55";c.watermark_size=22;c.watermark_font="Helvetica";c.watermark_bold=true
+    c.swatches=["#52AF95","#4790BB","#DE9550","#8479C6","#D7557F","#79BBD2"]
+    install_canvas(mut s,move c)
+    let st=selected_style(s)
+    assert st.align=="Right" && st.decoration==7
+    assert s.map.items[1].rect.w==128.0 && s.map.items[1].size==24.0
+    assert s.map.items[2].vertical
+    let font=s.now.doc.sheets[0].canvas.font
+    assert resolve_face(st,font)=="Georgia" && resolve_face(s.map.items[2].style,font)=="Menlo"
+    let encoded=std.json.encode(s.now.doc)
+    assert save(mut s,false)
+    assert take_text(Mac.read("$output-format.limbri.pre-style.bak"))==old
+    assert needs_new_reader(take_text(Mac.read(path)))
+    let .Some(doc)=decode(take_text(Mac.read(path))) else {assert false;return}
+    assert std.json.encode(doc)==encoded
+    s.cam=center(s.map.bounds,area(s),true)
+    s.dark=true;s.inspector_scroll=0.0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-format-topic.png",s.w,s.h)
+    s.panel=1;s.inspector_scroll=0.0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-format-palette.png",s.w,s.h)
+    Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+    assert Mac.render("$output-private.svg",s.w,s.h)
+    assert !take_text(Mac.read("$output-private.svg")).contains("Note visible")
+    reveal_inspector(mut s,"showNotes",0)
+    click_control(mut s,"showNotes",0,0)
+    assert s.now.doc.sheets[0].canvas.show_notes && !s.map.items[4].note_lines.is_empty()
+    s.cam=center(s.map.bounds,area(s),true)
+    reveal_inspector(mut s,"foldGroup",8)
+    click_control(mut s,"foldGroup",8,0)
+    reveal_inspector(mut s,"watermark",0)
+    Mac.language("en")
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-format-canvas.png",s.w,s.h)
+    Mac.language(s.prefs.language)
+    for ext in ["png","pdf","svg"] {
+        Mac.begin()
+        if ext=="svg" {Mac.svg(s.w,s.h)}
+        canvas(mut s,true)
+        assert Mac.render("$output-format.$ext",s.w,s.h)
+    }
+    let svg=take_text(Mac.read("$output-format.svg"))
+    assert svg.contains("DRAFT &amp; &lt;草稿&gt;") && svg.contains("Georgia")
+    assert svg.contains("Note visible") && svg.contains("expanded")
+    history(mut s,false)
+    assert !s.now.doc.sheets[0].canvas.show_notes && s.map.items[4].note_lines.is_empty()
+    assert svg.contains("underline line-through") && svg.contains("#52af95")
+    assert svg.contains("fill='#265c54'") && svg.contains("opacity='0.501961'")
+    apply_topic(mut s,"resetTopic",0)
+    assert style_default(selected_style(s))
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==encoded
+    assert svg.contains("stroke-dasharray") && svg.contains("<tspan") && svg.contains("PingFang SC")
+    assert svg.contains("Helvetica") && svg.contains("#816b55")
+    Mac.begin();paint(mut s);Mac.end()
+    reveal_inspector(mut s,"slideAngle",0)
+    let slider=control_rect(s,"slideAngle",0)
+    let count=s.past.len()
+    point(mut s,2,slider.x,slider.y+16.0,0)
+    point(mut s,3,slider.x+slider.w/2.0,slider.y+16.0,0)
+    assert s.slider_value==0 && s.past.len()==count
+    point(mut s,4,slider.x+slider.w,slider.y+16.0,0)
+    assert s.past.len()==count+1 && s.now.doc.sheets[0].canvas.angle==90
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==encoded
+    Mac.begin();paint(mut s);Mac.end()
+    reveal_inspector(mut s,"wm.toggle",0)
+    click_control(mut s,"wm.toggle",0,0)
+    assert s.now.doc.sheets[0].canvas.watermark_off && s.now.doc.sheets[0].canvas.watermark!=""
+    Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+    assert Mac.render("$output-no-mark.svg",s.w,s.h)
+    assert !take_text(Mac.read("$output-no-mark.svg")).contains("DRAFT")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==encoded
+    apply_canvas(mut s,"resetCanvas",0)
+    assert canvas_default(s.now.doc.sheets[0].canvas)
+    assert selected_style(s).font=="Georgia"
+    assert save(mut s,false)
+    assert take_text(Mac.read("$output-format.limbri.pre-style.bak"))==old
+}
+
+fn topic_shape_smoke(output:str) needs { Mac } {
+    let root=node(tr("主题形状","Topic Shapes"))
+    let choices=topic_shapes()
+    for i in 4..choices.len() {
+        let child=node(inspector_value(choices[i]))
+        child.style=Style{shape:choices[i].clone(),fill:"Mint",border:"#267455",border_width:2,border_pattern:i%3}
+        root.children.push(move child)
+    }
+    let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false,left:0.0,w:720.0,h:360.0}
+    reset_selection(mut s)
+    refresh(mut s,true)
+    for ext in ["svg","png","pdf"] {
+        Mac.begin()
+        if ext=="svg" {Mac.svg(s.w,s.h)}
+        canvas(mut s,true)
+        assert Mac.render("$output-shapes.$ext",s.w,s.h)
+    }
+    let svg=take_text(Mac.read("$output-shapes.svg"))
+    assert svg.split("<ellipse ").len()==3 && svg.split("<polygon ").len()==11
+    assert svg.contains("stroke='#267455'") && svg.contains("stroke-dasharray")
+}
+
+// Check real inspector targets plus the shared AppKit / SVG wire path.
+fn branch_style_smoke(mut s:App,output:str) needs { Mac } {
+    s.left=0.0;s.right=inspector_width()
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    pick_control(mut s,"pick.structure",3)
+    reveal_inspector(mut s,"reverseChildren",0)
+    click_control(mut s,"reverseChildren",0,0)
+    assert s.map.items[2].side<0.0 && s.map.items[2].rect.x>s.map.items[3].rect.x
+    pick_control(mut s,"pick.line",4)
+    pick_control(mut s,"pick.line_end",5)
+    pick_control(mut s,"pick.linePattern",3)
+    pick_control(mut s,"pick.line_width",4)
+    reveal_inspector(mut s,"branchRainbow",0)
+    click_control(mut s,"branchRainbow",0,0)
+    let st=selected_style(s)
+    assert (st.branch_rainbow ?? false) && st.line=="RoundElbow" && st.line_end=="Diamond" && st.line_pattern==4
+    s.cam=center(s.map.bounds,area(s),true)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-branches.png",s.w,s.h)
+    select_item(mut s,4,Selection{})
+    Mac.begin();paint(mut s);Mac.end()
+    pick_control(mut s,"pick.line",5)
+    pick_control(mut s,"pick.line_end",4)
+    pick_control(mut s,"pick.linePattern",4)
+    pick_control(mut s,"pick.line_width",2)
+    assert selected_style(s).line_end=="Square" && selected_style(s).line_pattern==5
+    s.panel=1;s.inspector_scroll=0.0
+    Mac.begin();paint(mut s);Mac.end()
+    pick_control(mut s,"pick.edgeStyle",5)
+    pick_control(mut s,"pick.edgeWidth",3)
+    pick_control(mut s,"pick.canvasEnd",5)
+    reveal_inspector(mut s,"rainbow",0)
+    click_control(mut s,"rainbow",0,0)
+    let c=s.now.doc.sheets[0].canvas
+    assert c.line=="Angled" && c.line_end=="Tee" && (c.line_width ?? 0)==2 && !c.rainbow
+    s.w=s.map.bounds.w+64.0;s.h=s.map.bounds.h+64.0
+    s.cam=Camera{x:32.0-s.map.bounds.x,y:32.0-s.map.bounds.y}
+    Mac.begin();Mac.svg(s.w,s.h);canvas(mut s,true)
+    assert Mac.render("$output-branches.svg",s.w,s.h)
+    let svg=take_text(Mac.read("$output-branches.svg"))
+    assert svg.contains("stroke-dasharray='12 10 0.1 10'") && svg.contains("stroke-dasharray='12 5'")
+}

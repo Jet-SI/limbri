@@ -1,0 +1,323 @@
+namespace limbri
+
+fn test_app(move root:Node) -> App needs { Mac } {
+    let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false}
+    reset_selection(mut s)
+    refresh(mut s,false)
+    move s
+}
+
+test "multi-select copy deduplicates descendants, keeps order and cross-subtree annotations with fresh IDs" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let a=node("A")
+        let a1=node("A1")
+        let a2=node("A2")
+        let a1_id=a1.id.clone()
+        let a2_id=a2.id.clone()
+        a.children=[move a1,move a2]
+        let a_id=a.id.clone()
+
+        let b=node("B")
+        let b1=node("B1")
+        let b1_id=b1.id.clone()
+        b.children=[move b1]
+        let b_id=b.id.clone()
+
+        let c=node("C")
+        let c_id=c.id.clone()
+        let target=node("Target")
+        let target_id=target.id.clone()
+        root.children=[move a,move b,move c,move target]
+
+        assert annotate(mut root,[a1_id.clone(),b1_id.clone()],"relation")
+        assert annotate(mut root,[a_id.clone(),b_id.clone()],"boundary")
+        assert annotate(mut root,[a_id.clone(),b_id.clone()],"summary")
+        let sum_id=if root.annotations[2].summary_topic is .Some(st) {st.id.clone()}else{""}
+        assert sum_id!="" && change(mut root,sum_id,.Insert(node("SumChild"),0))
+        // External relation should be excluded when only A and B are copied.
+        assert annotate(mut root,[a1_id.clone(),c_id],"relation")
+
+        let s=test_app(move root)
+        // Scrambled selection order with redundant descendants under A and B.
+        s.now.selected=[b1_id.clone(),a2_id.clone(),b_id.clone(),a_id.clone(),a1_id.clone()]
+        clipboard(mut s,false)
+        assert s.clip.active && s.clip.nodes.len()==2
+        assert s.clip.nodes[0].title=="A" && s.clip.nodes[1].title=="B"
+        assert s.clip.annotations.len()==3
+
+        // Pasting into multi-select is ignored.
+        let before_multi=std.json.encode(s.now.doc)
+        assert !paste_with(mut s,s.clip.text.clone(),s.clip.change,false)
+        assert std.json.encode(s.now.doc)==before_multi
+
+        // Paste into single target topic.
+        s.now.selected=[target_id.clone()]
+        assert paste_with(mut s,s.clip.text.clone(),s.clip.change,false)
+        assert valid(s.now.doc)
+        assert s.now.selected.len()==2
+        assert s.past.len()==1
+
+        let pasted_root=s.now.doc.sheets[0].root
+        let .Some(t)=lookup(pasted_root,target_id) else {assert false;return}
+        assert t.children.len()==2
+        let pa=t.children[0]
+        let pb=t.children[1]
+        assert pa.title=="A" && pb.title=="B"
+        assert pa.id!=a_id && pb.id!=b_id
+        assert pa.children.len()==2 && pa.children[0].title=="A1" && pa.children[1].title=="A2"
+        assert pa.children[0].id!=a1_id && pa.children[1].id!=a2_id
+        assert pb.children.len()==1 && pb.children[0].title=="B1" && pb.children[0].id!=b1_id
+
+        // Original 4 annotations + 3 duplicated annotations (relation, boundary, summary).
+        assert pasted_root.annotations.len()==7
+        let rel_ok=false
+        let bound_ok=false
+        let sum_ok=false
+        for i in 4..7u64 {
+            let m=pasted_root.annotations[i]
+            if m.kind=="relation" && m.members.len()==2 && m.members[0]==pa.children[0].id && m.members[1]==pb.children[0].id {rel_ok=true}
+            if m.kind=="boundary" && m.members.len()==2 && m.members[0]==pa.id && m.members[1]==pb.id {bound_ok=true}
+            if m.kind=="summary" && m.members.len()==2 && m.members[0]==pa.id && m.members[1]==pb.id {
+                if m.summary_topic is .Some(st) && st.id!=sum_id && st.children.len()==1 && st.children[0].title=="SumChild" {sum_ok=true}
+            }
+        }
+        assert rel_ok && bound_ok && sum_ok
+
+        // Single undo reverts the entire multi-branch paste and its annotations.
+        history(mut s,false)
+        let .Some(t_after)=lookup(s.now.doc.sheets[0].root,target_id) else {assert false;return}
+        assert t_after.children.is_empty() && s.now.doc.sheets[0].root.annotations.len()==4
+    }
+}
+
+test "multi-select cut avoids cutting root and preserves single-branch behavior" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let root_id=root.id.clone()
+        let a=node("Alpha")
+        a.style.fill="Mint"
+        a.details.note="alpha note"
+        let a_id=a.id.clone()
+        let b=node("Beta")
+        let b_id=b.id.clone()
+        let target=node("Target")
+        let target_id=target.id.clone()
+        root.children=[move a,move b,move target]
+        assert annotate(mut root,[a_id.clone(),b_id.clone()],"relation")
+
+        let s=test_app(move root)
+        let initial_doc=std.json.encode(s.now.doc)
+
+        // Cutting root alone or root + children must be refused without mutating state.
+        s.now.selected=[root_id.clone()]
+        clipboard(mut s,true)
+        assert !s.clip.active && s.past.is_empty() && std.json.encode(s.now.doc)==initial_doc
+
+        s.now.selected=[root_id.clone(),a_id.clone(),b_id.clone()]
+        clipboard(mut s,true)
+        assert !s.clip.active && s.past.is_empty() && std.json.encode(s.now.doc)==initial_doc
+
+        // Copying root is still allowed.
+        s.now.selected=[root_id.clone()]
+        clipboard(mut s,false)
+        assert s.clip.active && s.clip.nodes.len()==1 && s.clip.nodes[0].title=="Root"
+
+        // Multi-select cut without root removes both branches in one undo step and pastes them into target.
+        s.now.selected=[b_id.clone(),a_id.clone()]
+        clipboard(mut s,true)
+        assert s.past.len()==1
+        assert s.now.doc.sheets[0].root.children.len()==1
+        assert s.now.doc.sheets[0].root.children[0].id==target_id
+        assert s.now.doc.sheets[0].root.annotations.is_empty()
+
+        s.now.selected=[target_id.clone()]
+        assert paste_with(mut s,s.clip.text.clone(),s.clip.change,false)
+        assert s.past.len()==2 && valid(s.now.doc)
+        let .Some(t)=lookup(s.now.doc.sheets[0].root,target_id) else {assert false;return}
+        assert t.children.len()==2
+        assert t.children[0].title=="Alpha" && t.children[0].style.fill=="Mint" && t.children[0].details.note=="alpha note"
+        assert t.children[1].title=="Beta"
+        assert s.now.doc.sheets[0].root.annotations.len()==1
+        let rel=s.now.doc.sheets[0].root.annotations[0]
+        assert rel.kind=="relation" && rel.members[0]==t.children[0].id && rel.members[1]==t.children[1].id
+
+        // Two undos: first undoes paste, second undoes cut.
+        history(mut s,false)
+        assert s.now.doc.sheets[0].root.children.len()==1
+        history(mut s,false)
+        assert std.json.encode(s.now.doc)==initial_doc
+    }
+}
+
+test "smart plain-text paste parses tabs, 2/4-space indents, markdown lists and headings with single undo" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let plain_box=node("Plain")
+        let tab_box=node("Tabs")
+        let sp2_box=node("Spaces2")
+        let sp4_box=node("Spaces4")
+        let md_box=node("Markdown")
+        let plain_id=plain_box.id.clone()
+        let tab_id=tab_box.id.clone()
+        let sp2_id=sp2_box.id.clone()
+        let sp4_id=sp4_box.id.clone()
+        let md_id=md_box.id.clone()
+        root.children=[move plain_box,move tab_box,move sp2_box,move sp4_box,move md_box]
+
+        let s=test_app(move root)
+
+        // Plain lines remain siblings.
+        s.now.selected=[plain_id.clone()]
+        assert paste_with(mut s,"第一行\r\n\n第二行\n第三行",Mac.clipboard_change(),false)
+        let .Some(p)=lookup(s.now.doc.sheets[0].root,plain_id) else {assert false;return}
+        assert p.children.len()==3 && p.children[0].title=="第一行" && p.children[2].title=="第三行"
+        assert s.past.len()==1
+        history(mut s,false)
+        let .Some(p0)=lookup(s.now.doc.sheets[0].root,plain_id) else {assert false;return}
+        assert p0.children.is_empty()
+
+        // Tab indentation.
+        s.now.selected=[tab_id.clone()]
+        assert paste_with(mut s,"甲\n\t乙\n\t\t丙\n\t丁\n戊",Mac.clipboard_change(),false)
+        let .Some(tb)=lookup(s.now.doc.sheets[0].root,tab_id) else {assert false;return}
+        assert tb.children.len()==2 && tb.children[0].title=="甲" && tb.children[1].title=="戊"
+        assert tb.children[0].children.len()==2 && tb.children[0].children[0].title=="乙" && tb.children[0].children[1].title=="丁"
+        assert tb.children[0].children[0].children.len()==1 && tb.children[0].children[0].children[0].title=="丙"
+
+        // 2-space indentation.
+        s.now.selected=[sp2_id.clone()]
+        assert paste_with(mut s,"A\n  B\n    C\n  D",Mac.clipboard_change(),false)
+        let .Some(s2)=lookup(s.now.doc.sheets[0].root,sp2_id) else {assert false;return}
+        assert s2.children.len()==1 && s2.children[0].children.len()==2
+        assert s2.children[0].children[0].children.len()==1 && s2.children[0].children[0].children[0].title=="C"
+
+        // 4-space indentation.
+        s.now.selected=[sp4_id.clone()]
+        assert paste_with(mut s,"A\n    B\n        C\n    D",Mac.clipboard_change(),false)
+        let .Some(s4)=lookup(s.now.doc.sheets[0].root,sp4_id) else {assert false;return}
+        assert s4.children.len()==1 && s4.children[0].children.len()==2
+        assert s4.children[0].children[0].children.len()==1 && s4.children[0].children[0].children[0].title=="C"
+
+        // Markdown headings + unordered/ordered lists.
+        let md="# 项目\n## 后端\n- API\n  * 鉴权\n  + 同步\n- 数据库\n## 前端\n1. 列表\n    2) 详情\n# 备注\n普通说明"
+        s.now.selected=[md_id.clone()]
+        let past_before=s.past.len()
+        assert paste_with(mut s,md,Mac.clipboard_change(),false)
+        assert s.past.len()==past_before+1 && valid(s.now.doc)
+        let .Some(m)=lookup(s.now.doc.sheets[0].root,md_id) else {assert false;return}
+        assert m.children.len()==2 && m.children[0].title=="项目" && m.children[1].title=="备注"
+        assert m.children[1].children.len()==1 && m.children[1].children[0].title=="普通说明"
+        let proj=m.children[0]
+        assert proj.children.len()==2 && proj.children[0].title=="后端" && proj.children[1].title=="前端"
+        let be=proj.children[0]
+        assert be.children.len()==2 && be.children[0].title=="API" && be.children[1].title=="数据库"
+        assert be.children[0].children.len()==2 && be.children[0].children[0].title=="鉴权" && be.children[0].children[1].title=="同步"
+        let fe=proj.children[1]
+        assert fe.children.len()==1 && fe.children[0].title=="列表"
+        assert fe.children[0].children.len()==1 && fe.children[0].children[0].title=="详情"
+
+        // Single undo removes entire parsed Markdown tree.
+        history(mut s,false)
+        let .Some(m0)=lookup(s.now.doc.sheets[0].root,md_id) else {assert false;return}
+        assert m0.children.is_empty()
+    }
+}
+
+test "external same-text clipboard replacement invalidates stale rich format via changeCount" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let styled=node("Styled")
+        styled.style.fill="Peach"
+        styled.style.weight="Bold"
+        styled.details.note="internal note"
+        styled.details.tags=["focus"]
+        let styled_id=styled.id.clone()
+        let t1=node("Target1")
+        let t2=node("Target2")
+        let t1_id=t1.id.clone()
+        let t2_id=t2.id.clone()
+        root.children=[move styled,move t1,move t2]
+
+        let s=test_app(move root)
+        let before_change=Mac.clipboard_change()
+        s.now.selected=[styled_id]
+        clipboard(mut s,false)
+        let copied_text=s.clip.text.clone()
+        let copied_change=s.clip.change
+        assert s.clip.active && copied_change>before_change
+
+        // Same changeCount -> preserves rich style and details.
+        s.now.selected=[t1_id.clone()]
+        assert paste_with(mut s,copied_text,copied_change,false)
+        let .Some(dst1)=lookup(s.now.doc.sheets[0].root,t1_id) else {assert false;return}
+        assert dst1.children.len()==1
+        assert dst1.children[0].style.fill=="Peach" && dst1.children[0].style.weight=="Bold"
+        assert dst1.children[0].details.note=="internal note" && dst1.children[0].details.tags.len()==1
+
+        // External replacement with the exact same text increments system pasteboard changeCount.
+        Mac.clipboard(copied_text)
+        let new_change=Mac.clipboard_change()
+        assert new_change>copied_change
+
+        s.now.selected=[t2_id.clone()]
+        assert paste_with(mut s,copied_text,new_change,false)
+        let .Some(dst2)=lookup(s.now.doc.sheets[0].root,t2_id) else {assert false;return}
+        assert dst2.children.len()==1 && dst2.children[0].title=="Styled"
+        assert dst2.children[0].style.fill=="Auto" && dst2.children[0].style.weight=="Auto"
+        assert dst2.children[0].details.note=="" && dst2.children[0].details.tags.is_empty()
+        assert !s.clip.active
+    }
+}
+
+test "depth and count limit violations roll back atomically" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        // Build a 59-level chain (root is level 1, leaf is level 59).
+        let leaf=node("L59")
+        let leaf_id=leaf.id.clone()
+        let cur=move leaf
+        for i in 0..58u64 {
+            let parent=node("L${58-i}")
+            parent.children.push(move cur)
+            cur=move parent
+        }
+        let s=test_app(move cur)
+        assert valid(s.now.doc)
+
+        // Pasting 2 levels under L59 would reach depth 61 -> must fail and roll back atomically.
+        s.now.selected=[leaf_id.clone()]
+        let snap_doc=std.json.encode(s.now.doc)
+        let snap_rev=s.now.rev
+        let snap_past=s.past.len()
+        assert !paste_with(mut s,"L60\n  L61",Mac.clipboard_change(),false)
+        assert std.json.encode(s.now.doc)==snap_doc
+        assert s.now.rev==snap_rev && s.past.len()==snap_past && s.now.selected==[leaf_id.clone()]
+
+        // Pasting 1 level under L59 reaches depth 60 -> succeeds.
+        assert paste_with(mut s,"L60",Mac.clipboard_change(),false)
+        assert valid(s.now.doc) && s.past.len()==snap_past+1
+
+        // Node count limit (> 20,000) atomic rollback.
+        let big_root=node("Big")
+        let big_root_id=big_root.id.clone()
+        for i in 0..19997u64 {big_root.children.push(node("N$i"))}
+        let s2=App{now:Snapshot{doc:document(move big_root),page:0,selected:[big_root_id.clone()],rev:0},prefs:Prefs{},folder:"",home:false}
+        assert valid(s2.now.doc)
+
+        // 19,998 existing + 3 pasted = 20,001 > 20,000 -> must fail and roll back atomically.
+        let rev2=s2.now.rev
+        let past2=s2.past.len()
+        assert !paste_with(mut s2,"x\ny\nz",Mac.clipboard_change(),false)
+        assert s2.now.doc.sheets[0].root.children.len()==19997
+        assert s2.now.rev==rev2 && s2.past.len()==past2 && s2.now.selected==[big_root_id.clone()]
+
+        // Paste limits must not make existing, larger .limbri files unreadable.
+        for i in 0..3u64 {s2.now.doc.sheets[0].root.children.push(node("existing $i"))}
+        assert valid(s2.now.doc)
+    }
+}

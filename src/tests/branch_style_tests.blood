@@ -1,0 +1,131 @@
+namespace limbri
+
+test "branch presets keep the original indices and reject invalid combinations" {
+    assert choice_index("structure","Horizontal")==1 && choice_index("structure","Vertical")==2
+    assert choice_index("line","Curve")==1 && choice_index("line","Straight")==2 && choice_index("line","Elbow")==3
+    assert choice_index("line_end","Dot")==2 && choice_index("line_end","Arrow")==3
+    assert choice_index("edgeStyle","Straight")==1 && canvas_width_index(Canvas{thin:true})==1
+    assert valid_style(Style{line_width:12,structure:"Up",line_pattern:4,line:"RoundElbow",line_end:"Diamond"})
+    assert !valid_style(Style{line_width:13}) && !valid_style(Style{line_pattern:6}) && !valid_style(Style{line_end:"Unknown"})
+    assert !valid_canvas(Canvas{line_width:.Some(0)}) && !valid_canvas(Canvas{line_width:.Some(13)})
+    assert !valid_canvas(Canvas{line_width:.Some(8),thin:true}) && !valid_canvas(Canvas{straight:true,line:"Angled"})
+    assert !valid_canvas(Canvas{line:"Invalid"}) && !valid_canvas(Canvas{line_end:"Auto"})
+    assert branch_route("Auto",Canvas{skeleton:"OrgUp"},true)=="Elbow"
+    assert branch_route("Auto",Canvas{skeleton:"MindMapStar",line:"RoundElbow"},false)=="RoundElbow"
+    assert branch_route("Curve",Canvas{straight:true},true)=="Curve"
+    assert branch_width(Style{},Canvas{},2,false)==1.35
+    assert branch_width(Style{},Canvas{line_width:.Some(7)},1,true)==7.0
+    assert branch_width(Style{line_width:12},Canvas{thin:true},1,true)==12.0
+}
+
+test "branch overrides survive roundtrip and retain compact keys after reset" {
+    provide { Mac } {
+        let d=document(node("root"))
+        assert !needs_new_reader(encode_map(d))
+        d.sheets[0].root.style=Style{line:"Angled",line_end:"Tee",line_pattern:5,line_width:11,branch_rainbow:.Some(true),reverse_children:.Some(true)}
+        d.sheets[0].canvas=Canvas{line:"RoundElbow",line_width:.Some(8),line_end:"Square"}
+        let data=encode_map(d)
+        assert needs_new_reader(data)
+        let .Some(saved)=decode(data) else {assert false;return}
+        assert std.json.encode(saved)==std.json.encode(d)
+        d.sheets[0].root.style=Style{}
+        d.sheets[0].canvas=Canvas{}
+        assert !needs_new_reader(encode_map(d)) && !encode_map(d).contains("reverse_children")
+    }
+}
+
+test "local rainbow uses sibling palette colors over a fixed canvas and restores manual ink" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let a=node("A")
+        a.children=[node("First"),node("Second")]
+        a.style.line_color="#AB12CD"
+        root.children=[move a]
+        let s=test_app(move root)
+        select_item(mut s,1,Selection{})
+        let c=Canvas{rainbow:false,line_color:"#112233",swatches:["#FF0000","#00FF00","#0000FF","#FFFF00","#FF00FF","#00FFFF"]}
+        let m=map_ink(c,false)
+        assert branch_color(Style{},m,s.map.items[2],false)==0x112233
+        action(mut s,"branchRainbow",0)
+        let parent=selected_style(s)
+        assert parent.branch_rainbow ?? false
+        assert branch_color(parent,m,s.map.items[2],false)==0xff0000
+        assert branch_color(parent,m,s.map.items[3],false)==0x00ff00
+        action(mut s,"branchRainbow",0)
+        assert branch_color(selected_style(s),m,s.map.items[2],false)==0xab12cd
+        history(mut s,false)
+        action(mut s,"branchAuto",0)
+        assert style_default(selected_style(s))
+        history(mut s,false)
+        write_topic(mut s,"line_color","#EEEEEE")
+        assert branch_color(selected_style(s),m,s.map.items[3],false)==0xeeeeee
+    }
+}
+
+test "up and reverse survive balance, inherit direction and map screen drops to document order" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let a=node("A")
+        a.children=[node("One"),node("Two"),node("Three")]
+        a.children[0].children=[node("Leaf")]
+        root.children=[move a,node("B")]
+        let s=test_app(move root)
+        apply_canvas(mut s,"balance",0)
+        select_item(mut s,1,Selection{})
+        choose_index(mut s,"pick.structure",3)
+        action(mut s,"reverseChildren",0)
+        assert s.map.items[2].side== -1.0 && s.map.items[3].vertical && s.map.items[3].side== -1.0
+        assert s.map.items[3].rect.y<s.map.items[2].rect.y && s.map.items[2].rect.y<s.map.items[1].rect.y
+        assert s.map.items[5].rect.x<s.map.items[4].rect.x && s.map.items[4].rect.x<s.map.items[2].rect.x
+        assert s.map.items[1].children[0]==5 && s.map.items[5].ordinal==2 && blt_no_overlap(s.map)
+        assert s.now.doc.sheets[0].root.children[0].children[0].title=="One"
+        assert branch_slot(s,2,1)==2 && branch_slot(s,2,2)==1 && branch_slot(s,2,0)==0
+        navigate(mut s,126)
+        assert selected(s)==s.map.items[5].id
+        navigate(mut s,125)
+        assert selected(s)==s.map.items[1].id
+        history(mut s,false)
+        assert s.map.items[2].rect.x<s.map.items[4].rect.x && branch_slot(s,2,1)==1
+        history(mut s,true)
+        select_item(mut s,2,Selection{})
+        s.source=selected(s)
+        ft_populate_hits(mut s)
+        let hit=s.cam.project(s.map.items[5].rect)
+        let .Some(dest)=drop_at(s,hit.x+2.0,hit.y+hit.h/2.0) else {assert false;return}
+        assert dest.across && dest.slot==2
+        let target=s.map.items[dest.index].id.clone()
+        assert move_selection(mut s.now.doc.sheets[0].root,s.now.selected,target,dest.slot)
+        assert s.now.doc.sheets[0].root.children[0].children[2].title=="One"
+    }
+}
+
+test "up and reverse apply to independently placed floating and summary subtrees" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        let ids:Vec<str> = [root.children[0].id.clone(),root.children[1].id.clone()]
+        assert annotate(mut root,ids,"summary")
+        let summary=node("Summary")
+        summary.children=[node("S1"),node("S2")]
+        summary.style=Style{structure:"Up",reverse_children:.Some(true)}
+        let floating=node("Floating")
+        floating.floating=.Some(FloatPos{x:800.0,y:400.0,detached:true})
+        floating.children=[node("F1"),node("F2")]
+        floating.style=summary.style.clone()
+        let groups=[summary.id.clone(),floating.id.clone()]
+        root.annotations[0].summary_topic=.Some(move summary)
+        root.children.push(move floating)
+        let l=layout(sheet("Test",move root))
+        for id in groups {
+            let parent=l.items[index_of(l,id)]
+            let left=l.items[parent.children[0]]
+            let right=l.items[parent.children[1]]
+            assert left.ordinal==1 && right.ordinal==0 && left.rect.x<right.rect.x
+            assert left.rect.y<parent.rect.y && left.side<0.0 && left.vertical
+        }
+        assert blt_no_overlap(l)
+    }
+}

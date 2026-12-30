@@ -1,0 +1,137 @@
+namespace limbri
+
+// Independent styling helpers and validation for annotations (relationships, boundaries, summaries).
+// All extended Stroke fields are Option<...> with omit_empty so v0.0.2 JSON roundtrips unchanged.
+
+fn mark_arrow_options() -> Vec<str> {
+    ["None","Arrow","Dot","Ring","Diamond","Square","Bar"]
+}
+fn mark_arrow_ok(value:str) -> bool {
+    for opt in mark_arrow_options() {if opt==value {return true}}
+    false
+}
+fn mark_shape_options(kind:str) -> Vec<str> {
+    if kind=="relation" {["Curve","Straight","Elbow"]}
+    else if kind=="boundary" {["Rounded","Rectangle","Capsule","Bracket"]}
+    else if kind=="summary" {["Curly","Square","Round","Straight","Line"]}
+    else {[]}
+}
+fn mark_shape_ok(kind:str,value:str) -> bool {
+    for opt in mark_shape_options(kind) {if opt==value {return true}}
+    false
+}
+fn mark_color_ok(value:str) -> bool {
+    fill_ok(value) || hex_ok(value)
+}
+fn valid_stroke(kind:str,st:Stroke) -> bool {
+    if !(st.arrows=="end" || st.arrows=="both" || st.arrows=="none") {return false}
+    if st.color is .Some(c) {if !mark_color_ok(c) {return false}}
+    if st.pattern is .Some(p) {if p>2 {return false}}
+    if st.width is .Some(w) {if w<1 || w>6 {return false}}
+    if st.shape is .Some(sh) {if !mark_shape_ok(kind,sh) {return false}}
+    if st.fill is .Some(f) {if kind!="boundary" || !(fill_ok(f) || f=="Clear" || hex_ok(f)) {return false}}
+    if st.start_arrow is .Some(a) {if kind!="relation" || !mark_arrow_ok(a) {return false}}
+    if st.end_arrow is .Some(a) {if kind!="relation" || !mark_arrow_ok(a) {return false}}
+    if st.label_font is .Some(f) {if !font_ok(f) {return false}}
+    if st.label_size is .Some(sz) {if sz<8 || sz>72 {return false}}
+    if st.label_color is .Some(c) {if !mark_color_ok(c) {return false}}
+    if st.label_decoration is .Some(d) {if d>7 {return false}}
+    true
+}
+fn mark_needs_new_reader(data:str) -> bool {
+    data.contains("\"arrows\":\"end\",") || data.contains("\"arrows\":\"both\",") ||
+        data.contains("\"arrows\":\"none\",") || data.contains("\"color\":\"#")
+}
+fn mark_pattern(st:Stroke) -> u64 {
+    if st.pattern is .Some(p) {p}else if st.dashed {1u64}else{0u64}
+}
+fn mark_width(st:Stroke) -> f64 {
+    if st.width is .Some(w) {w.to_f64()}else if st.thick {3.0f64}else{1.5f64}
+}
+fn mark_shape(kind:str,st:Stroke) -> str {
+    if st.shape is .Some(sh) {return sh.clone()}
+    if kind=="relation" {"Curve"}else if kind=="boundary" {"Rounded"}else{"Curly"}
+}
+fn mark_start_arrow(st:Stroke) -> str {
+    if st.start_arrow is .Some(a) {return a.clone()}
+    if st.arrows=="both" {"Arrow"}else{"None"}
+}
+fn mark_end_arrow(st:Stroke) -> str {
+    if st.end_arrow is .Some(a) {return a.clone()}
+    if st.arrows=="none" {"None"}else{"Arrow"}
+}
+fn mark_color_resolve(value:str,fallback:u32) -> u32 {
+    if value=="" || value=="Auto" {return fallback}
+    color_code(value) ?? custom_fill(value,fallback)
+}
+fn mark_line_color(st:Stroke,fallback:u32) -> u32 {
+    if st.color is .Some(c) {mark_color_resolve(c,fallback)}else{fallback}
+}
+fn mark_fill_color(st:Stroke,paper:u32) -> Option<u32> {
+    let .Some(f)=st.fill else {return .None}
+    if f=="Auto" || f=="Clear" || f=="" {return .None}
+    if color_code(f) is .Some(hex) {return .Some(hex)}
+    .Some(blend(paper,custom_fill(f,paper),16))
+}
+fn mark_label_font(m:Mark,st:Stroke) -> str {
+    if st.label_font is .Some(f) && f!="Auto" {return f.clone()}
+    if m.summary_topic is .Some(sub) && sub.style.font!="Auto" {return sub.style.font.clone()}
+    "Auto"
+}
+fn mark_label_size(m:Mark,st:Stroke) -> u64 {
+    if st.label_size is .Some(sz) {return sz}
+    if m.summary_topic is .Some(sub) && sub.style.size>0 {return sub.style.size}
+    0u64
+}
+fn mark_label_bold(m:Mark,st:Stroke,fallback:bool) -> bool {
+    if st.label_bold is .Some(b) {return b}
+    if m.summary_topic is .Some(sub) {
+        if sub.style.weight=="Bold" {return true}
+        if sub.style.weight=="Regular" {return false}
+    }
+    fallback
+}
+fn mark_label_decoration(m:Mark,st:Stroke) -> u64 {
+    if st.label_decoration is .Some(d) {return d}
+    if m.summary_topic is .Some(sub) {return sub.style.decoration}
+    0u64
+}
+fn mark_label_color_value(m:Mark,st:Stroke) -> str {
+    if st.label_color is .Some(c) {return c.clone()}
+    if m.summary_topic is .Some(sub) && sub.style.ink!="Auto" {return sub.style.ink.clone()}
+    "Auto"
+}
+fn mark_label_ink(m:Mark,st:Stroke,fallback:u32) -> u32 {
+    mark_color_resolve(mark_label_color_value(m,st),fallback)
+}
+fn stroke_is_default(st:Stroke) -> bool {
+    !st.dashed && !st.thick && st.color is .None && st.bend==0 && st.arrows=="end" &&
+        st.pattern is .None && st.width is .None && st.shape is .None && st.fill is .None &&
+        st.start_arrow is .None && st.end_arrow is .None && st.label_font is .None &&
+        st.label_size is .None && st.label_bold is .None && st.label_color is .None &&
+        st.label_decoration is .None
+}
+fn mark_is_default(m:Mark) -> bool {
+    let st_def=if m.style is .Some(st) {stroke_is_default(st)}else{true}
+    let sub_def=if m.summary_topic is .Some(sub) {style_default(sub.style)}else{true}
+    st_def && sub_def
+}
+fn mark_shape_name(kind:str,value:str) -> str needs { Mac } {
+    match value {
+        "Curve"=>tr("曲线","Curve"),"Straight"=>if kind=="summary" {tr("斜括号","Angle")}else{tr("直线","Straight")},
+        "Elbow"=>tr("折线","Elbow"),"Rounded"=>tr("圆角","Rounded"),"Rectangle"=>tr("矩形","Rectangle"),
+        "Capsule"=>tr("胶囊","Capsule"),"Bracket"=>tr("括号","Bracket"),"Curly"=>tr("花括号","Curly"),
+        "Square"=>tr("方括号","Square"),"Round"=>tr("圆括号","Round"),"Line"=>tr("竖线","Bar"),
+        _=>value.clone()
+    }
+}
+fn mark_arrow_name(value:str) -> str needs { Mac } {
+    match value {
+        "None"=>tr("无","None"),"Arrow"=>tr("箭头","Arrow"),"Dot"=>tr("圆点","Dot"),
+        "Ring"=>tr("空心圆","Ring"),"Diamond"=>tr("菱形","Diamond"),"Square"=>tr("方块","Square"),
+        "Bar"=>tr("竖线","Bar"),_=>value.clone()
+    }
+}
+fn mark_pattern_name(pattern:u64) -> str needs { Mac } {
+    if pattern==1 {tr("虚线","Dashed")}else if pattern==2 {tr("点线","Dotted")}else{tr("实线","Solid")}
+}

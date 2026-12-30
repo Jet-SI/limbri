@@ -1,0 +1,30 @@
+namespace limbri
+
+// Older v1 readers reject unknown keys. The optional fields of Style and
+// Canvas start at "font". Only strip an exact default suffix including the
+// closing brace, from our own compact encoder. JSON strings escape quotes,
+// so a title or note cannot match this sequence. Never rewrite input bytes.
+fn compact_defaults(move data:str) -> str {
+    for defaults in [std.json.encode(Style{}),std.json.encode(Canvas{})] {
+        let i=std.text.find(defaults,",\"font\":") ?? continue
+        data=data.replace(defaults[i..defaults.len],"}")
+    }
+    move data
+}
+fn encode_map(d:Doc) -> str {
+    compact_defaults(std.json.encode(d))
+}
+fn needs_new_reader(data:str) -> bool {
+    if data.contains("\"runs\":") || data.contains("\"weight\":\"Thin\"") ||
+        data.contains("\"weight\":\"Light\"") || data.contains("\"weight\":\"Medium\"") ||
+        data.contains("\"weight\":\"Semibold\"") || data.contains("\"weight\":\"Heavy\"") ||
+        data.contains("\"weight\":\"Black\"") || data.contains("\"font\":") || data.contains("\"floating\":") ||
+        data.contains("\"fill\":\"#") || data.contains("\"fill\":\"Clear\"") || data.contains("\"background\":\"#") ||
+        (data.contains("\"tag_colors\":{") && data.contains("\":\"#")) || mark_needs_new_reader(data) {return true}
+    // Shape belongs to the original compact style, even for new values.
+    let shapes=topic_shapes()
+    for i in 4..shapes.len() {
+        if data.contains("\"shape\":\"${shapes[i]}\"") {return true}
+    }
+    false
+}

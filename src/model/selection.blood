@@ -1,0 +1,96 @@
+namespace limbri
+
+fn selected_ids(ids:Vec<str>) -> Set<str> {
+    let set:Set<str> = Set.new()
+    for id in ids {let _=set.insert(id.clone())}
+    move set
+}
+// Stop at the first selected ancestor. Pick order must not affect the result.
+fn collect_moves(n:Node,ids:Set<str>,mut branches:Vec<Node>) {
+    for c in n.children {
+        if ids.contains(c.id) {branches.push(c.clone())}
+        else {collect_moves(c,ids,mut branches)}
+    }
+}
+fn remove_selected(mut n:Node,ids:Set<str>) -> bool {
+    let count=n.children.len()
+    n.children.retain {c=>!ids.contains(c.id)}
+    let changed=count!=n.children.len()
+    if changed && n.children.is_empty() {n.collapsed=false}
+    for c in mut n.children {if remove_selected(mut c,ids) {changed=true}}
+    let marks=n.annotations.len()
+    n.annotations.retain {m=>!(m.summary_topic is .Some(t) && ids.contains(t.id))}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(t) {
+            let child=t.clone()
+            if remove_selected(mut child,ids) {m.summary_topic=.Some(move child);changed=true}
+        }
+    }
+    changed || marks!=n.annotations.len()
+}
+// Only ordinary branches can be moved as a group. Keep summary topics bound
+// to their annotations and preserve all references by moving the original IDs.
+fn move_selection(mut root:Node,selection:Vec<str>,target:str,slot:u64) -> bool {
+    if selection.len()==1 {return place(mut root,selection[0],target,slot)}
+    let ids=selected_ids(selection)
+    if ids.contains(root.id) || ids.contains(target) || !contains_node(root,target) {return false}
+    let branches:Vec<Node> = []
+    collect_moves(root,ids,mut branches)
+    if branches.is_empty() {return false}
+    let covered:Set<str> = Set.new()
+    for c in branches {gather(c,mut covered)}
+    if covered.contains(target) {return false}
+    for id in selection {if !covered.contains(id) {return false}}
+    // Detect a contiguous range dropped straight back in place.
+    let dest=location(root,target)
+    let parent=if slot==0 {target.clone()}else{dest.0.clone()}
+    let .Some(p)=lookup(root,parent) else {return false}
+    let edge=if slot==0 {p.children.len()}else{dest.1+slot-1}
+    let start=if slot==2 {edge}else if edge>=branches.len() {edge-branches.len()}else{p.children.len()}
+    if start+branches.len()<=p.children.len() {
+        let same=for i in 0..branches.len() {
+            if p.children[start+i].id!=branches[i].id || branches[i].floating is .Some(_) {break false}
+        }else{true}
+        if same {return false}
+    }
+    pin_branches(mut root)
+    let original:Map<str,u64> = Map.new()
+    for c in root.children {
+        if c.branch_color is .Some(color) {let _=original.insert(c.id.clone(),color)}
+    }
+    for b in mut branches {
+        b.floating=.None
+        if original.get_cloned(b.id) is .Some(color) {b.branch_color=.Some(color)}
+    }
+    let _=remove_selected(mut root,ids)
+    let at=if slot==0 {9999999u64}else{location(root,target).1+slot-1}
+    if parent==root.id {assign_group(mut root,mut branches,if slot==0 {""}else{target.clone()})}
+    change(mut root,parent,.InsertGroup(move branches,at))
+}
+
+// Allocate branch sides and colors in one pass, even for a long pasted list.
+fn assign_group(mut root:Node,mut nodes:Vec<Node>,beside:str) {
+    pin_branches(mut root)
+    let colors:Set<u64> = Set.new()
+    let left=0u64
+    let side=""
+    for c in root.children {
+        let current=c.branch_side ?? "Right"
+        if current=="Left" {left+=1}
+        if c.id==beside {side=current.clone()}
+        if c.branch_color is .Some(color) {let _=colors.insert(color)}
+    }
+    let total=root.children.len()
+    let next=0u64
+    for item in mut nodes {
+        let use_left=if side=="" {left*2<=total}else{side=="Left"}
+        item.branch_side=.Some(if use_left {"Left"}else{"Right"})
+        if use_left {left+=1}
+        total+=1
+        while colors.contains(next) {next+=1}
+        let color=item.branch_color ?? next
+        if colors.contains(color) {color=next}
+        let _=colors.insert(color)
+        item.branch_color=.Some(color)
+    }
+}

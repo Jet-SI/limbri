@@ -33,19 +33,29 @@ fn location(n:Node,id:str) -> (str,u64) {
     ("",0)
 }
 enum Change {
-    Title(str), Toggle, Insert(Node,u64), Drop(u64), Info(Details),
+    Title(str), Rich(str,Vec<RichRun>), Toggle, Insert(Node,u64), InsertGroup(Vec<Node>,u64), Drop(u64), Info(Details),
     Rate(u64,u64,u8), Unfold
 }
 fn change(mut n:Node,id:str,op:Change) -> bool {
     if n.id==id {
         match op {
-            .Title(t) => n.title=t.clone(),
+            .Title(t) => if n.title!=t {n.title=t.clone();n.runs.clear()},
+            .Rich(t,runs) => {n.title=t.clone();n.runs=runs.clone()},
             .Info(info) => n.details=info.clone(),
             .Toggle => {if n.children.is_empty() {return false}; n.collapsed=!n.collapsed},
             .Unfold => n.collapsed=false,
             .Insert(c,i) => {
                 if i>=n.children.len() {n.children.push(c.clone())}
                 else {n.children.insert(i,c.clone()) ?? return false}
+                n.collapsed=false
+            },
+            .InsertGroup(nodes,at) => {
+                let previous=std.mem.take(mut n.children)
+                for i in 0..previous.len() {
+                    if i==at {for c in nodes {n.children.push(c.clone())}}
+                    n.children.push(previous[i].clone())
+                }
+                if at>=previous.len() {for c in nodes {n.children.push(c.clone())}}
                 n.collapsed=false
             },
             .Drop(i) => {if n.children.try_remove(i) is .None {return false}; if n.children.is_empty() {n.collapsed=false}},
@@ -128,10 +138,11 @@ fn place(mut root:Node,id:str,target:str,where_to:u64) -> bool {
     if lookup(root,target) is .None || (where_to!=0 && location(root,target).0=="") {return false}
     let original=location(root,id)
     let dest=location(root,target)
-    if where_to!=0 && original.0==dest.0 &&
+    if branch.floating is .None && where_to!=0 && original.0==dest.0 &&
         ((where_to==1 && original.1+1==dest.1) || (where_to==2 && original.1==dest.1+1)) {return false}
     if original.0==root.id {pin_branches(mut root)}
     let moved=if original.0==root.id {root.children[original.1].clone()}else{branch.clone()}
+    moved.floating=.None
     if !detach(mut root,id) {return false}
     if where_to==0 {
         if target==root.id {assign_branch(mut root,mut moved,"")}
@@ -235,6 +246,7 @@ fn expand_all(mut n:Node) {
 fn copy_branch(root:Node,n:Node) -> Node {
     if n.id==root.id {return n.clone()}
     let branch=n.clone()
+    branch.floating=.None
     let inside:Set<str> = Set.new()
     gather(n,mut inside)
     for m in root.annotations {

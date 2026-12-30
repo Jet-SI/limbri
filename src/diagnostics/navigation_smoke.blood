@@ -1,0 +1,171 @@
+namespace limbri
+
+fn right_pan_smoke(mut s:App) needs { Mac } {
+    let a=area(s)
+    let x=a.x+16.0
+    let y=a.y+16.0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    click_control(mut s,"node",4,1)
+    s.cam.zoom(a.x+a.w/2.0,a.y+a.h/2.0,1.25)
+    let origin=s.cam
+    Mac.begin();paint(mut s);Mac.end()
+    let selection=s.now.selected.clone()
+    assert selection.len()==2 && hit_test(s,x,y) is .None
+    // A small wobble is a click, not a marquee or a pan.
+    point(mut s,10,x,y,0);point(mut s,22,x+2.0,y+1.0,0);point(mut s,23,x+2.0,y+1.0,0)
+    assert s.cam.x==origin.x && s.cam.y==origin.y && s.drag=="" && s.now.selected==selection
+    point(mut s,10,x,y,0);point(mut s,22,x+32.0,y+16.0,0)
+    assert s.drag=="rightPan" && s.cam.x==origin.x+32.0 && s.cam.y==origin.y+16.0
+    point(mut s,23,x+40.0,y+24.0,0)
+    assert s.drag=="" && s.cam.x==origin.x+40.0 && s.cam.y==origin.y+24.0
+    // Drag from an unselected topic and back, without moving it or opening a menu.
+    let root=control_rect(s,"node",0)
+    let cx=root.x+root.w/2.0
+    let cy=root.y+root.h/2.0
+    point(mut s,10,cx,cy,0);point(mut s,22,cx-40.0,cy-24.0,0)
+    assert s.cam.x==origin.x && s.cam.y==origin.y && s.cam.z==origin.z
+    point(mut s,23,cx,cy,0)
+    assert s.now.selected==selection && s.drag=="" && s.past.is_empty() && !dirty(s)
+    let home=control_rect(s,"home",0)
+    point(mut s,10,home.x+16.0,home.y+16.0,0)
+    point(mut s,22,x,y,0);point(mut s,23,x,y,0)
+    assert !s.home && s.cam.x==origin.x+40.0 && s.cam.y==origin.y+24.0
+    point(mut s,10,x,y,0);point(mut s,22,x+8.0,y,0)
+    keyboard(mut s,53,0)
+    point(mut s,23,x+50.0,y,0)
+    assert s.drag=="" && s.cam.x==origin.x+48.0 && s.now.selected==selection
+    // A right click still cancels a pending relationship, but only on release.
+    s.connecting=true
+    point(mut s,10,cx,cy,0)
+    assert s.connecting
+    point(mut s,23,cx+1.0,cy,0)
+    assert !s.connecting && s.now.selected==selection && s.drag==""
+}
+
+fn compact_navigation_smoke(mut s:App,output:str) needs { Mac } {
+    s.w=840.0;s.h=500.0;s.left=216.0;s.right=240.0
+    constrain_panels(mut s);refresh(mut s,true)
+    let r=canvas_rect(s)
+    let cam=s.cam
+    keyboard(mut s,20,1)
+    for dark in [false,true] {
+        s.dark=dark
+        Mac.begin();paint(mut s);check_trays(s)
+        let m=control_rect(s,"miniJump",0)
+        assert m.x+m.w==r.x+r.w-16.0 && m.y+m.h==r.y+r.h-68.0
+        for hit in s.hits {
+            assert hit.key!="filename"
+            if hit.key=="home" {assert hit.hint.contains(tr("未命名导图","Untitled"))}
+            if hit.key=="tray" || hit.key=="node" {assert !m.crosses(hit.rect)}
+        }
+        let mode=if dark {"dark"}else{"light"}
+        assert Mac.render("$output-navigation-$mode.png",s.w,s.h)
+    }
+    assert s.cam.x==cam.x && s.cam.y==cam.y && s.cam.z==cam.z
+    // Move a topic behind the overlay, then locate it from the outline.
+    let m=mini_rect(s)
+    let topic=control_rect(s,"node",1)
+    s.cam.x+=m.x-topic.x+(m.w-topic.w)/2.0
+    s.cam.y+=m.y-topic.y+(m.h-topic.h)/2.0
+    assert m.crosses(s.cam.project(s.map.items[1].rect))
+    action(mut s,"jump",1)
+    assert !m.crosses(s.cam.project(s.map.items[1].rect)) && s.cam.z==cam.z
+    keyboard(mut s,21,1)
+    Mac.begin();paint(mut s);check_trays(s)
+    let back=control_rect(s,"parentView",0)
+    assert back.x+back.w/2.0==control_rect(s,"home",0).x+16.0
+    assert Mac.render("$output-navigation-branch.png",s.w,s.h)
+    begin_find(mut s,false)
+    Mac.begin();paint(mut s)
+    for h in s.hits {assert h.key!="miniJump" && h.key!="parentView"}
+    assert Mac.render("$output-navigation-find.png",s.w,s.h)
+    keyboard(mut s,53,0)
+    assert s.views.len()==1 && s.minimap && !dirty(s)
+}
+
+fn navigation_smoke(mut s:App,output:str) needs { Mac } {
+    let compact=s.clone()
+    compact_navigation_smoke(mut compact,output)
+    let pan=s.clone()
+    right_pan_smoke(mut pan)
+    let original=std.json.encode(s.now.doc)
+    let cam=s.cam
+    let branch=s.map.items[1].id.clone()
+    let child=s.map.items[2].id.clone()
+    let sibling=s.map.items[3].id.clone()
+    let destination=s.map.items[4].id.clone()
+    Mac.begin();paint(mut s);Mac.end()
+    // A reverse-order, two-leaf drag preserves source order and one undo step.
+    click_control(mut s,"node",3,0)
+    click_control(mut s,"node",2,1)
+    let src=control_rect(s,"node",2)
+    let dst=control_rect(s,"node",4)
+    point(mut s,2,src.x+12.0,src.y+12.0,0)
+    assert s.now.selected.len()==2
+    let parent=control_rect(s,"node",1)
+    assert drop_at(s,parent.x+parent.w/2.0,parent.y+parent.h/2.0) is .None
+    point(mut s,3,dst.x+12.0,dst.y+dst.h/2.0,0)
+    point(mut s,4,dst.x+12.0,dst.y+dst.h/2.0,0)
+    let .Some(n)=lookup(s.now.doc.sheets[0].root,destination) else {assert false;return}
+    assert n.children.len()==4 && n.children[2].id==child && n.children[3].id==sibling
+    assert s.past.len()==1
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==original && !dirty(s)
+    keyboard(mut s,51,0)
+    assert s.map.items.len()==11 && s.past.len()==1
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==original
+
+    select_item(mut s,1,Selection{})
+    keyboard(mut s,21,1)
+    assert s.views.len()==1 && s.map.items.len()==3 && s.map.items[0].id==branch
+    assert !dirty(s) && !s.minimap
+    assert preview(s).nodes.len()==13
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"parentView",0,0)
+    assert s.views.is_empty() && s.map.items.len()==13 && selected(s)==branch
+    assert norm(s.cam.x-cam.x)<0.01 && norm(s.cam.y-cam.y)<0.01
+    let row=control_rect(s,"jump",1)
+    down(mut s,Input{kind:2,x:row.x+24.0,y:row.y+16.0,count:2})
+    assert s.views.len()==1
+    paste_text(mut s,"# Plan\n- One\n  - Two")
+    assert s.map.items.len()==6 && s.now.doc.sheets[0].root.children.len()==4
+    keyboard(mut s,21,1)
+    assert s.views.len()==2 && s.map.items.len()==3
+    keyboard(mut s,53,0)
+    assert s.views.len()==1
+    history(mut s,false)
+    assert s.views.len()==1 && std.json.encode(s.now.doc)==original
+    keyboard(mut s,53,0)
+    assert s.views.is_empty() && !dirty(s)
+    keyboard(mut s,20,1)
+    assert s.minimap
+    Mac.begin();paint(mut s);Mac.end()
+    let mini=control_rect(s,"miniJump",0)
+    let x=mini.x+mini.w/2.0
+    let y=mini.y+mini.h/2.0
+    point(mut s,2,x,y,0)
+    point(mut s,3,x+30.0,y+16.0,0)
+    point(mut s,4,x+30.0,y+16.0,0)
+    assert s.drag=="" && s.cam.x<cam.x && s.cam.y<cam.y && s.cam.z==cam.z
+    assert !dirty(s) && s.past.is_empty()
+    keyboard(mut s,21,1)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-branch.png",s.w,s.h)
+    // Saving from the branch view must write the complete original sheet.
+    s.path="$output-branch.limbri"
+    let file=encode_map(s.now.doc)
+    assert Mac.write(s.path,file,false)
+    s.original=file.clone()
+    assert save(mut s,false)
+    assert take_text(Mac.read(s.path))==file && s.map.items.len()==3
+    let .Some(complete)=decode(file) else {assert false;return}
+    assert std.json.encode(complete)==original
+    let stored=s.prefs.positions.get(s.path) ?? Position{doc:"",sheet:"",topic:"",x:0.0,y:0.0,z:0.0}
+    assert stored.topic==branch && stored.z==cam.z
+    action(mut s,"newSheet",0)
+    assert s.views.is_empty() && s.map.items.len()==1
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==original && !dirty(s)
+}

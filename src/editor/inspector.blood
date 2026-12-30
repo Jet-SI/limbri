@@ -1,0 +1,232 @@
+namespace limbri
+
+fn inspector_hit(s:App,key:str,arg:u64) -> Option<Hit> {
+    let match_hit:Option<Hit> = .None
+    for h in s.hits {
+        if h.key==key && h.arg==arg {
+            match_hit=.Some(h.clone())
+            if h.rect.has(s.px,s.py) {break}
+        }
+    }
+    move match_hit
+}
+fn field_bounds(s:App,key:str,arg:u64) -> Rect {
+    if inspector_hit(s,key,arg) is .Some(h) {h.rect}else{Rect{x:0.0,y:0.0,w:0.0,h:0.0}}
+}
+fn remember_paint(mut colors:Vec<str>,color:str) {
+    if !hex_ok(color) {return}
+    colors.retain {x => x!=color && hex_ok(x)}
+    colors.insert(0,color.clone()) ?? return
+    while colors.len()>9 {let _=colors.try_pop()}
+}
+// The swatch already resolved inherited styles and the current light/dark palette.
+fn color_popover(mut s:App,key:str,arg:u64,initial:str,tag:bool) -> (str,str) needs { Mac } {
+    let .Some(hit)=inspector_hit(s,key,arg) else {return ("","")}
+    let r=hit.rect
+    let c=s.now.doc.sheets[s.now.page].canvas
+    let palette:Vec<str> = []
+    for i in 0..6u64 {palette.push(palette_color(c,i))}
+    let seed=if hex_ok(initial) {initial.clone()}else if hit.swatch is .Some(rgb) {color_hex(rgb)}else{palette[0].clone()}
+    let alpha=key!="customPaper" && key!="swatch" && key!="wm.color"
+    let reply=take_text(Mac.pick_color(seed,join(palette,"|"),join(s.prefs.recent_colors,"|"),tag,alpha,r.x,r.y,r.w,r.h))
+    let parts=reply.split("\n")
+    if parts.is_empty() || !paint_ok(parts[0]) || (tag && parts.len()!=2) {return ("","")}
+    let color=parts[0].clone()
+    if hex_ok(color) {
+        remember_paint(mut s.prefs.recent_colors,color)
+        write_preferences(s)
+    }
+    (move color,if tag {parts[1].clone()}else{""})
+}
+fn pick_paint(mut s:App,key:str,arg:u64,initial:str) -> str needs { Mac } {
+    let (color,_)=color_popover(mut s,key,arg,initial,false)
+    move color
+}
+fn inspector_font(s:App,key:str,current:str) -> str needs { Mac } {
+    let r=field_bounds(s,key,0)
+    if r.w==0.0 {return ""}
+    take_text(Mac.inspector_font(current,key=="cjkFont",r.x,r.y+4.0,r.w,r.h-8.0))
+}
+fn inline_input(s:App,key:str,initial:str,placeholder:str) -> Option<str> needs { Mac } {
+    edit_at(field_bounds(s,key,0),initial,placeholder)
+}
+fn edit_at(r:Rect,initial:str,placeholder:str) -> Option<str> needs { Mac } {
+    if r.w<=0.0 {return .None}
+    let n=Mac.inspector_input(initial,placeholder,r.x,r.y+(r.h-26.0)/2.0,r.w,26.0)
+    if n==0 {return .None}
+    .Some(take_text(n-1))
+}
+fn density_names() -> Vec<str> needs { Mac } {
+    [tr("稀疏","Sparse"),tr("普通","Normal"),tr("密集","Dense")]
+}
+fn size_list() -> Vec<u64> {[0,8,9,10,11,12,13,14,16,18,20,22,24,28,30,32,36,42,48,56,64,72]}
+fn menu_choices(s:App,key:str) -> (Vec<str>,u64,str) needs { Mac } {
+    if key.starts_with("pick.mark") {return mark_menu_choices(s,key)}
+    let c=s.now.doc.sheets[s.now.page].canvas
+    let st=selected_style(s)
+    let options:Vec<str> = []
+    let current=9999u64
+    let kind=""
+    match key {
+        "pick.skeleton"=>{
+            current=skeleton_index(c.skeleton)
+            for j in 0..18u64 {options.push(skeleton_name(j))}
+        },
+        "pick.palettePreset"=>{
+            if c.swatches.is_empty() {current=active_palette(c)}
+            for j in 0..8u64 {options.push(palette_name(j))}
+        },
+        "pick.borderPattern"|"pick.linePattern"=>{
+            if key=="pick.borderPattern" {
+                options.push(tr("无","None"));kind="border"
+                current=if st.border_width==9999 {9999}else if st.border_width==0 {0}else{st.border_pattern+1}
+            }else {
+                kind="branchPattern"
+                current=if st.line_pattern==4 || st.line_pattern==5 {st.line_pattern-1}else{st.line_pattern}
+            }
+            options.push(tr("实线","Solid"));options.push(tr("虚线","Dashed"));options.push(tr("点线","Dotted"))
+            if key=="pick.linePattern" {
+                options.push(tr("点划线","Dash-Dot"));options.push(tr("长虚线","Long Dash"))
+            }
+        },
+        "pick.border_width"|"pick.line_width"=>{
+            let border=key=="pick.border_width"
+            current=if border {st.border_width}else{st.line_width}
+            options.push(if border {tr("无","None")}else{tr("自动","Auto")})
+            if !border {kind="branchWidth"}
+            let limit=if border {6u64}else{max_branch_width()}
+            for j in 1..(limit+1) {options.push("$j pt")}
+        },
+        "pick.size"|"pick.wmSize"=>{
+            let size=if key=="pick.size" {st.size}else{c.watermark_size}
+            for n in size_list() {
+                if size==n {current=options.len()}
+                options.push(if n==0 {if key=="pick.size" {tr("自动","Auto")}else{tr("默认","Default")}}else{"$n"})
+            }
+        },
+        "pick.wmWeight"=>{options=[tr("常规","Regular"),tr("粗体","Bold")];current=if c.watermark_bold {1}else{0}},
+        "pick.density"=>{options=density_names();current=c.density},
+        "pick.edgeWidth"=>{
+            kind="canvasWidth";current=canvas_width_index(c)
+            options=[tr("默认","Default"),tr("纤细","Thin")]
+            for j in 1..(max_branch_width()+1) {options.push("$j pt")}
+        },
+        "pick.edgeStyle"=>{
+            kind="canvasRoute";current=choice_index("edgeStyle",canvas_route(c))
+            for v in style_choices("edgeStyle") {options.push(if v=="Auto" {tr("跟随结构","Use Layout")}else{inspector_value(v)})}
+        },
+        "pick.canvasEnd"=>{
+            kind="canvasEnd"
+            for v in style_choices("line_end") {if v!="Auto" {options.push(inspector_value(v))}}
+            current=choice_index("line_end",c.line_end)-1
+        },
+        _=>{
+            let name=key[5..key.len]
+            let value=match name {
+                "shape"=>{kind="shape";st.shape.clone()},"fill"=>st.fill.clone(),
+                "line"=>{kind="line";st.line.clone()},"line_end"=>{kind="end";st.line_end.clone()},
+                "structure"=>{kind="structure";st.structure.clone()},"weight"=>st.weight.clone(),
+                "scale"=>st.scale.clone(),"paper"=>c.background.clone(),_=>""
+            }
+            current=choice_index(name,value)
+            for v in style_choices(name) {options.push(if name=="structure" && v=="Auto" {tr("跟随上级","Inherit")}else{inspector_value(v)})}
+            if name=="scale" {
+                options.push(tr("转为大写","UPPERCASE"))
+                options.push(tr("转为小写","lowercase"))
+                options.push(tr("首字母大写","Title Case"))
+            }
+            if name=="fill" {
+                if hex_ok(value) {current=7}else if value=="" {current=9999}
+                options.push(tr("无","None"));options.push(tr("自定义…","Custom…"))
+            }
+        }
+    }
+    (move options,current,move kind)
+}
+fn open_choice(mut s:App,key:str,arg:u64) needs { Mac } {
+    let r=field_bounds(s,key,arg)
+    let (options,current,kind)=menu_choices(s,key)
+    if options.is_empty() || r.w==0.0 {return}
+    let n=Mac.inspector_menu(join(options,"|"),kind,current,r.x,r.y+4.0,r.w,r.h-8.0)
+    if n>0 && n<=options.len() {choose_index(mut s,key,n-1)}
+}
+fn choose_index(mut s:App,key:str,i:u64) needs { Mac } {
+    if key.starts_with("pick.mark") {mark_choose_index(mut s,key,i);return}
+    let name=key[5..key.len]
+    match name {
+        "skeleton"=>apply_canvas(mut s,"layoutPreset",i),
+        "palettePreset"|"edgeStyle"|"edgeWidth"|"canvasEnd"|"paper"=>apply_canvas(mut s,name,i),
+        "density"=>format_canvas(mut s,name,i),
+        "wmSize"|"wmWeight"=>{
+            let c=s.now.doc.sheets[s.now.page].canvas.clone()
+            if name=="wmSize" {c.watermark_size=if i==0 {18}else{size_list()[i]}}
+            else{c.watermark_bold=i==1}
+            change_canvas(mut s,move c)
+        },
+        "fill"=>if i>=6 {format_topic(mut s,if i==6 {"clearFill"}else{"customFill"},0)}else{apply_topic(mut s,name,i)},
+        "borderPattern"=>if i==0 {write_topic(mut s,"border_width","0")}else{write_topic(mut s,name,"${i-1}")},
+        "linePattern"=>if i<5 {write_topic(mut s,name,if i<3 {"$i"}else{"${i+1}"})},
+        "border_width"|"line_width"=>write_topic(mut s,name,"$i"),
+        "scale"=>if i>=3 {change_case(mut s,i-3)}else{apply_topic(mut s,"scale",i)},
+        "size"=>write_topic(mut s,name,"${size_list()[i]}"),
+        _=>apply_topic(mut s,name,i)
+    }
+}
+fn change_canvas(mut s:App,move c:Canvas) needs { Mac } {
+    if std.json.encode(c)!=std.json.encode(s.now.doc.sheets[s.now.page].canvas) {install_canvas(mut s,move c)}
+}
+fn palette_tone(mut s:App,i:u64) needs { Mac } {
+    let c=s.now.doc.sheets[s.now.page].canvas.clone()
+    c.rainbow=i==0
+    c.line_color=if i==0 {"Auto"}else{palette_color(c,i-1)}
+    change_canvas(mut s,move c)
+}
+fn watermark_action(mut s:App,key:str) needs { Mac } {
+    let c=s.now.doc.sheets[s.now.page].canvas.clone()
+    match key {
+        "wm.toggle"=>{
+            if c.watermark=="" {c.watermark=tr("草稿","Draft");c.watermark_off=false}
+            else{c.watermark_off=!c.watermark_off}
+            if !c.watermark_off {s.watermark_open=true}
+        },
+        "wm.color"=>{
+            let color=pick_paint(mut s,key,0,c.watermark_color)
+            if !paint_ok(color) {return}
+            c.watermark_color=move color
+        },
+        "wm.font"=>{
+            let face=inspector_font(s,key,c.watermark_font)
+            if !font_ok(face) {return}
+            c.watermark_font=move face
+        },
+        "wm.size"=>{
+            let .Some(n)=format_number(s,key,tr("字号","Size"),c.watermark_size,8,72) else {return}
+            c.watermark_size=if n==0 {18}else{n}
+        },
+        "wm.opacity"|"wm.angle"=>{
+            let angle=key=="wm.angle"
+            let .Some(raw)=inline_input(s,key,if angle {"${c.angle}"}else{"${c.opacity}"},if angle {"−90…90"}else{"0…100"}) else {return}
+            let text=raw.trim()
+            let n=std.num.parse_i64(text) ?? 999i64
+            if angle && n>= -90 && n<=90 {c.angle=n}
+            else if !angle && n>=0 && n<=100 {c.opacity=n.to_u64()}
+            else {alert(if angle {tr("旋转范围为 −90° 到 90°","Enter −90° to 90°.")}else{tr("不透明度范围为 0 到 100","Enter 0 to 100.")});return}
+        },
+        _=>return
+    }
+    change_canvas(mut s,move c)
+}
+// Only the release changes the document and adds a single undo step.
+fn preview_slider(s:App,mut c:Canvas) {
+    if s.drag=="slideOpacity" {c.opacity=s.slider_value.to_u64()}
+    if s.drag=="slideAngle" {c.angle=s.slider_value}
+}
+fn update_slider(mut s:App,x:f64,finish:bool) needs { Mac } {
+    let t=high(0.0,low(1.0,(x-s.slider_start)/high(1.0,s.slider_width)))
+    s.slider_value=if s.drag=="slideAngle" {(t*180.0+0.5).to_i64()-90}else{(t*100.0+0.5).to_i64()}
+    if finish {
+        let c=s.now.doc.sheets[s.now.page].canvas.clone()
+        preview_slider(s,mut c)
+        change_canvas(mut s,move c)
+    }
+}

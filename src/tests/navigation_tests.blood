@@ -1,0 +1,132 @@
+namespace limbri
+
+test "cancel search restores nested branch, selection and camera after changing sheets" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let branch=node("Branch")
+        let sub=node("Sub")
+        sub.children=[node("A"),node("B")]
+        branch.children=[move sub]
+        root.children=[move branch]
+        let s=test_app(move root)
+        s.now.doc.sheets.push(sheet("Other",node("Target")))
+        for _ in 0..2u64 {
+            select_item(mut s,1,Selection{})
+            enter_branch(mut s)
+        }
+        select_item(mut s,1,Selection{})
+        select_item(mut s,2,Selection{add:true})
+        let ids=s.now.selected.clone()
+        s.panel=1;s.layout_group=2;s.inspector_scroll=36.0;s.outline_scroll=12.0
+        s.highlight="Details"
+        s.cam.zoom(370.0,240.0,1.25)
+        let cam=s.cam
+        begin_find(mut s,true)
+        assert s.views.len()==2 && s.map.items[0].title=="Sub"
+        s.search="target"
+        begin_find(mut s,true)
+        assert s.now.page==1 && s.views.is_empty()
+        s.search=""
+        begin_find(mut s,true)
+        assert s.now.page==0 && s.views.len()==2 && s.now.selected==ids
+        s.search="target"
+        begin_find(mut s,true)
+        let old=canvas_rect(s)
+        s.w+=80.0
+        shift_camera(mut s,old)
+        keyboard(mut s,53,0)
+        assert !s.find.active && s.now.page==0 && s.views.len()==2 && s.now.selected==ids
+        assert s.cam.x==cam.x+40.0 && s.cam.y==cam.y && s.cam.z==cam.z
+        assert s.panel==1 && s.layout_group==2 && s.inspector_scroll==36.0
+        assert s.outline_scroll==12.0 && s.highlight=="Details"
+        assert !dirty(s) && s.past.is_empty()
+        exit_branch(mut s)
+        assert s.map.items[0].title=="Branch"
+        begin_find(mut s,true)
+        end_find(mut s,false)
+        assert s.now.page==1 && s.views.is_empty() && !dirty(s)
+    }
+}
+
+test "drop previews use document order across sides and ignore selected descendants" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B"),node("C"),node("D")]
+        root.children[0].branch_side=.Some("Right")
+        root.children[1].branch_side=.Some("Left")
+        root.children[1].children=[node("Nested")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        let sub=root.children[1].children[0].id.clone()
+        let c=root.children[2].id.clone()
+        let d=root.children[3].id.clone()
+        let s=test_app(move root)
+        let before=index_of(s.map,a)
+        let after=index_of(s.map,d)
+        s.now.selected=[c.clone(),move sub,move b]
+        assert !changes_order(s,before,2) && !changes_order(s,after,1)
+        assert changes_order(s,before,1) && changes_order(s,after,2) && changes_order(s,0,0)
+        s.now.selected=[a.clone(),c.clone()]
+        assert changes_order(s,after,1)
+        s.now.selected=[c.clone(),d.clone()]
+        assert !changes_order(s,0,0)
+    }
+}
+
+test "group moves keep each branch once and reject cycles and no-ops" {
+    provide { Mac } {
+        let n=node("Root")
+        let a=node("A")
+        let sub=node("sub")
+        let leaf=sub.id.clone()
+        a.children=[move sub]
+        n.children=[move a,node("B"),node("C"),node("D")]
+        let first=n.children[0].id.clone()
+        let second=n.children[1].id.clone()
+        let third=n.children[2].id.clone()
+        let group:Vec<str> = [second.clone(),first.clone(),leaf.clone()]
+        assert annotate(mut n,[leaf.clone(),second.clone()],"relation")
+        let old=std.json.encode(n)
+        assert !move_selection(mut n,group,third,1)
+        assert !move_selection(mut n,[first.clone(),second.clone()],leaf,0)
+        assert std.json.encode(n)==old
+        assert move_selection(mut n,group,third,2)
+        assert n.children.len()==4 && n.children[0].id==third
+        assert n.children[1].id==first && n.children[2].id==second
+        assert n.children[1].children[0].id==leaf
+        assert valid(document(move n))
+    }
+}
+test "very tall maps fit and zoom around the pointer" {
+    let b=Rect{x:0.0,y:0.0,w:400.0,h:900000.0}
+    let view=Rect{x:40.0,y:32.0,w:800.0,h:500.0}
+    let cam=center(b,view,true)
+    let r=cam.project(b)
+    assert cam.z>0.0 && cam.z<0.01
+    assert view.has(r.x,r.y) && view.has(r.x+r.w,r.y+r.h)
+    cam.zoom(r.x,r.y,cam.z*1.2)
+    let zoomed=cam.project(b)
+    assert norm(r.x-zoomed.x)<0.001 && norm(r.y-zoomed.y)<0.001
+    assert norm(zoomed.h-r.h*1.2)<0.001
+}
+test "reflow keeps the edited topic in place and leaves the rest of the map intact" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("a"),node("b"),node("c")]
+        let s=test_app(move root)
+        refresh(mut s,true)
+        select_item(mut s,1,Selection{})
+        let id=selected(s)
+        let old=s.cam.project(s.map.items[1].rect)
+        let before=s.now.clone()
+        let _=change(mut s.now.doc.sheets[0].root,id,.Title("a considerably longer topic"))
+        commit(mut s,move before)
+        let r=s.cam.project(s.map.items[1].rect)
+        assert r.w>old.w && norm(old.x+old.w/2.0-r.x-r.w/2.0)<0.01
+        history(mut s,false)
+        assert !dirty(s) && s.map.items[1].title=="a"
+    }
+}

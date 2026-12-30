@@ -1,0 +1,241 @@
+namespace limbri
+
+// Editing actions and inspector pickers for mark styles (relationship, boundary, summary).
+
+fn current_mark(s:App) -> Option<Mark> {
+    let page=s.now.page
+    if s.mark==0 || s.mark>s.now.doc.sheets[page].root.annotations.len() {return .None}
+    .Some(s.now.doc.sheets[page].root.annotations[s.mark-1].clone())
+}
+fn commit_mark(mut s:App,move m:Mark) needs { Mac } {
+    let page=s.now.page
+    if s.mark==0 || s.mark>s.now.doc.sheets[page].root.annotations.len() {return}
+    if m.style is .Some(st) && stroke_is_default(st) {m.style=.None}
+    let idx=s.mark-1
+    if std.json.encode(m)==std.json.encode(s.now.doc.sheets[page].root.annotations[idx]) {return}
+    let before=s.now.clone()
+    s.now.doc.sheets[page].root.annotations[idx]=move m
+    commit(mut s,move before)
+}
+fn set_mark_arrows(mut st:Stroke,start:str,end:str) {
+    if start=="None" && end=="Arrow" {st.arrows="end";st.start_arrow=.None;st.end_arrow=.None}
+    else if start=="Arrow" && end=="Arrow" {st.arrows="both";st.start_arrow=.None;st.end_arrow=.None}
+    else if start=="None" && end=="None" {st.arrows="none";st.start_arrow=.None;st.end_arrow=.None}
+    else {
+        st.arrows=if start!="None" && end!="None" {"both"}else if end!="None" {"end"}else{"none"}
+        st.start_arrow=if start=="None" {.None}else{.Some(start.clone())}
+        st.end_arrow=if end=="None" {.None}else{.Some(end.clone())}
+    }
+}
+fn sync_summary_label_style(mut m:Mark,st:Stroke,key:str) {
+    let .Some(sub)=m.summary_topic else {return}
+    let node=sub.clone()
+    match key {
+        "markFont"=>if st.label_font is .Some(f) {node.style.font=f.clone()}else{node.style.font="Auto"},
+        "markSize"|"pick.markSize"=>{
+            if st.label_size is .Some(sz) {node.style.size=sz;node.style.scale="Normal"}
+            else {node.style.size=0}
+        },
+        "markBold"=>node.style.weight=if st.label_bold is .Some(b) {if b {"Bold"}else{"Regular"}}else{"Auto"},
+        "markLabelColor"=>{
+            if st.label_color is .Some(c) {
+                node.style.ink=if hex_ok(c) {c.clone()}else if c=="Auto" {"Auto"}else{color_hex(custom_fill(c,0x19191d))}
+            }else{node.style.ink="Auto"}
+        },
+        "markDeco"=>node.style.decoration=st.label_decoration ?? 0u64,
+        _=>{}
+    }
+    m.summary_topic=.Some(move node)
+}
+fn mark_action(mut s:App,key:str,i:u64) needs { Mac } {
+    let .Some(m)=current_mark(s) else {return}
+    let st=if m.style is .Some(v) {v.clone()}else{Stroke{}}
+    let relation=m.kind=="relation"
+    let boundary=m.kind=="boundary"
+    let sync_label=false
+    match key {
+        "strokeColor"=>{
+            let options=style_choices("fill")
+            if i>=options.len() {return}
+            st.color=if i==0 {.None}else{.Some(options[i].clone())}
+        },
+        "markColor"=>{
+            let color=pick_paint(mut s,key,0,st.color ?? "Auto")
+            if !paint_ok(color) {return}
+            st.color=if color=="Auto" {.None}else{.Some(move color)}
+        },
+        "strokeDash"=>{
+            if i>2 {return}
+            if i==0 {st.dashed=false;st.pattern=.None}
+            else if i==1 {st.dashed=true;st.pattern=.None}
+            else {st.dashed=false;st.pattern=.Some(2)}
+        },
+        "strokeWidth"=>{
+            if i>1 {return}
+            st.thick=i==1
+            st.width=.None
+        },
+        "arrows"=>{
+            let options:Vec<str> = ["end","both","none"]
+            if !relation || i>=options.len() {return}
+            st.arrows=options[i].clone()
+            st.start_arrow=.None
+            st.end_arrow=.None
+        },
+        "reverse"=>{
+            if !relation {return}
+            m.members.reverse()
+            commit_mark(mut s,move m)
+            return
+        },
+        "unbend"=>{
+            if !relation || st.bend==0 {return}
+            st.bend=0
+        },
+        "markFillColor"=>{
+            if !boundary {return}
+            let color=pick_paint(mut s,key,0,st.fill ?? "Auto")
+            if !paint_ok(color) {return}
+            st.fill=if color=="Auto" {.None}else{.Some(move color)}
+        },
+        "markFont"=>{
+            let face=inspector_font(s,key,mark_label_font(m,st))
+            if !font_ok(face) {return}
+            st.label_font=if face=="Auto" {.None}else{.Some(move face)}
+            sync_label=true
+        },
+        "markSize"=>{
+            let current=mark_label_size(m,st)
+            let .Some(n)=format_number(s,key,tr("字号","Font size"),current,8,72) else {return}
+            st.label_size=if n==0 {.None}else{.Some(n)}
+            sync_label=true
+        },
+        "markBold"=>{
+            let fallback=m.summary_topic is .Some(_)
+            let next=!mark_label_bold(m,st,fallback)
+            st.label_bold=.Some(next)
+            sync_label=true
+        },
+        "markDeco"=>{
+            if i>2 {return}
+            let bit=1u64<<i
+            let cur=mark_label_decoration(m,st)
+            let next=if (cur&bit)==0 {cur|bit}else{cur&(7-bit)}
+            st.label_decoration=if next==0 {.None}else{.Some(next)}
+            sync_label=true
+        },
+        "markLabelColor"=>{
+            let color=pick_paint(mut s,key,0,mark_label_color_value(m,st))
+            if !paint_ok(color) {return}
+            st.label_color=if color=="Auto" {.None}else{.Some(move color)}
+            sync_label=true
+        },
+        "resetMark"=>{
+            m.style=.None
+            if m.summary_topic is .Some(sub) {
+                let n=sub.clone()
+                n.style=Style{}
+                m.summary_topic=.Some(move n)
+            }
+            commit_mark(mut s,move m)
+            return
+        },
+        _=>return
+    }
+    if sync_label {sync_summary_label_style(mut m,st,key)}
+    m.style=.Some(move st)
+    commit_mark(mut s,move m)
+}
+fn mark_menu_choices(s:App,key:str) -> (Vec<str>,u64,str) needs { Mac } {
+    let .Some(m)=current_mark(s) else {return ([],9999u64,"")}
+    let st=if m.style is .Some(v) {v.clone()}else{Stroke{}}
+    let options:Vec<str> = []
+    let current=9999u64
+    match key {
+        "pick.markShape"=>{
+            let vals=mark_shape_options(m.kind)
+            let active=mark_shape(m.kind,st)
+            for i in 0..vals.len() {
+                if vals[i]==active {current=i}
+                options.push(mark_shape_name(m.kind,vals[i]))
+            }
+        },
+        "pick.markWidth"=>{
+            current=if st.width is .Some(w) {w}else if st.thick {3u64}else{0u64}
+            options.push(tr("自动","Auto"))
+            for j in 1..7u64 {options.push("$j pt")}
+        },
+        "pick.markFill"=>{
+            let presets=style_choices("fill")
+            let f=st.fill ?? "Auto"
+            options.push(tr("无","None"))
+            if f=="Auto" || f=="Clear" {current=0}
+            for i in 1..presets.len() {
+                if f==presets[i] {current=i}
+                options.push(inspector_value(presets[i]))
+            }
+            options.push(tr("自定义…","Custom…"))
+            if hex_ok(f) {current=6}
+        },
+        "pick.markStartArrow"|"pick.markEndArrow"=>{
+            let active=if key=="pick.markStartArrow" {mark_start_arrow(st)}else{mark_end_arrow(st)}
+            let vals=mark_arrow_options()
+            for i in 0..vals.len() {
+                if vals[i]==active {current=i}
+                options.push(mark_arrow_name(vals[i]))
+            }
+        },
+        "pick.markSize"=>{
+            let sz=mark_label_size(m,st)
+            for n in size_list() {
+                if sz==n {current=options.len()}
+                options.push(if n==0 {tr("自动","Auto")}else{"$n"})
+            }
+        },
+        _=>{}
+    }
+    (move options,current,"")
+}
+fn mark_choose_index(mut s:App,key:str,i:u64) needs { Mac } {
+    let .Some(m)=current_mark(s) else {return}
+    let st=if m.style is .Some(v) {v.clone()}else{Stroke{}}
+    let sync_label=false
+    match key {
+        "pick.markShape"=>{
+            let vals=mark_shape_options(m.kind)
+            if i>=vals.len() {return}
+            st.shape=if i==0 {.None}else{.Some(vals[i].clone())}
+        },
+        "pick.markWidth"=>{
+            if i>6 {return}
+            if i==0 {st.width=.None;st.thick=false}
+            else {st.width=.Some(i);st.thick=i>=3}
+        },
+        "pick.markFill"=>{
+            if m.kind!="boundary" {return}
+            let presets=style_choices("fill")
+            if i==0 {st.fill=.None}
+            else if i<presets.len() {st.fill=.Some(presets[i].clone())}
+            else if i==presets.len() {mark_action(mut s,"markFillColor",0);return}
+            else {return}
+        },
+        "pick.markStartArrow"|"pick.markEndArrow"=>{
+            if m.kind!="relation" {return}
+            let vals=mark_arrow_options()
+            if i>=vals.len() {return}
+            let start=if key=="pick.markStartArrow" {vals[i].clone()}else{mark_start_arrow(st)}
+            let end=if key=="pick.markEndArrow" {vals[i].clone()}else{mark_end_arrow(st)}
+            set_mark_arrows(mut st,start,end)
+        },
+        "pick.markSize"=>{
+            let sizes=size_list()
+            if i>=sizes.len() {return}
+            st.label_size=if sizes[i]==0 {.None}else{.Some(sizes[i])}
+            sync_label=true
+        },
+        _=>return
+    }
+    if sync_label {sync_summary_label_style(mut m,st,key)}
+    m.style=.Some(move st)
+    commit_mark(mut s,move m)
+}

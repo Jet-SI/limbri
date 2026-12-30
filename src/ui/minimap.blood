@@ -1,0 +1,65 @@
+namespace limbri
+
+fn mini_visible(s:App) -> bool {
+    s.minimap && !s.focus && !s.find.active && s.editing=="" && !s.map.items.is_empty()
+}
+fn mini_rect(s:App) -> Rect {
+    let a=canvas_rect(s)
+    let compact=a.w<560.0 || a.h<540.0
+    let w=if compact {128.0f64}else{176.0f64}
+    let h=if compact {80.0f64}else{108.0f64}
+    Rect{x:a.x+a.w-16.0-w,y:a.y+a.h-68.0-h,w,h}
+}
+fn mini_camera(s:App) -> Camera {
+    let b=s.map.bounds
+    let r=mini_rect(s)
+    let z=low((r.w-24.0)/b.w,(r.h-24.0)/b.h)
+    Camera{x:r.x+r.w/2.0-(b.x+b.w/2.0)*z,y:r.y+r.h/2.0-(b.y+b.h/2.0)*z,z}
+}
+fn mini_jump(mut s:App,x:f64,y:f64) {
+    let m=mini_camera(s)
+    let a=area(s)
+    let b=s.map.bounds
+    let u=high(b.x,low(b.x+b.w,(x-m.x)/m.z))
+    let v=high(b.y,low(b.y+b.h,(y-m.y)/m.z))
+    s.cam.x=a.x+a.w/2.0-u*s.cam.z
+    s.cam.y=a.y+a.h/2.0-v*s.cam.z
+}
+fn mini_map(mut s:App) needs { Mac } {
+    if !mini_visible(s) {return}
+    let r=mini_rect(s)
+    let p=colors(s.dark)
+    Mac.plate(r.x,r.y,r.w,r.h,12.0,p.card,12.0,if s.dark {0.38}else{0.12})
+    let m=mini_camera(s)
+    let ink=map_ink(s.now.doc.sheets[s.now.page].canvas,s.dark)
+    // Bound the work even on a sheet with thousands of leaves.
+    let step=(s.map.items.len()+319)/320
+    // Draw the wires first so they never cross the face of a parent topic.
+    for wires in [true,false] {
+        let i=if wires {step}else{0u64}
+        while i<s.map.items.len() {
+            let it=s.map.items[i]
+            let dest=m.project(it.rect)
+            let color=if i==0 {p.fg}else{ink.branches[it.branch%ink.branches.len()].line}
+            if wires && it.detached {i+=step;continue}
+            if wires {
+                let from=m.project(s.map.items[it.parent].rect)
+                segment(from.x+from.w/2.0,from.y+from.h/2.0,dest.x+dest.w/2.0,dest.y+dest.h/2.0,0.75,color)
+            }else{
+                Mac.box(dest.x,dest.y,high(2.0,dest.w),high(1.5,dest.h),1.5,color,0.0)
+            }
+            i+=step
+        }
+    }
+    s.hits.push(Hit{key:"miniJump",rect:r,radius:12.0})
+    let a=area(s)
+    let b=s.cam.project(s.map.bounds)
+    if a.has(b.x,b.y) && a.has(b.x+b.w,b.y+b.h) {return}
+    let top=m.project(Rect{x:(a.x-s.cam.x)/s.cam.z,y:(a.y-s.cam.y)/s.cam.z,w:a.w/s.cam.z,h:a.h/s.cam.z})
+    let x=high(r.x+4.0,low(r.x+r.w-8.0,top.x))
+    let y=high(r.y+4.0,low(r.y+r.h-8.0,top.y))
+    let w=high(4.0,low(r.x+r.w-4.0,top.x+top.w)-x)
+    let h=high(4.0,low(r.y+r.h-4.0,top.y+top.h)-y)
+    Mac.box(x,y,w,h,4.0,p.accent|0x18000000,0.0)
+    Mac.box(x,y,w,h,4.0,p.accent,1.0)
+}

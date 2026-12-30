@@ -1,38 +1,63 @@
 namespace limbri
 
+fn update_error() needs { Mac } {
+    alert(tr("更新服务不可用，请从 GitHub Releases 下载新版 Limbri。","Updates are unavailable. Download Limbri from GitHub Releases."))
+}
+fn check_updates() needs { Mac } {
+    if !Mac.check_updates() {update_error()}
+}
+
 fn show_settings(mut s:App,tab:u64) needs { Mac } {
     if !s.settings {Mac.settings(true)}
-    s.settings=true;s.settings_tab=tab;s.hover="";s.hint=""
+    if tab==4 && (!s.settings || s.settings_tab!=4) {s.release_open=0}
+    s.settings=true;s.settings_tab=tab;clear_hover(mut s)
+}
+
+// A matte window, grouped controls and a separate navigation surface.
+fn settings_ink(dark:bool) -> Ink {
+    let p=colors(dark)
+    if dark {
+        p.side=0x202124;p.bg=0x26272a;p.card=0x313236;p.control=0x404146
+        p.active=0x494a50;p.selected=0x404247;p.dim=0xb2b3ba
+    }else{
+        p.side=0xecedf0;p.bg=0xf7f7f8;p.card=0xffffff;p.control=0xecedf0
+        p.selected=0xdedfe4;p.active=0xffffff;p.dim=0x696b73
+    }
+    move p
+}
+
+fn settings_frame(mut s:App,p:Ink) needs { Mac } {
+    Mac.box(0.0,0.0,720.0,536.0,0.0,p.bg,0.0)
+    Mac.box(0.0,0.0,176.0,536.0,0.0,p.side,0.0)
+    let titles:Vec<str> = [tr("常规","General"),tr("编辑器","Editor"),tr("快捷键","Shortcuts"),tr("AI 助手","AI Assistant"),tr("更新日志","Release Notes"),tr("关于","About")]
+    let icons:Vec<str> = ["gearshape","square.and.pencil","keyboard","sparkles","clock.arrow.circlepath","info.circle"]
+    for i in 0..titles.len() {
+        let y=56.0+i.to_f64()*36.0+if i>=4 {20.0}else{0.0}
+        let r=Rect{x:12.0,y,w:152.0,h:32.0}
+        let active=s.settings_tab==i
+        if active {solid(r,8.0,p.selected)}
+        else if s.hover=="tab:$i" {solid(r,8.0,blend(p.side,p.fg,6))}
+        Mac.image("symbol:${icons[i]}",22.0,y+6.0,20.0,20.0,if active {p.accent}else{p.dim},false)
+        Mac.text(titles[i],52.0,y,108.0,32.0,13.0,p.fg,active,false)
+        s.hits.push(Hit{key:"tab",rect:r,arg:i,radius:8.0})
+    }
+    Mac.text(titles[s.settings_tab],208.0,22.0,464.0,28.0,17.0,p.fg,true,false)
 }
 
 fn settings_view(mut s:App) needs { Mac } {
-    let p=colors(s.dark)
-    Mac.box(0.0,0.0,640.0,480.0,0.0,p.bg,0.0)
-    Mac.box(0.0,0.0,168.0,480.0,0.0,p.side,0.0)
-    let titles:Vec<str> = [tr("常规","General"),tr("编辑器","Editor"),tr("快捷键","Shortcuts"),"AI"]
-    let icons:Vec<str> = ["sidebar","palette","list","diagram-flow-horizontal"]
-    for i in 0..4u64 {
-        let y=52.0+i.to_f64()*36.0
-        let r=Rect{x:12.0,y,w:144.0,h:32.0}
-        let active=s.settings_tab==i
-        let hovered=s.hover=="tab:$i"
-        if active {solid(r,8.0,p.selected)}
-        else if hovered {solid(r,8.0,p.control)}
-        let ink=if active || hovered {p.fg}else{p.dim}
-        Mac.image("icons/kubai/${icons[i]}.svg",24.0,y+8.0,16.0,16.0,ink,false)
-        Mac.text(titles[i],48.0,y,100.0,32.0,13.0,ink,active,false)
-        s.hits.push(Hit{key:"tab",rect:r,arg:i,radius:8.0})
-    }
-    Mac.text(titles[s.settings_tab],192.0,20.0,300.0,28.0,16.0,p.fg,true,false)
+    let p=settings_ink(s.dark)
+    settings_frame(mut s,p)
     match s.settings_tab {
         0=>pref_general_tab(mut s,p),
         1=>pref_editor_tab(mut s,p),
         2=>pref_shortcuts_tab(s,p),
-        _=>pref_ai_tab(mut s,p)
+        3=>pref_ai_tab(mut s,p),
+        4=>pref_releases_tab(mut s,p),
+        _=>pref_about_tab(mut s,p,Mac.update_state(),take_text(Mac.app_version())!="",take_text(Mac.public_version()))
     }
     if tip_ready(s) {
-        let w=low(632.0,Mac.measure(s.hint,12.0,false)+20.0)
-        let rect=Rect{x:low(636.0-w,high(4.0,s.px-w/2.0)),y:if s.py>80.0 {s.py-36.0}else{s.py+24.0},w,h:24.0}
+        let w=low(712.0,Mac.measure(s.hint,12.0,false)+20.0)
+        let rect=Rect{x:low(716.0-w,high(4.0,s.px-w/2.0)),y:if s.py>80.0 {s.py-36.0}else{s.py+24.0},w,h:24.0}
         solid(rect,8.0,p.fg);label(rect,s.hint,12.0,p.bg,false)
     }
 }
@@ -47,7 +72,14 @@ fn settings_event(mut s:App,e:Input) needs { Mac } {
         s.px=e.x;s.py=e.y
         if hit_test(s,e.x,e.y) is .Some(hit) {
             match hit.key {
-                "tab"=>{s.settings_tab=hit.arg;s.hover="";s.hint=""},
+                "checkUpdates"=>check_updates(),
+                "automaticChecks"=>if !Mac.set_automatic_checks(!Mac.automatic_checks()) {update_error()},
+                "tab"=>show_settings(mut s,hit.arg),
+                "release"=>{s.release_open=if s.release_open==hit.arg {release_versions().len()}else{hit.arg};clear_hover(mut s)},
+                "releasePage"=>Mac.window(4,"https://github.com/Jet-SI/limbri/releases"),
+                "previousPage"=>Mac.window(4,"https://github.com/Jet-SI/limbri/releases/tag/v${release_versions()[1]}"),
+                "guidePage"=>Mac.window(4,"https://github.com/Jet-SI/limbri/blob/main/docs/guide.md"),
+                "projectPage"=>Mac.window(4,"https://github.com/Jet-SI/limbri"),
                 "language"=>{
                     let preference=match hit.arg {1=>"zh-Hans",2=>"en",_=>""}
                     if preference!=s.prefs.language {set_language(mut s,preference)}

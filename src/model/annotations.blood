@@ -37,7 +37,8 @@ fn mark_bounds(l:Layout,m:Mark) -> Option<Rect> {
 fn handle(mut s:App,key:str,i:u64,x:f64,y:f64) needs { Mac } {
     let p=colors(s.dark)
     let r=Rect{x:x-5.0,y:y-5.0,w:10.0,h:10.0}
-    solid(r,5.0,p.accent)
+    if key=="bend" {solid(r,5.0,p.accent)}
+    else {Mac.box(r.x-1.0,r.y-1.0,12.0,12.0,6.0,p.accent,1.0)}
     s.hits.push(Hit{key:key.clone(),rect:r.grow(4.0),arg:i})
 }
 fn replace_member(mut root:Node,i:u64,id:str,first:bool) -> bool {
@@ -60,6 +61,17 @@ fn replace_member(mut root:Node,i:u64,id:str,first:bool) -> bool {
     root.annotations[i].members=move members
     true
 }
+// Vertically stacked topics have no safe path over the upper topic.
+// Put the automatic control point between their facing edges instead.
+fn automatic_bend(a:Rect,b:Rect) -> f64 {
+    let x=a.x+a.w/2.0
+    let u=b.x+b.w/2.0
+    if norm(x-u)<(a.w+b.w)/2.0+8.0 {
+        if a.y+a.h<=b.y {return (a.h-b.h)/4.0}
+        if b.y+b.h<=a.y {return (b.h-a.h)/4.0}
+    }
+    low(-64.0, -norm((a.y+a.h/2.0)-(b.y+b.h/2.0))/2.0-high(a.h,b.h)/2.0-28.0)
+}
 fn drag_mark(mut s:App,e:Input) needs { Mac } {
     if s.mark==0 || e.kind!=4 {return}
     let i=s.mark-1
@@ -68,7 +80,10 @@ fn drag_mark(mut s:App,e:Input) needs { Mac } {
     if s.drag=="bend" {
         if norm(e.y-s.start_y)<2.0 {return}
         let st=if s.now.doc.sheets[page].root.annotations[i].style is .Some(v) {v.clone()}else{Stroke{}}
-        let base=if st.bend==0 {-64.0f64}else{st.bend.to_f64()}
+        let members=s.now.doc.sheets[page].root.annotations[i].members
+        let a=index_of(s.map,members[0]);let b=index_of(s.map,members[1])
+        if a>=s.map.items.len() || b>=s.map.items.len() {return}
+        let base=if st.bend==0 {automatic_bend(s.map.items[a].rect,s.map.items[b].rect)}else{st.bend.to_f64()}
         st.bend=high(-2048.0,low(2048.0,base+(e.y-s.start_y)/s.cam.z/0.75)).to_i16()
         s.now.doc.sheets[page].root.annotations[i].style=.Some(move st)
     }else{

@@ -1,0 +1,81 @@
+namespace limbri
+
+// Documents use #RRGGBB, with optional trailing alpha for translucent paint.
+// The drawing API already uses 0x00RRGGBB for opaque RGB, so exchange the
+// endpoints of the alpha byte when packing and unpacking drawing colours.
+fn color_code(s:str) -> Option<u32> {
+    if (s.len!=7 && s.len!=9) || !s.starts_with("#") {return .None}
+    let value=0u32
+    for i in 1..s.len {
+        let b=s.byte(i).to_u32()
+        let nibble=if b>=48 && b<=57 {b-48}else if b>=65 && b<=70 {b-55}else if b>=97 && b<=102 {b-87}else{return .None}
+        value=(value<<4)|nibble
+    }
+    if s.len==7 {return .Some(value)}
+    let a=value&255
+    let packed=if a==0 {255u32}else if a==255 {0u32}else{a}
+    .Some((value>>8)|(packed<<24))
+}
+fn hex_ok(s:str) -> bool {color_code(s) is .Some(_)}
+fn opaque_hex(s:str) -> bool {s.len==7 && hex_ok(s)}
+fn paint_ok(s:str) -> bool {s=="Auto" || hex_ok(s)}
+fn paint_alpha(c:u32) -> u32 {
+    let a=c>>24
+    if a==0 {255}else if a==255 {0}else{a}
+}
+fn color_hex(c:u32) -> str {
+    let out="#"
+    let h="0123456789ABCDEF"
+    for i in 0..6u64 {
+        let pos=((c>>((5-i)*4).to_u32())&15).to_u64()
+        out.push(h[pos..pos+1])
+    }
+    let alpha=paint_alpha(c)
+    if alpha!=255 {
+        let a=(alpha>>4).to_u64()
+        let b=(alpha&15).to_u64()
+        out.push(h[a..a+1]);out.push(h[b..b+1])
+    }
+    move out
+}
+fn readable(c:u32) -> u32 {
+    if ((c>>16)&255)*299+((c>>8)&255)*587+(c&255)*114>148000 {0x19191d}else{0xffffff}
+}
+fn font_ok(font:str) -> bool {
+    if font.trim()=="" || font.len>192 {return false}
+    for ch in font.chars() {if ch<32 || (ch>=127 && ch<=159) {return false}}
+    true
+}
+fn valid_end(end:str) -> bool {end=="None" || end=="Dot" || end=="Arrow" || end=="Square" || end=="Diamond" || end=="Tee"}
+fn valid_route(route:str) -> bool {
+    route=="Curve" || route=="Elbow" || route=="Straight" || route=="RoundElbow" || route=="Angled"
+}
+// Pattern 3 is the native fixed-length dash for annotations, never a branch preset.
+fn valid_branch_pattern(pattern:u64) -> bool {pattern<=2 || pattern==4 || pattern==5}
+fn max_branch_width() -> u64 {12}
+fn valid_style(st:Style) -> bool {
+    shape_id(st.shape)!=9999 && (fill_ok(st.fill) || st.fill=="Clear" || hex_ok(st.fill)) &&
+    (st.width==0 || (st.width>=72 && st.width<=960)) &&
+    (st.size==0 || (st.size>=8 && st.size<=72)) && st.decoration<=7 && st.border_pattern<=2 && valid_branch_pattern(st.line_pattern) &&
+    (st.align=="Left" || st.align=="Right" || st.align=="Center") &&
+    paint_ok(st.ink) && font_ok(st.font) && paint_ok(st.border) && st.border_width<=6 &&
+    (st.structure=="Auto" || st.structure=="Horizontal" || st.structure=="Vertical" || st.structure=="Up") &&
+    (st.line=="Auto" || valid_route(st.line)) &&
+    st.line_width<=max_branch_width() && paint_ok(st.line_color) && (st.line_end=="Auto" || valid_end(st.line_end))
+}
+fn valid_paint(c:Canvas) -> bool {
+    if c.line!="" && (!valid_route(c.line) || c.straight || c.line=="Straight") {return false}
+    if c.line_width is .Some(w) && (w<1 || w>max_branch_width() || c.thin) {return false}
+    if !font_ok(c.font) || !font_ok(c.cjk_font) || !paint_ok(c.ink) || !paint_ok(c.line_color) || !valid_end(c.line_end) {return false}
+    if !font_ok(c.watermark_font) || (c.watermark_color!="Auto" && !opaque_hex(c.watermark_color)) || c.watermark_size<8 || c.watermark_size>72 {return false}
+    if c.watermark.len>192 || c.opacity>100 || c.angle< -90 || c.angle>90 || c.density>2 {return false}
+    if !c.swatches.is_empty() && c.swatches.len()!=6 {return false}
+    for color in c.swatches {if !opaque_hex(color) {return false}}
+    true
+}
+fn resolve_face(st:Style,font:str) -> str {
+    if st.font!="Auto" {st.font.clone()}else if font!="Auto" {font.clone()}else{""}
+}
+fn type_flags(st:Style) -> u64 {
+    (weight_code(st.weight)<<8) | st.decoration | if st.align=="Left" {8u64}else if st.align=="Right" {16u64}else{0u64}
+}

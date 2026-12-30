@@ -4,16 +4,17 @@ namespace limbri
 struct Position { doc:str,sheet:str,topic:str,x:f64,y:f64,z:f64 }
 fn store_position(mut s:App) needs { Mac } {
     if s.home || s.path=="" {return}
-    let a=area(s)
-    let pos=Position{doc:s.now.doc.id.clone(),sheet:s.now.doc.sheets[s.now.page].id.clone(),topic:selected(s),
-        x:s.cam.x-a.x-a.w/2.0,y:s.cam.y-a.y-a.h/2.0,z:s.cam.z}
+    let cam=if s.views.is_empty() {relative_camera(s)}else{s.views[0].previous}
+    let topic=if s.views.is_empty() {selected(s)}else{s.views[0].id.clone()}
+    let pos=Position{doc:s.now.doc.id.clone(),sheet:s.now.doc.sheets[s.now.page].id.clone(),topic:move topic,
+        x:cam.x,y:cam.y,z:cam.z}
     s.prefs.positions.insert(s.path.clone(),move pos)
     prefs(mut s)
 }
 fn resume_position(mut s:App) needs { Mac } {
     if s.path=="" {return}
     let pos=s.prefs.positions.get(s.path) ?? return
-    if pos.doc!=s.now.doc.id || pos.z<0.05 || pos.z>2.0 || norm(pos.x)>1000000.0 || norm(pos.y)>1000000.0 {return}
+    if pos.doc!=s.now.doc.id || pos.z<0.000001 || pos.z>2.0 || norm(pos.x)>1000000.0 || norm(pos.y)>1000000.0 {return}
     for j in 0..s.now.doc.sheets.len() {
         if s.now.doc.sheets[j].id!=pos.sheet {continue}
         s.now.page=j;reset_selection(mut s);refresh(mut s,true)

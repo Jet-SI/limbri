@@ -1,0 +1,61 @@
+namespace limbri
+
+// View history is deliberately separate from edits, recovery and file data.
+struct BranchView {
+    sheet:str,id:str,previous:Camera,scroll:f64
+}
+fn relative_camera(s:App) -> Camera {
+    let a=area(s)
+    Camera{x:s.cam.x-a.x-a.w/2.0,y:s.cam.y-a.y-a.h/2.0,z:s.cam.z}
+}
+fn restore_camera(mut s:App,cam:Camera) {
+    let a=area(s)
+    s.cam=Camera{x:cam.x+a.x+a.w/2.0,y:cam.y+a.y+a.h/2.0,z:cam.z}
+}
+fn branch_layout(sh:Sheet,n:Node) -> Layout needs { Mac } {
+    let local=Sheet{id:sh.id.clone(),title:sh.title.clone(),root:copy_branch(sh.root,n),canvas:sh.canvas.clone()}
+    local.root.tag_colors=sh.root.tag_colors.clone()
+    layout(local)
+}
+fn rebuild_view(mut s:App) needs { Mac } {
+    let sh=s.now.doc.sheets[s.now.page]
+    while !s.views.is_empty() {
+        let v=s.views[s.views.len()-1]
+        if v.sheet==sh.id && lookup(sh.root,v.id) is .Some(n) {
+            let local=branch_layout(sh,n)
+            // Undo, deletion or a jump can move selection outside the branch.
+            let inside=for id in s.now.selected {
+                if index_of(local,id)==local.items.len() {break false}
+            }else{true}
+            if inside {s.map=move local;return}
+        }
+        let _=s.views.try_pop()
+    }
+    s.map=layout(sh)
+}
+fn enter_branch(mut s:App) needs { Mac } {
+    if s.now.selected.len()!=1 || s.editing!="" || s.map.items.is_empty() {return}
+    let i=index_of(s.map,selected(s))
+    if i==0 || i>=s.map.items.len() || !s.map.items[i].has_child {return}
+    let v=BranchView{sheet:s.now.doc.sheets[s.now.page].id.clone(),id:selected(s),previous:relative_camera(s),scroll:s.outline_scroll}
+    s.views.push(move v)
+    s.outline_scroll=0.0;s.mark=0;s.drag="";s.panel=0;s.inspector_scroll=0.0
+    refresh(mut s,true)
+}
+fn exit_branch(mut s:App) needs { Mac } {
+    let .Some(v)=s.views.try_pop() else {return}
+    s.now.selected=[v.id.clone()];s.outline_scroll=v.scroll
+    s.mark=0;s.drag="";s.panel=0;s.inspector_scroll=0.0;s.connecting=false
+    refresh(mut s,true)
+    restore_camera(mut s,v.previous)
+    select_item(mut s,index_of(s.map,v.id),Selection{reveal:true})
+}
+// Preserve a visible selection during reflow. A newly created topic can use
+// its parent as an anchor before the native text editor opens.
+fn anchor(mut s:App,id:str,parent:str,old:Rect) {
+    let i=index_of(s.map,id)
+    if i>=s.map.items.len() || s.map.items[s.map.items[i].parent].id!=parent {return}
+    let r=s.cam.project(s.map.items[i].rect)
+    s.cam.x+=old.x-r.x+(old.w-r.w)/2.0
+    s.cam.y+=old.y-r.y+(old.h-r.h)/2.0
+}

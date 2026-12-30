@@ -1,0 +1,424 @@
+namespace limbri
+
+@derive(Copy)
+struct BlBox {
+    min_x:f64=0.0, max_x:f64=0.0, min_y:f64=0.0, max_y:f64=0.0,
+    dx:f64=0.0, dy:f64=0.0, grow_v:bool=false
+}
+
+@derive(Copy)
+struct BlEntry {
+    idx:u64, ordinal:u64, height:f64
+}
+
+fn bl_entry_less(a:BlEntry,b:BlEntry,by_height:bool) -> bool {
+    if by_height {
+        if a.height!=b.height {return a.height>b.height}
+    }
+    a.ordinal<b.ordinal
+}
+
+fn bl_sift_down(mut items:Vec<BlEntry>,start_root:u64,end:u64,by_height:bool) {
+    let root=start_root
+    while true {
+        let left=root*2+1
+        if left>=end {return}
+        let swap=root
+        if bl_entry_less(items[swap],items[left],by_height) {swap=left}
+        let right=left+1
+        if right<end && bl_entry_less(items[swap],items[right],by_height) {swap=right}
+        if swap==root {return}
+        let tmp=items[root]
+        items[root]=items[swap]
+        items[swap]=tmp
+        root=swap
+    }
+}
+
+fn bl_sort_entries(mut items:Vec<BlEntry>,by_height:bool) {
+    let n=items.len()
+    if n<2 {return}
+    let start=n/2
+    while start>0 {
+        start-=1
+        bl_sift_down(mut items,start,n,by_height)
+    }
+    let end=n
+    while end>1 {
+        end-=1
+        let tmp=items[end]
+        items[end]=items[0]
+        items[0]=tmp
+        bl_sift_down(mut items,0,end,by_height)
+    }
+}
+
+fn bl_equal_width(mut l:Layout) -> bool {
+    let changed=false
+    let total=l.items.len()
+    for p in 0..total {
+        let count=l.items[p].children.len()
+        if count<2 {continue}
+        let max_w=0.0f64
+        for j in 0..count {
+            let k=l.items[p].children[j]
+            if l.items[k].style.width==0 {
+                max_w=high(max_w,l.items[k].rect.w)
+            }
+        }
+        if max_w<=0.0 {continue}
+        for j in 0..count {
+            let k=l.items[p].children[j]
+            if l.items[k].style.width==0 && l.items[k].rect.w<max_w {
+                l.items[k].rect.w=max_w
+                changed=true
+            }
+        }
+    }
+    changed
+}
+
+fn bl_recompute_breadth(mut l:Layout,i:u64) {
+    let total=0.0f64
+    let count=l.items[i].children.len()
+    for j in 0..count {
+        let k=l.items[i].children[j]
+        bl_recompute_breadth(mut l,k)
+        if total>0.0 {total+=l.gap}
+        total+=l.items[k].breadth
+    }
+    let r=l.items[i].rect
+    l.items[i].breadth=high(total,if l.vertical {r.w}else{r.h})
+}
+
+fn bl_relayout_uniform(mut l:Layout,sk:str) {
+    let count=l.items[0].children.len()
+    if count==0 {return}
+    for j in 0..count {
+        let k=l.items[0].children[j]
+        bl_recompute_breadth(mut l,k)
+    }
+    let r=l.items[0].rect
+    let timeline=sk.starts_with("Timeline")
+    if timeline {
+        let spine_vertical=!l.vertical
+        let offset=if spine_vertical {r.h/2.0}else{r.w/2.0}
+        for j in 0..count {
+            let k=l.items[0].children[j]
+            let b=l.items[k].breadth
+            let half=if spine_vertical {l.items[k].rect.w/2.0}else{l.items[k].rect.h/2.0}
+            arrange(mut l,k,-half*l.items[k].side,offset+52.0+b/2.0)
+            offset+=b+52.0
+        }
+        return
+    }
+    let offset=if l.vertical {r.h/2.0}else{r.w/2.0}
+    for pass in 0..2u64 {
+        let side=if pass==0 {-1.0f64}else{1.0f64}
+        let group:Vec<u64> = []
+        let total=0.0f64
+        for j in 0..count {
+            let k=l.items[0].children[j]
+            if (l.items[k].side<0.0)!=(pass==0) {continue}
+            group.push(k)
+            total+=l.items[k].breadth+l.gap
+        }
+        let start= -(total-l.gap)/2.0
+        for g in 0..group.len() {
+            let k=group[g]
+            let b=l.items[k].breadth
+            arrange(mut l,k,side*(offset+68.0),start+b/2.0)
+            start+=b+l.gap
+        }
+    }
+}
+
+fn bl_local_group(it:Item) -> bool {
+    !it.children.is_empty() && (it.style.structure=="Vertical" || it.style.structure=="Up" ||
+        (it.children.len()>1 && (it.style.reverse_children ?? false)))
+}
+fn bl_has_local(l:Layout) -> bool {
+    for i in 1..l.items.len() {
+        if bl_local_group(l.items[i]) {
+            return true
+        }
+    }
+    false
+}
+
+fn bl_resolve_axes(mut l:Layout,mut boxes:Vec<BlBox>,u:u64,parent_grow_v:bool,hside:f64) {
+    let st=l.items[u].style.structure
+    let grow_v=if st=="Vertical" || st=="Up" {true}else if st=="Horizontal" {false}else{parent_grow_v}
+    let up=st=="Up" || (st=="Auto" && parent_grow_v && l.items[u].side<0.0)
+    boxes[u].grow_v=grow_v
+    let count=l.items[u].children.len()
+    // Only the visual child list changes. Ordinals and document order stay
+    // stable for drag, undo and export, including a second pass for balance.
+    if count>1 {
+        let first=l.items[u].children[0]
+        let last=l.items[u].children[count-1]
+        if (l.items[u].style.reverse_children ?? false)!=(l.items[first].ordinal>l.items[last].ordinal) {
+            l.items[u].children.reverse()
+        }
+    }
+    for j in 0..count {
+        let k=l.items[u].children[j]
+        l.items[k].vertical=grow_v
+        l.items[k].side=if up {-1.0f64}else if grow_v {1.0f64}else{hside}
+        bl_resolve_axes(mut l,mut boxes,k,grow_v,hside)
+    }
+}
+
+fn bl_measure_box(mut l:Layout,mut boxes:Vec<BlBox>,u:u64,hside:f64) {
+    let count=l.items[u].children.len()
+    for j in 0..count {
+        let k=l.items[u].children[j]
+        bl_measure_box(mut l,mut boxes,k,hside)
+    }
+    let hw=l.items[u].rect.w/2.0
+    let hh=l.items[u].rect.h/2.0
+    let min_x= -hw
+    let max_x=hw
+    let min_y= -hh
+    let max_y=hh
+    if count>0 {
+        if boxes[u].grow_v {
+            let total_w=0.0f64
+            for j in 0..count {
+                let k=l.items[u].children[j]
+                total_w+=(boxes[k].max_x-boxes[k].min_x)+l.gap
+            }
+            let cur_x= -(total_w-l.gap)/2.0
+            for j in 0..count {
+                let k=l.items[u].children[j]
+                let sub_w=boxes[k].max_x-boxes[k].min_x
+                let dx=cur_x-boxes[k].min_x
+                let dy=if l.items[k].side<0.0 {-hh-48.0-boxes[k].max_y}else{hh+48.0-boxes[k].min_y}
+                boxes[k].dx=dx
+                boxes[k].dy=dy
+                min_x=low(min_x,dx+boxes[k].min_x)
+                max_x=high(max_x,dx+boxes[k].max_x)
+                min_y=low(min_y,dy+boxes[k].min_y)
+                max_y=high(max_y,dy+boxes[k].max_y)
+                cur_x+=sub_w+l.gap
+            }
+        }else{
+            let total_h=0.0f64
+            for j in 0..count {
+                let k=l.items[u].children[j]
+                total_h+=(boxes[k].max_y-boxes[k].min_y)+l.gap
+            }
+            let cur_y= -(total_h-l.gap)/2.0
+            for j in 0..count {
+                let k=l.items[u].children[j]
+                let sub_h=boxes[k].max_y-boxes[k].min_y
+                let dx=if hside>0.0 {hw+48.0-boxes[k].min_x}else{-hw-48.0-boxes[k].max_x}
+                let dy=cur_y-boxes[k].min_y
+                boxes[k].dx=dx
+                boxes[k].dy=dy
+                min_x=low(min_x,dx+boxes[k].min_x)
+                max_x=high(max_x,dx+boxes[k].max_x)
+                min_y=low(min_y,dy+boxes[k].min_y)
+                max_y=high(max_y,dy+boxes[k].max_y)
+                cur_y+=sub_h+l.gap
+            }
+        }
+    }
+    boxes[u].min_x=min_x
+    boxes[u].max_x=max_x
+    boxes[u].min_y=min_y
+    boxes[u].max_y=max_y
+    l.items[u].breadth=if l.items[u].vertical {max_x-min_x}else{max_y-min_y}
+}
+
+fn bl_place_box(mut l:Layout,boxes:Vec<BlBox>,u:u64,cx:f64,cy:f64) {
+    let r=l.items[u].rect
+    l.items[u].rect.x=cx-r.w/2.0
+    l.items[u].rect.y=cy-r.h/2.0
+    let count=l.items[u].children.len()
+    for j in 0..count {
+        let k=l.items[u].children[j]
+        bl_place_box(mut l,boxes,k,cx+boxes[k].dx,cy+boxes[k].dy)
+    }
+}
+
+fn bl_balance_root(mut l:Layout,boxes:Vec<BlBox>,clockwise:bool) {
+    let count=l.items[0].children.len()
+    if count<2 {return}
+    let entries:Vec<BlEntry> = []
+    for j in 0..count {
+        let k=l.items[0].children[j]
+        entries.push(BlEntry{idx:k,ordinal:l.items[k].ordinal,height:boxes[k].max_y-boxes[k].min_y})
+    }
+    bl_sort_entries(mut entries,true)
+    let left_h=0.0f64
+    let right_h=0.0f64
+    let left_list:Vec<BlEntry> = []
+    let right_list:Vec<BlEntry> = []
+    for i in 0..entries.len() {
+        let e=entries[i]
+        let to_left=if clockwise {left_h<right_h}else{left_h<=right_h}
+        if to_left {
+            if !left_list.is_empty() {left_h+=l.gap}
+            left_h+=e.height
+            left_list.push(e)
+        }else{
+            if !right_list.is_empty() {right_h+=l.gap}
+            right_h+=e.height
+            right_list.push(e)
+        }
+    }
+    bl_sort_entries(mut left_list,false)
+    bl_sort_entries(mut right_list,false)
+    l.items[0].children.clear()
+    for i in 0..left_list.len() {
+        let k=left_list[i].idx
+        l.items[k].side= -1.0
+        l.items[k].vertical=false
+        l.items[0].children.push(k)
+    }
+    for i in 0..right_list.len() {
+        let k=right_list[i].idx
+        l.items[k].side=1.0
+        l.items[k].vertical=false
+        l.items[0].children.push(k)
+    }
+}
+
+fn arrange_branches(mut l:Layout,c:Canvas) {
+    if l.items.is_empty() {return}
+    let sk=c.skeleton
+    let supports_local=sk.starts_with("MindMap") || sk.starts_with("Logic")
+    let do_balance=c.balance && sk.starts_with("MindMap") && l.items[0].children.len()>=2
+    let has_local=supports_local && bl_has_local(l)
+    let width_changed=if c.equal_width {bl_equal_width(mut l)}else{false}
+    if !width_changed && !do_balance && !has_local {return}
+    if !supports_local {
+        bl_relayout_uniform(mut l,sk)
+        return
+    }
+    let n=l.items.len()
+    let boxes:Vec<BlBox> = []
+    for _i in 0..n {boxes.push(BlBox{})}
+    let root_kids=l.items[0].children.len()
+    for j in 0..root_kids {
+        let k=l.items[0].children[j]
+        let hside=if l.items[k].side<0.0 {-1.0f64}else{1.0f64}
+        l.items[k].vertical=false
+        l.items[k].side=hside
+        bl_resolve_axes(mut l,mut boxes,k,false,hside)
+        bl_measure_box(mut l,mut boxes,k,hside)
+    }
+    if do_balance {
+        bl_balance_root(mut l,boxes,sk=="MindMapClockwise")
+        for j in 0..l.items[0].children.len() {
+            let k=l.items[0].children[j]
+            let hside=if l.items[k].side<0.0 {-1.0f64}else{1.0f64}
+            l.items[k].vertical=false
+            l.items[k].side=hside
+            bl_resolve_axes(mut l,mut boxes,k,false,hside)
+            bl_measure_box(mut l,mut boxes,k,hside)
+        }
+    }
+    let root_hw=l.items[0].rect.w/2.0
+    for pass in 0..2u64 {
+        let side=if pass==0 {-1.0f64}else{1.0f64}
+        let group:Vec<u64> = []
+        let total_h=0.0f64
+        for j in 0..l.items[0].children.len() {
+            let k=l.items[0].children[j]
+            if (l.items[k].side<0.0)!=(pass==0) {continue}
+            group.push(k)
+            total_h+=(boxes[k].max_y-boxes[k].min_y)+l.gap
+        }
+        if group.is_empty() {continue}
+        let cur_y= -(total_h-l.gap)/2.0
+        for g in 0..group.len() {
+            let k=group[g]
+            let sub_h=boxes[k].max_y-boxes[k].min_y
+            let cx=if side>0.0 {root_hw+68.0-boxes[k].min_x}else{-root_hw-68.0-boxes[k].max_x}
+            let cy=cur_y-boxes[k].min_y
+            bl_place_box(mut l,boxes,k,cx,cy)
+            cur_y+=sub_h+l.gap
+        }
+    }
+}
+
+fn bl_equal_width_subtree(mut l:Layout,u:u64) -> bool {
+    let changed=false
+    let count=l.items[u].children.len()
+    if count>=2 {
+        let max_w=0.0f64
+        for j in 0..count {
+            let k=l.items[u].children[j]
+            if l.items[k].style.width==0 {max_w=high(max_w,l.items[k].rect.w)}
+        }
+        if max_w>0.0 {
+            for j in 0..count {
+                let k=l.items[u].children[j]
+                if l.items[k].style.width==0 && l.items[k].rect.w<max_w {
+                    l.items[k].rect.w=max_w
+                    changed=true
+                }
+            }
+        }
+    }
+    for j in 0..count {
+        if bl_equal_width_subtree(mut l,l.items[u].children[j]) {changed=true}
+    }
+    changed
+}
+
+fn bl_subtree_has_local(l:Layout,u:u64) -> bool {
+    if bl_local_group(l.items[u]) {return true}
+    for j in 0..l.items[u].children.len() {
+        if bl_subtree_has_local(l,l.items[u].children[j]) {return true}
+    }
+    false
+}
+
+fn arrange_floating_subtree(mut l:Layout,root_idx:u64,c:Canvas,cx:f64,cy:f64) {
+    let sk=c.skeleton
+    let supports_local=sk.starts_with("MindMap") || sk.starts_with("Logic")
+    let width_changed=if c.equal_width {bl_equal_width_subtree(mut l,root_idx)}else{false}
+    let has_local=supports_local && bl_subtree_has_local(l,root_idx)
+    if !width_changed && !has_local {return}
+    if !supports_local {
+        let saved_v=l.vertical
+        l.vertical=l.items[root_idx].vertical
+        bl_recompute_breadth(mut l,root_idx)
+        let r=l.items[root_idx].rect
+        let side=l.items[root_idx].side
+        let axis=if l.vertical {cy-r.h/2.0*side}else{cx-r.w/2.0*side}
+        let cross=if l.vertical {cx}else{cy}
+        arrange(mut l,root_idx,axis,cross)
+        l.vertical=saved_v
+        return
+    }
+    let n=l.items.len()
+    let boxes:Vec<BlBox> = []
+    for _i in 0..n {boxes.push(BlBox{})}
+    let hside=if l.items[root_idx].side<0.0 {-1.0f64}else{1.0f64}
+    l.items[root_idx].vertical=false
+    l.items[root_idx].side=hside
+    bl_resolve_axes(mut l,mut boxes,root_idx,false,hside)
+    bl_measure_box(mut l,mut boxes,root_idx,hside)
+    bl_place_box(mut l,boxes,root_idx,cx,cy)
+}
+
+// Summaries are measured after ordinary and floating topics. Keep the
+// entire subtree on the outside of its brace, even for upward growth.
+fn arrange_summary_branches(mut l:Layout,first:u64,c:Canvas) {
+    let boxes:Vec<BlBox> = []
+    for i in first..l.items.len() {
+        if l.items[i].parent!=i || !bl_subtree_has_local(l,i) {continue}
+        if boxes.is_empty() {for _ in 0..l.items.len() {boxes.push(BlBox{})}}
+        if c.equal_width {let _=bl_equal_width_subtree(mut l,i)}
+        let r=l.items[i].rect
+        let side=l.items[i].side
+        bl_resolve_axes(mut l,mut boxes,i,false,side)
+        bl_measure_box(mut l,mut boxes,i,side)
+        let x=if side>0.0 {r.x-boxes[i].min_x}else{r.x+r.w-boxes[i].max_x}
+        bl_place_box(mut l,boxes,i,x,r.y+r.h/2.0)
+    }
+}

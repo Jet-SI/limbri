@@ -1,0 +1,194 @@
+namespace limbri
+
+// Right inspector panel for annotations (relationship, boundary, summary).
+// Compact bilingual controls aligned with DESIGN.md.
+
+fn mark_shape_icon(x:f64,y:f64,kind:str,shape:str,c:u32) needs { Mac } {
+    if kind=="relation" {
+        if shape=="Straight" {segment(x-8.0,y+4.0,x+8.0,y-4.0,1.5,c)}
+        else if shape=="Elbow" {
+            segment(x-8.0,y+4.0,x,y+4.0,1.4,c)
+            segment(x,y+4.0,x,y-4.0,1.4,c)
+            segment(x,y-4.0,x+8.0,y-4.0,1.4,c)
+        }else{Mac.line(x-8.0,y+4.0,x-8.0,y-5.0,x+8.0,y-5.0,x+8.0,y+4.0,1.5,c,false)}
+        return
+    }
+    if kind=="boundary" {
+        if shape=="Bracket" {
+            segment(x-8.0,y-5.0,x-8.0,y+5.0,1.4,c)
+            segment(x-8.0,y-5.0,x-4.0,y-5.0,1.4,c)
+            segment(x-8.0,y+5.0,x-4.0,y+5.0,1.4,c)
+            segment(x+8.0,y-5.0,x+8.0,y+5.0,1.4,c)
+            segment(x+4.0,y-5.0,x+8.0,y-5.0,1.4,c)
+            segment(x+4.0,y+5.0,x+8.0,y+5.0,1.4,c)
+        }else{
+            let rad=if shape=="Rectangle" {1.0f64}else if shape=="Capsule" {5.5f64}else{3.0f64}
+            Mac.box(x-8.0,y-5.5,16.0,11.0,rad,c,1.4)
+        }
+        return
+    }
+    // Summary brace icons
+    if shape=="Square" {
+        segment(x-5.0,y-6.0,x,y-6.0,1.4,c)
+        segment(x,y-6.0,x,y+6.0,1.4,c)
+        segment(x-5.0,y+6.0,x,y+6.0,1.4,c)
+        segment(x,y,x+6.0,y,1.4,c)
+    }else if shape=="Round" {
+        Mac.line(x-5.0,y-6.0,x+4.0,y-6.0,x+4.0,y+6.0,x-5.0,y+6.0,1.4,c,false)
+        segment(x+2.0,y,x+6.0,y,1.4,c)
+    }else if shape=="Straight" {
+        segment(x-5.0,y-6.0,x+5.0,y,1.4,c)
+        segment(x-5.0,y+6.0,x+5.0,y,1.4,c)
+    }else if shape=="Line" {
+        segment(x-1.0,y-6.0,x-1.0,y+6.0,1.5,c)
+        segment(x-1.0,y,x+5.0,y,1.5,c)
+    }else{
+        Mac.line(x-5.0,y-6.0,x+4.0,y-6.0,x-4.0,y,x+5.0,y,1.4,c,false)
+        Mac.line(x-5.0,y+6.0,x+4.0,y+6.0,x-4.0,y,x+5.0,y,1.4,c,false)
+    }
+}
+fn mark_type_row(mut s:App,r:Rect,y:f64,m:Mark,st:Stroke,line_col:u32) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let sw=field_width(r)
+    let wide=r.w-sw-8.0
+    let end=r.x+r.w-sw
+    let track=slot(r.x,y,wide)
+    solid(track,7.0,p.plate)
+    if s.dark {Mac.box(track.x,track.y,track.w,track.h,7.0,p.selected,0.75)}
+    let names:Vec<str> = [tr("粗体","Bold"),tr("斜体","Italic"),tr("删除线","Strikethrough"),tr("下划线","Underline")]
+    let symbols:Vec<str> = ["B","I","S","U"]
+    let order=[0u64,0u64,2u64,1u64]
+    let bold=mark_label_bold(m,st,m.summary_topic is .Some(_))
+    let deco=mark_label_decoration(m,st)
+    let bw=wide/4.0
+    for i in 0..4u64 {
+        let a=slot(r.x+i.to_f64()*bw,y,bw)
+        let key=if i==0 {"markBold"}else{"markDeco"}
+        let arg=order[i]
+        let flag=1u64<<arg
+        let active=if i==0 {bold}else{(deco&flag)!=0}
+        if active || s.hover=="$key:$arg" {
+            solid(a,6.0,if active && s.dark {p.active}else{p.selected})
+        }
+        if i>0 {Mac.typeface("",flag)}
+        Mac.text(symbols[i],a.x,a.y,bw,a.h,15.0,p.fg,i==0,true)
+        if i>0 {Mac.typeface("",0)}
+        field_hit(mut s,a,key,arg,names[i])
+    }
+    let ink=mark_label_ink(m,st,line_col)
+    inspector_color(mut s,slot(end,y,sw),"markLabelColor",ink,false,tr("标题颜色","Title Color"))
+}
+fn mark_title_fields(mut s:App,r:Rect,y:f64,m:Mark,st:Stroke,c:Canvas) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let sw=field_width(r)
+    let a=slot(r.x,y,r.w-sw-8.0)
+    let b=slot(r.x+r.w-sw,y,sw)
+    let face=face_title(mark_label_font(m,st),c.font)
+    form_field(mut s,a,"markFont",face,true,tr("标题字体","Title Font"))
+    let sz=mark_label_size(m,st)
+    let size_text=if sz>0 {"$sz"}else{if m.summary_topic is .Some(_) {"15"}else{"13"}}
+    form_field(mut s,b,"","",false,"")
+    Mac.text(size_text,b.x+8.0,b.y,b.w-26.0,b.h,13.0,if sz==0 {p.dim}else{p.fg},false,false)
+    chevron(b.x+b.w-10.0,b.y+12.0,p.fg)
+    field_hit(mut s,slot(b.x,y,b.w-20.0),"markSize",0,tr("标题字号","Title Size"))
+    field_hit(mut s,slot(b.x+b.w-20.0,y,20.0),"pick.markSize",0,tr("常用字号","Font Sizes"))
+}
+priv fn mark_action_pair(mut s:App,r:Rect,y:f64,k1:str,t1:str,e1:bool,k2:str,t2:str,e2:bool) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let half=(r.w-8.0)/2.0
+    let a=slot(r.x,y,half)
+    let b=slot(r.x+half+8.0,y,half)
+    solid(a,7.0,if e1 && s.hover=="$k1:0" {p.selected}else{p.plate})
+    if s.dark {Mac.box(a.x,a.y,a.w,a.h,7.0,p.selected,0.75)}
+    label(a,t1,12.0,if e1 {p.fg}else{p.dim},false)
+    if e1 {field_hit(mut s,a,k1,0,t1)}
+    solid(b,7.0,if e2 && s.hover=="$k2:0" {p.selected}else{p.plate})
+    if s.dark {Mac.box(b.x,b.y,b.w,b.h,7.0,p.selected,0.75)}
+    label(b,t2,12.0,if e2 {p.fg}else{p.dim},false)
+    if e2 {field_hit(mut s,b,k2,0,t2)}
+}
+fn mark_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
+    let sh=s.now.doc.sheets[s.now.page]
+    let root=sh.root
+    if s.mark==0 || s.mark>root.annotations.len() {return r.y}
+    let mark=root.annotations[s.mark-1]
+    let st=if mark.style is .Some(v) {v.clone()}else{Stroke{}}
+    let c=sh.canvas
+    let dark=s.dark && c.background=="Auto"
+    let mapping=map_ink(c,dark)
+    let p=inspector_ink(s.dark)
+    let relation=mark.kind=="relation"
+    let boundary=mark.kind=="boundary"
+    let sw=field_width(r)
+    let end=r.x+r.w-sw
+    let mid=end-sw-8.0
+    let y=r.y
+    let heading=if relation {tr("关联线","Relationship")}else if boundary {tr("外框","Boundary")}else{tr("概要","Summary")}
+    let cur_shape=mark_shape(mark.kind,st)
+    Mac.text(heading,r.x,y,r.w-sw-8.0,32.0,13.0,p.fg,true,false)
+    form_field(mut s,slot(end,y,sw),"pick.markShape","",true,mark_shape_name(mark.kind,cur_shape))
+    mark_shape_icon(end+(sw-18.0)/2.0,y+16.0,mark.kind,cur_shape,p.fg)
+    y+=32.0
+    let title=slot(r.x,y,r.w)
+    solid(title,7.0,if s.hover=="inspect:0" {p.selected}else{p.plate})
+    if s.dark {Mac.box(title.x,title.y,title.w,title.h,7.0,p.selected,0.75)}
+    Mac.text(if mark.label=="" {tr("添加标题","Add title")}else{mark.label.clone()},title.x+10.0,title.y,title.w-34.0,title.h,13.0,if mark.label=="" {p.dim}else{p.fg},false,false)
+    Mac.image("icons/kubai/pencil-line.svg",title.x+title.w-22.0,title.y+4.0,16.0,16.0,p.dim,false)
+    field_hit(mut s,title,"inspect",0,tr("编辑标题","Edit Title"))
+    y+=36.0
+    if boundary {
+        control_label(r,y,tr("形状","Shape"),p)
+        form_field(mut s,slot(mid,y,sw+sw+8.0),"pick.markShape",mark_shape_name(mark.kind,cur_shape),true,tr("外框形状","Boundary Shape"))
+        y+=36.0
+        control_label(r,y,tr("背景","Fill"),p)
+        let fill_opt=mark_fill_color(st,mapping.paper)
+        let fill_text=if fill_opt is .None {tr("无","None")}else if st.fill is .Some(f) && hex_ok(f) {tr("纯色","Solid")}else if st.fill is .Some(f) {inspector_value(f)}else{tr("无","None")}
+        form_field(mut s,slot(mid,y,sw),"pick.markFill",fill_text,true,tr("背景填充","Background Fill"))
+        inspector_color(mut s,slot(end,y,sw),"markFillColor",fill_opt ?? mapping.paper,fill_opt is .None,tr("背景颜色","Background Color"))
+        y+=36.0
+    }else if !relation {
+        control_label(r,y,tr("括号","Brace"),p)
+        form_field(mut s,slot(mid,y,sw+sw+8.0),"pick.markShape",mark_shape_name(mark.kind,cur_shape),true,tr("概要样式","Summary Style"))
+        y+=36.0
+    }
+    let line_col=mark_line_color(st,p.dim)
+    color_row(mut s,r,y,st.color ?? "Auto","strokeColor",0)
+    y+=36.0
+    control_label(r,y,tr("线条","Stroke"),p)
+    let w_text=if st.width is .Some(w) {"$w pt"}else if st.thick {"3 pt"}else{tr("自动","Auto")}
+    form_field(mut s,slot(mid,y,sw),"pick.markWidth",w_text,true,tr("自定义线宽","Line Width"))
+    inspector_color(mut s,slot(end,y,sw),"markColor",line_col,false,tr("自定义线色","Line Color"))
+    y+=36.0
+    segments(mut s,r,y,tr("线型","Line"),"strokeDash",[tr("实线","Solid"),tr("虚线","Dash"),tr("点线","Dot")],mark_pattern(st))
+    y+=36.0
+    segments(mut s,r,y,tr("粗细","Width"),"strokeWidth",[tr("标准","Normal"),tr("加粗","Bold")],if st.width is .Some(w) && w!=3 {99}else if st.thick {1}else{0})
+    y+=36.0
+    if relation {
+        let arrow_idx=if st.start_arrow is .Some(_) || st.end_arrow is .Some(_) {99u64}else if st.arrows=="end" {0u64}else if st.arrows=="both" {1u64}else{2u64}
+        segments(mut s,r,y,tr("箭头","Arrows"),"arrows",[tr("终点","End"),tr("双向","Both"),tr("无","None")],arrow_idx)
+        y+=36.0
+        let half=(r.w-8.0)/2.0
+        form_caption(Rect{x:r.x,y,w:half,h:18.0},y,tr("起点形状","Start"),p)
+        form_caption(Rect{x:r.x+half+8.0,y,w:half,h:18.0},y,tr("终点形状","End"),p)
+        y+=20.0
+        form_field(mut s,slot(r.x,y,half),"pick.markStartArrow",mark_arrow_name(mark_start_arrow(st)),true,tr("起点箭头","Start Arrow"))
+        form_field(mut s,slot(r.x+half+8.0,y,half),"pick.markEndArrow",mark_arrow_name(mark_end_arrow(st)),true,tr("终点箭头","End Arrow"))
+        y+=36.0
+        mark_action_pair(mut s,r,y,"reverse",tr("反转方向","Reverse"),true,"unbend",tr("重置弯曲","Reset Curve"),st.bend!=0)
+        y+=36.0
+    }
+    y=section_gap(r,y,p)
+    let title_open=group_heading(mut s,r,y,13,tr("标题样式","Title Style"),0.0)
+    y+=32.0
+    if title_open {
+        y+=4.0
+        mark_title_fields(mut s,r,y,mark,st,c)
+        y+=36.0
+        mark_type_row(mut s,r,y,mark,st,line_col)
+        y+=36.0
+    }
+    y=section_gap(r,y,p)
+    reset_control(mut s,r,y,"resetMark",tr("还原标注样式","Reset Style"),!mark_is_default(mark))
+    reset_control(mut s,r,y+32.0,"delete",tr("删除标注","Delete Annotation"),true)
+    y+64.0
+}

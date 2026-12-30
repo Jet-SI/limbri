@@ -81,15 +81,19 @@ fn template_mini(r:Rect,sk:str,palette_id:str,dark:bool) needs { Mac } {
 struct MiniNode {x:f64,y:f64,w:f64,h:f64,branch:u64,parent:u64}
 @derive(std.Json)
 struct Preview {palette:str,nodes:Vec<MiniNode> = []}
-fn preview(s:App) -> Preview {
-    let c=s.now.doc.sheets[s.now.page].canvas
+fn preview(s:App) -> Preview needs { Mac } {
+    let sh=s.now.doc.sheets[s.now.page]
+    if !s.views.is_empty() {return map_preview(sh.canvas,layout(sh))}
+    map_preview(sh.canvas,s.map)
+}
+fn map_preview(c:Canvas,l:Layout) -> Preview {
     let p=Preview{palette:if c.monochrome {"Ink"}else{c.palette.clone()}}
-    let b=s.map.bounds
+    let b=l.bounds
     let z=low(148.0/b.w,80.0/b.h)
-    for it in s.map.items {
+    for it in l.items {
         if p.nodes.len()==128 {break}
         let r=it.rect
-        p.nodes.push(MiniNode{x:(r.x+r.w/2.0-b.x-b.w/2.0)*z,y:(r.y+r.h/2.0-b.y-b.h/2.0)*z,w:r.w*z,h:r.h*z,branch:it.branch,parent:it.parent})
+        p.nodes.push(MiniNode{x:(r.x+r.w/2.0-b.x-b.w/2.0)*z,y:(r.y+r.h/2.0-b.y-b.h/2.0)*z,w:r.w*z,h:r.h*z,branch:it.branch,parent:if it.detached {l.items.len()}else{it.parent}})
     }
     move p
 }
@@ -103,11 +107,11 @@ fn recent_mini(v:Preview,cx:f64,cy:f64,p:Ink,dark:bool) needs { Mac } {
         if a.parent>=v.nodes.len() {continue}
         let b=v.nodes[a.parent]
         let mx=cx+(a.x+b.x)/2.0
-        Mac.line(cx+a.x,cy+a.y,mx,cy+a.y,mx,cy+b.y,cx+b.x,cy+b.y,1.0,m.branches[a.branch%4].line,false)
+        Mac.line(cx+a.x,cy+a.y,mx,cy+a.y,mx,cy+b.y,cx+b.x,cy+b.y,1.0,m.branches[a.branch%m.branches.len()].line,false)
     }
     for i in 0..v.nodes.len() {
         let a=v.nodes[i]
-        let color=if i==0 {m.root}else{blend(m.branches[a.branch%4].fill,m.branches[a.branch%4].line,32)}
+        let color=if i==0 {m.root}else{blend(m.branches[a.branch%m.branches.len()].fill,m.branches[a.branch%m.branches.len()].line,32)}
         let w=high(2.0,a.w);let h=high(1.5,a.h)
         Mac.box(cx+a.x-w/2.0,cy+a.y-h/2.0,w,h,low(4.0,h/3.0),color,0.0)
     }

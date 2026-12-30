@@ -4,28 +4,65 @@ namespace limbri
 // for mouse-up. Slot 0 nests the branch. Slots 1 and 2 insert beside it.
 @derive(Copy)
 struct DropTarget {index:u64,slot:u64,across:bool,r:Rect}
+// A contiguous group dropped against its own edge would not move. Use
+// layout indices here so pointer motion never has to clone or walk the tree.
+fn changes_order(s:App,index:u64,slot:u64) -> bool {
+    let target=s.map.items[index]
+    let parent=if slot==0 {index}else{target.parent}
+    let edge=if slot==0 {target.children.len()}else{target.ordinal+slot-1}
+    if s.now.selected.len()==1 {
+        let i=index_of(s.map,s.now.selected[0])
+        if i>=s.map.items.len() {return false}
+        let item=s.map.items[i]
+        return item.parent!=parent || edge!=item.ordinal+if slot==2 {0}else{1}
+    }
+    let first=s.map.items.len()
+    let end=0u64
+    let count=0u64
+    let ids=selected_ids(s.now.selected)
+    for id in s.now.selected {
+        let i=index_of(s.map,id)
+        if i>=s.map.items.len() || s.map.items[i].parent==i {return false}
+        let k=i
+        while s.map.items[k].parent!=parent && s.map.items[k].parent!=k {k=s.map.items[k].parent}
+        if s.map.items[k].parent!=parent || !ids.contains(s.map.items[k].id) {return true}
+        if k!=i {continue}
+        let j=s.map.items[i].ordinal
+        if j<first {first=j}
+        if j>=end {end=j+1}
+        count+=1
+    }
+    count>0 && (end-first!=count || edge!=if slot==2 {first}else{end})
+}
+// The preview is in screen order. Model moves use the original sibling order.
+fn branch_slot(s:App,index:u64,slot:u64) -> u64 {
+    let parent=s.map.items[index].parent
+    if slot==0 || parent==0 || parent==index {return slot}
+    if (s.map.items[parent].style.reverse_children ?? false) && family_index(s.now.doc.sheets[s.now.page].canvas.skeleton)<2 {
+        return 3-slot
+    }
+    slot
+}
 fn drop_at(s:App,x:f64,y:f64) -> Option<DropTarget> {
     if norm(x-s.start_x)+norm(y-s.start_y)<=5.0 {return .None}
+    if suppress_auto_attach(s) {return .None}
     let .Some(h)=hit_test(s,x,y) else {return .None}
     if h.key!="node" || h.arg>=s.map.items.len() {return .None}
     let src=index_of(s.map,s.source)
     if src>=s.map.items.len() || s.map.items[src].parent==src {return .None}
     let k=h.arg
-    while k!=src && s.map.items[k].parent!=k {k=s.map.items[k].parent}
-    if k==src {return .None}
+    while true {
+        if s.now.selected.contains(s.map.items[k].id) {return .None}
+        if s.map.items[k].parent==k {break}
+        k=s.map.items[k].parent
+    }
     let target=s.map.items[h.arg]
-    let across=s.map.vertical
+    let across=target.vertical
     let part=if across {(x-h.rect.x)/h.rect.w}else{(y-h.rect.y)/h.rect.h}
     let slot=if target.parent==h.arg {0u64}else if part<0.25 {1u64}else if part>0.75 {2u64}else{0u64}
-    // Avoid advertising the current position as a possible move.
-    if slot!=0 && target.parent==s.map.items[src].parent {
-        let root=s.now.doc.sheets[s.now.page].root
-        let from=location(root,s.source).1
-        let to=location(root,target.id).1
-        if (slot==1 && from+1==to) || (slot==2 && to+1==from) {return .None}
-    }
-    if slot==0 && h.arg==s.map.items[src].parent &&
-        !target.children.is_empty() && target.children[target.children.len()-1]==src {return .None}
+    slot=branch_slot(s,h.arg,slot)
+    let reattach=selected_has_floating(s) && (slot==0 || target.parent==0)
+    if !reattach && !changes_order(s,h.arg,slot) {return .None}
     .Some(DropTarget{index:h.arg,slot,across,r:h.rect})
 }
 fn drag_preview(s:App) needs { Mac } {
@@ -37,13 +74,14 @@ fn drag_preview(s:App) needs { Mac } {
     if d.slot==0 {
         let sk=s.now.doc.sheets[s.now.page].canvas.skeleton
         let radius=topic_radius(s.map.items[d.index],sk,s.cam.z)+2.0
-        solid(r.grow(2.0),radius,accent|0x18000000)
-        Mac.box(r.x-2.0,r.y-2.0,r.w+4.0,r.h+4.0,radius,accent,2.0)
+        let shape=s.map.items[d.index].shape
+        topic_box(shape,r.grow(2.0),radius,accent|0x18000000,0.0,0)
+        topic_box(shape,r.grow(2.0),radius,accent,2.0,0)
     }else if d.across {
-        let x=if d.slot==1 {r.x-4.0}else{r.x+r.w+4.0}
+        let x=if branch_slot(s,d.index,d.slot)==1 {r.x-4.0}else{r.x+r.w+4.0}
         segment(x,r.y,x,r.y+r.h,2.0,accent)
     }else{
-        let y=if d.slot==1 {r.y-4.0}else{r.y+r.h+4.0}
+        let y=if branch_slot(s,d.index,d.slot)==1 {r.y-4.0}else{r.y+r.h+4.0}
         segment(r.x,y,r.x+r.w,y,2.0,accent)
     }
     Mac.clip(0.0,0.0,0.0,0.0)

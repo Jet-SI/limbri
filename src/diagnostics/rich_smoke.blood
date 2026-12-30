@@ -1,0 +1,106 @@
+namespace limbri
+
+// Send the actual AppKit mouse-down while a field selection is active.
+// Committing the editor and consuming its range are two queued events.
+fn click_with_selection(mut s:App,key:str,index:u64) needs { Mac } {
+    let hit=control_rect(s,key,index)
+    let x=hit.x+hit.w/2.0;let y=hit.y+hit.h/2.0
+    Mac.point(2,x,y,0)
+    let e=Input{}
+    while e.kind!=2 {
+        Mac.poll(mut e)
+        if e.kind==7 || e.kind==2 {let _=event(mut s,e)}
+    }
+    assert e.dx==3.0 && e.dy==5.0
+    point(mut s,4,x,y,0)
+    assert s.editing!=""
+}
+
+fn rich_smoke(mut s:App,output:str) needs { Mac } {
+    s.left=0.0;s.right=inspector_width()
+    let root=node(tr("枝间","Limbri"))
+    root.children=[node("🌿 ideas 枝间"),node(tr("分支样式","Branches")),node(tr("主题形状","Shapes")),node(tr("本地风格","Local Styles"))]
+    root.children[0].children=[node(tr("局部文字","Rich text")),node(tr("大小写","Letter case"))]
+    root.children[1].children=[node(tr("彩虹分支","Rainbow")),node(tr("端点","End markers"))]
+    root.children[2].style=Style{shape:"Hexagon",fill:"Mint"}
+    root.children[3].style=Style{shape:"Ellipse",fill:"Peach"}
+    s.now.doc=document(move root)
+    reset_selection(mut s)
+    refresh(mut s,true)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"node",1,0)
+    reveal_inspector(mut s,"decoration",1)
+    rename(mut s,false)
+    Mac.select_span(3,8)
+    click_with_selection(mut s,"decoration",1)
+    click_with_selection(mut s,"bold",0)
+    text_smoke(mut s,"",false)
+    let sh=s.now.doc.sheets[0]
+    assert sh.root.children[0].runs.len()==1
+    assert sh.root.children[0].runs[0].bits==2 && sh.root.children[0].runs[0].weight=="Regular"
+    s.span_from=3;s.span_to=8
+    choose_index(mut s,"pick.scale",3)
+    write_topic(mut s,"weight","Heavy")
+    write_topic(mut s,"ink","#3166BE")
+    write_topic(mut s,"size","24")
+    s.span_from=0;s.span_to=0
+    assert s.now.doc.sheets[0].root.children[0].title=="🌿 IDEAS 枝间"
+    rename(mut s,false)
+    assert Mac.replace_test()
+    let e=Input{}
+    while e.kind!=7 {Mac.poll(mut e)}
+    let _=event(mut s,e)
+    let child=s.now.doc.sheets[0].root.children[0]
+    assert child.title=="新🌿 IDEAS 枝间!" && child.runs.len()==1
+    assert child.runs[0].start==4 && child.runs[0].end==9
+    history(mut s,false)
+    assert s.now.doc.sheets[0].root.children[0].runs[0].start==3
+    history(mut s,true)
+    assert s.now.doc.sheets[0].root.children[0].runs[0].start==4
+    select_item(mut s,4,Selection{})
+    write_topic(mut s,"branchRainbow","on")
+    write_topic(mut s,"line_end","Diamond")
+    write_topic(mut s,"line","RoundElbow")
+    write_topic(mut s,"line_width","2")
+    select_item(mut s,1,Selection{})
+    s.cam=center(s.map.bounds,area(s),true)
+    let text=encode_map(s.now.doc)
+    let path="$output-rich.limbri"
+    assert Mac.write(path,text,false)
+    let .Some(reopened)=decode(take_text(Mac.read(path))) else {assert false;return}
+    assert encode_map(reopened)==text
+    s.now.doc=move reopened
+    refresh(mut s,true)
+    s.inspector_scroll=0.0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-rich.png",s.w,s.h)
+    for ext in ["svg","pdf"] {
+        Mac.begin()
+        if ext=="svg" {Mac.svg(s.w,s.h)}
+        canvas(mut s,true)
+        assert Mac.render("$output-rich.$ext",s.w,s.h)
+    }
+    let svg=take_text(Mac.read("$output-rich.svg"))
+    assert svg.contains("text-decoration='underline'>IDEAS</tspan>") && svg.contains("#3166be")
+    assert save_style_item(mut s,tr("工作笔记","Work Notes"),false)
+    assert save_palette_item(mut s,tr("春天","Spring"),false)
+    reload_library(mut s)
+    s.panel=1
+    Mac.begin();paint(mut s);Mac.end()
+    reveal_inspector(mut s,"lib.style.apply",0)
+    click_control(mut s,"lib.style.apply",0,0)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-library.png",s.w,s.h)
+    s.panel=0
+    s.now.selected=[s.map.items[1].id.clone(),s.map.items[4].id.clone()]
+    action(mut s,"relation",0)
+    s.mark=1;s.inspector_scroll=0.0
+    Mac.begin();paint(mut s);Mac.end()
+    pick_control(mut s,"pick.markStartArrow",3)
+    pick_control(mut s,"pick.markEndArrow",4)
+    pick_control(mut s,"pick.markWidth",2)
+    let st=s.now.doc.sheets[0].root.annotations[0].style ?? Stroke{}
+    assert mark_start_arrow(st)=="Ring" && mark_end_arrow(st)=="Diamond"
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-relation.png",s.w,s.h)
+}

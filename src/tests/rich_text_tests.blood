@@ -1,0 +1,80 @@
+namespace limbri
+
+test "partial formatting merges equal neighbors and rejects broken UTF16 spans" {
+    let t="a🌿枝间 map"
+    assert text_units(t)==9
+    let runs=format_runs([],1,5,"weight","Heavy")
+    assert valid_runs(t,runs)
+    assert !valid_runs(t,[RichRun{start:2,end:4}])
+    assert !valid_runs(t,[RichRun{start:1,end:2}])
+    assert !valid_runs(t,[RichRun{start:0,end:10}])
+    assert !valid_runs(t,[RichRun{start:1,end:4},RichRun{start:3,end:4}])
+    assert !valid_runs(t,[RichRun{start:3,end:4,bits:1}])
+    assert !valid_runs(t,[RichRun{start:3,end:4,weight:"Unknown"}])
+    assert !valid_runs(t,[RichRun{start:3,end:4,ink:"#zzzzzz"}])
+    let both=format_runs(runs,3,7,"ink","#337755")
+    assert both.len()==3 && both[1].weight=="Heavy" && both[1].ink=="#337755"
+    let merged=format_runs(both,3,7,"ink","Auto")
+    assert std.json.encode(merged)==std.json.encode(runs)
+    let first=move_runs([RichRun{start:0,end:2,size:20}],0,0,2)
+    assert first[0].start==2 && first[0].end==4
+    let shifted=move_runs(runs,0,0,3)
+    assert shifted[0].start==4 && shifted[0].end==8
+    let inside=move_runs(shifted,6,7,2)
+    assert inside[0].start==4 && inside[0].end==9
+    assert move_runs(inside,0,9,0).is_empty()
+}
+
+test "formatting whole topics keeps unrelated overrides and round trips through JSON" {
+    provide { Mac } {
+        let n=node("🌿枝间 English")
+        n.runs=format_runs([],2,4,"size","22")
+        n.runs=format_runs(n.runs,2,4,"weight","Light")
+        n.runs=format_runs(n.runs,2,4,"setBit","2")
+        let ids=selected_ids([n.id.clone()])
+        assert change_styles(mut n,ids,"size","15")
+        assert n.runs.len()==1 && n.runs[0].size==0 && n.runs[0].weight=="Light"
+        let d=document(n.clone())
+        let text=encode_map(d)
+        assert needs_new_reader(text)
+        let .Some(restored)=decode(text) else {assert false;return}
+        assert encode_map(restored)==text
+        assert change_styles(mut n,ids,"resetTopic","") && n.runs.is_empty()
+        assert !needs_new_reader(encode_map(document(n.clone())))
+        n.style.weight="Black"
+        assert needs_new_reader(encode_map(document(n.clone())))
+    }
+}
+
+test "a saved style includes new shapes and connectors while keeping destination runs" {
+    provide { Mac } {
+        let root=node("Design")
+        root.style=Style{shape:"Hexagon",weight:"Heavy",line:"RoundElbow",line_end:"Tee"}
+        let s=distribution_app(move root,"")
+        s.now.doc.sheets[0].canvas.line="Angled"
+        s.now.doc.sheets[0].canvas.line_width=.Some(8)
+        assert save_style_item(mut s,"跨图风格",false)
+        let .Some(lib)=decode_library(std.json.encode(s.library.data)) else {assert false;return}
+        s.library.data=lib.clone()
+        let target=node("Test 🌿")
+        target.runs=format_runs([],0,4,"ink","#FF4477")
+        s.now.doc=document(move target)
+        reset_selection(mut s)
+        refresh(mut s,true)
+        assert apply_saved_style(mut s,0)
+        let sh=s.now.doc.sheets[0]
+        assert sh.canvas.line=="Angled" && sh.canvas.line_width is .Some(w) && w==8
+        assert sh.root.title=="Test 🌿" && sh.root.runs[0].ink=="#FF4477"
+        assert sh.root.style.shape=="Hexagon" && sh.root.style.weight=="Heavy" && sh.root.style.line_end=="Tee"
+        history(mut s,false)
+        assert s.now.doc.sheets[0].root.style.shape=="Auto"
+    }
+}
+
+test "automatic relationship guides stay between vertical topics and clear horizontal topics" {
+    let a=Rect{x:0.0,y:0.0,w:170.0,h:48.0}
+    let b=Rect{x:20.0,y:96.0,w:90.0,h:36.0}
+    assert automatic_bend(a,b)==3.0 && automatic_bend(b,a)==3.0
+    let c=Rect{x:240.0,y:96.0,w:90.0,h:36.0}
+    assert automatic_bend(a,c)< -72.0
+}

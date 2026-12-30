@@ -1,6 +1,7 @@
 namespace limbri
 
 // Sidebar widths exclude the gutters. Only the editor uses this frame.
+fn inspector_width() -> f64 {268.0}
 fn gutter() -> f64 {8.0}
 fn corners() -> f64 {12.0}
 fn toolbar_center() -> f64 {gutter()+8.0+20.0}
@@ -45,8 +46,10 @@ fn on_canvas(s:App,x:f64,y:f64) -> bool {
 }
 fn shift_camera(mut s:App,old:Rect) {
     let r=canvas_rect(s)
-    s.cam.x+=r.x-old.x+(r.w-old.w)/2.0
-    s.cam.y+=r.y-old.y+(r.h-old.h)/2.0
+    let dx=r.x-old.x+(r.w-old.w)/2.0
+    let dy=r.y-old.y+(r.h-old.h)/2.0
+    s.cam.x+=dx;s.cam.y+=dy
+    if s.find.active {s.find.cam.x+=dx;s.find.cam.y+=dy}
 }
 fn resize_panel(mut s:App,left:bool,width:f64) {
     let old=canvas_rect(s)
@@ -69,6 +72,7 @@ fn panel(r:Rect,color:u32,dark:bool) needs { Mac } {
 fn tray(mut s:App,r:Rect) needs { Mac } {
     let p=colors(s.dark)
     let radius=r.h/2.0
-    Mac.plate(r.x,r.y,r.w,r.h,radius,p.card,16.0,if s.dark {0.38}else{0.11})
+    Mac.plate(r.x,r.y,r.w,r.h,radius,p.card,16.0,if s.dark {0.38}else{0.14})
+    Mac.box(r.x,r.y,r.w,r.h,radius,blend(p.card,p.fg,if s.dark {14}else{8}),0.5)
     s.hits.push(Hit{key:"tray",rect:r,radius})
 }

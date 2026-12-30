@@ -1,0 +1,152 @@
+namespace limbri
+
+// Keep the three most recent versions available offline. The release archive
+// links to the full history, including versions newer than this installation.
+fn release_versions() -> Vec<str> {["0.0.3","0.0.2","0.0.1"]}
+
+fn display_version() -> str needs { Mac } {
+    let version=take_text(Mac.app_version())
+    if version!="" {return version}
+    release_versions()[0].clone()
+}
+
+fn release_details(i:u64) -> Vec<str> needs { Mac } {
+    match i {
+        0=>[
+            tr("多选主题后可成组拖动、剪切和复制。","Move, cut and copy multiple topics together."),
+            tr("粘贴 Markdown 大纲时保留分支层级。","Keep the hierarchy when pasting Markdown outlines."),
+            tr("新增主题形状、局部文字样式和自由布局。","Try new shapes, rich text and free branch positioning."),
+            tr("右键拖动画布，用迷你地图快速定位。","Pan with a right drag and navigate with the minimap."),
+            tr("在「关于」里开启启动时及每日检查。","Enable checks at launch and daily in About.")
+        ],
+        1=>[
+            tr("界面可跟随系统，或手动切换中英文。","Follow the system language or choose Chinese or English."),
+            tr("示例导图和内置模板提供英文版本。","Use the sample map and built-in templates in English."),
+            tr("优化窄窗口下的文字和控件间距。","Improved labels and spacing in narrow windows."),
+            tr("提供适用于 Apple Silicon 的 DMG 安装包。","Install on Apple Silicon with the new disk image.")
+        ],
+        2=>[
+            tr("离线编辑导图，支持大纲、多画布和历史恢复。","Edit offline with outlines, multiple sheets and history."),
+            tr("内置 18 种布局和 8 套配色。","Choose from 18 layouts and 8 color palettes."),
+            tr("导入 Markdown、OPML 和 XMind 文件。","Import Markdown, OPML and XMind files."),
+            tr("导出 PNG、PDF、SVG 和 Markdown 大纲。","Export PNG, PDF, SVG and Markdown outlines.")
+        ],
+        _=>[]
+    }
+}
+
+fn pref_releases_tab(mut s:App,p:Ink) needs { Mac } {
+    let versions=release_versions()
+    let version=display_version()
+    let dates:Vec<str> = [tr("开发中","In development"),"2026-12-29","2026-12-29"]
+    let details=release_details(s.release_open)
+    let extra=if details.is_empty() {0.0}else{details.len().to_f64()*28.0+16.0}
+    let height=versions.len().to_f64()*52.0+extra
+    pref_group(72.0,height,p)
+    let y=72.0
+    for i in 0..versions.len() {
+        let open=s.release_open==i
+        let r=Rect{x:208.0,y,w:480.0,h:52.0}
+        if s.hover=="release:$i" {Mac.box(216.0,y+8.0,464.0,36.0,8.0,p.control,0.0)}
+        let glyph=if open {"chevron.down"}else{"chevron.right"}
+        Mac.image("symbol:$glyph",228.0,y+20.0,12.0,12.0,p.dim,false)
+        let name=versions[i]
+        Mac.text(name,252.0,y,84.0,52.0,15.0,p.fg,true,false)
+        if name==version {
+            let t=tr("当前版本","Current")
+            let badge=Rect{x:264.0+Mac.measure(name,15.0,true),y:y+16.0,w:Mac.measure(t,11.0,true)+16.0,h:20.0}
+            solid(badge,6.0,blend(p.card,p.accent,12))
+            label(badge,t,11.0,p.accent,true)
+        }
+        pref_value(668.0,y,52.0,dates[i],p)
+        s.hits.push(Hit{key:"release",arg:i,rect:r})
+        y+=52.0
+        if open {
+            for detail in details {
+                Mac.box(252.0,y+12.0,4.0,4.0,2.0,p.dim,0.0)
+                Mac.text(detail,268.0,y,400.0,28.0,13.0,p.fg,false,false)
+                y+=28.0
+            }
+            y+=16.0
+        }
+    }
+    let previous=versions[1]
+    y+=24.0
+    pref_section(208.0,y,480.0,tr("历史版本","Previous Releases"),p)
+    pref_group(y+28.0,52.0,p)
+    pref_link(mut s,p,y+32.0,"previousPage","arrow.down.circle",tr("上一版 · $previous","Previous version · $previous"),208.0,240.0)
+    pref_link(mut s,p,y+32.0,"releasePage","archivebox",tr("全部版本","All Versions"),448.0,240.0)
+    Mac.text(tr("使用旧版前请备份导图。旧版可能无法读取新样式。","Back up your maps first. Older versions may not support new styles."),212.0,y+88.0,472.0,20.0,12.0,p.dim,false,false)
+}
+
+// Mirrors LBUpdateState. A missing feed is distinct from a successful check.
+fn update_status(state:u64) -> str needs { Mac } {
+    match state {
+        1=>tr("安装前会询问","You’ll be asked before installing"),
+        2=>tr("正在检查更新…","Checking for updates…"),
+        3=>tr("发现新版本","Update available"),
+        4=>tr("暂无可用更新","No updates available"),
+        5=>tr("检查失败，请稍后重试","Couldn’t check. Try again later."),
+        6=>tr("更新清单暂不可用","Update feed unavailable"),
+        7=>tr("网络已断开","You’re offline"),
+        8=>tr("请先移入「应用程序」","Move Limbri to Applications first"),
+        9=>tr("无法验证更新","Couldn’t verify the update"),
+        10=>tr("当前版本较新","Your version is newer"),
+        11=>tr("与公开版本一致","Matches the public release"),
+        12=>tr("GitHub 有新版本","New release on GitHub"),
+        _=>tr("更新服务不可用","Updates unavailable")
+    }
+}
+
+fn pref_link(mut s:App,p:Ink,y:f64,key:str,glyph:str,title:str,x:f64,w:f64) needs { Mac } {
+    let r=Rect{x,y,w,h:44.0}
+    let hover=s.hover=="$key:0"
+    if hover {Mac.box(x+8.0,y+4.0,w-16.0,36.0,8.0,p.control,0.0)}
+    Mac.image("symbol:$glyph",x+14.0,y+12.0,20.0,20.0,p.dim,false)
+    Mac.text(title,x+44.0,y,w-84.0,44.0,13.0,p.fg,false,false)
+    Mac.image("symbol:arrow.up.right",x+w-32.0,y+16.0,12.0,12.0,if hover {p.accent}else{p.dim},false)
+    s.hits.push(Hit{key:key.clone(),rect:r})
+}
+
+fn pref_update_group(mut s:App,p:Ink,state:u64,packaged:bool,published:str) needs { Mac } {
+    let ready=state!=0
+    let on=ready && Mac.automatic_checks()
+    pref_section(208.0,172.0,480.0,tr("软件更新","Software Update"),p)
+    pref_group(200.0,120.0,p)
+    Mac.text(tr("自动检查更新","Check automatically"),224.0,216.0,360.0,20.0,13.0,if ready {p.fg}else{p.dim},false,false)
+    let help=if ready {tr("每次启动时检查，之后每 24 小时检查一次。","Check at launch and every 24 hours while running.")}
+        else if packaged {tr("可从发布页手动下载新版。","Download updates from the releases page.")}
+        else{tr("使用安装包中的 Limbri 可开启。","Requires the packaged app.")}
+    Mac.text(help,224.0,240.0,392.0,16.0,12.0,p.dim,false,false)
+    let track=if on {p.accent}else{if s.dark {0x55575eu32}else{0xcbcdd3u32}}
+    Mac.box(636.0,224.0,36.0,20.0,10.0,if s.hover=="automaticChecks:0" {blend(track,p.fg,12)}else{track},0.0)
+    Mac.box(if on {654.0}else{638.0},226.0,16.0,16.0,8.0,0xffffff,0.0)
+    if ready {s.hits.push(Hit{key:"automaticChecks",rect:Rect{x:216.0,y:204.0,w:464.0,h:60.0}})}
+    let status=if packaged {update_status(state)}else{tr("源码构建","Source build")}
+    if state>=10 {
+        Mac.text(status,224.0,268.0,280.0,20.0,13.0,p.fg,false,false)
+        Mac.text(tr("GitHub $published · 仅手动下载","GitHub $published · Manual download only"),224.0,288.0,280.0,20.0,12.0,p.dim,false,false)
+    }else{
+        Mac.text(status,224.0,272.0,280.0,32.0,13.0,if state==1 {p.dim}else{p.fg},false,false)
+    }
+    if ready && state!=2 {
+        let t=if state==3 {tr("查看更新…","View Update…")}else if state>=5 && state<=9 {tr("重新检查","Try Again")}else{tr("检查更新","Check for Updates")}
+        let w=Mac.measure(t,13.0,false)+28.0
+        pref_btn(mut s,"checkUpdates",0,Rect{x:672.0-w,y:272.0,w,h:32.0},t,false)
+    }
+}
+
+fn pref_about_tab(mut s:App,p:Ink,state:u64,packaged:bool,published:str) needs { Mac } {
+    let version=display_version()
+    Mac.image("brand/AppIcon.svg",200.0,56.0,104.0,104.0,0xffffffff,false)
+    Mac.text("Limbri",320.0,68.0,336.0,32.0,24.0,p.fg,true,false)
+    Mac.text(tr("版本 $version","Version $version"),320.0,100.0,336.0,20.0,12.0,p.dim,false,false)
+    Mac.text(tr("让想法自由生长。","Where ideas branch out."),320.0,128.0,336.0,20.0,13.0,p.fg,false,false)
+
+    pref_update_group(mut s,p,state,packaged,published)
+    pref_section(208.0,344.0,480.0,tr("相关链接","Resources"),p)
+    pref_group(372.0,140.0,p)
+    pref_link(mut s,p,376.0,"guidePage","book",tr("使用指南","User Guide"),208.0,480.0)
+    pref_link(mut s,p,420.0,"releasePage","arrow.down.circle",tr("下载与发布","Releases and Downloads"),208.0,480.0)
+    pref_link(mut s,p,464.0,"projectPage","chevron.left.forwardslash.chevron.right",tr("GitHub 项目主页","Limbri on GitHub"),208.0,480.0)
+}

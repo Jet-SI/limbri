@@ -1,12 +1,12 @@
 Package {
     name: "limbri"
     entry: "limbri.main"
-    version: "0.0.2"
+    version: "0.0.3"
     toolchain: "0.0.26"
     ffi: .Some { value: Ffi {
         symbols: ["lb_*"]
         macos: Link {
-            c_sources: ["macos/host.m"]
+            c_sources: ["macos/host.m", "macos/color_picker.m", "macos/popover.m", "macos/updates.m"]
             libs: ["archive"]
             frameworks: ["AppKit", "Foundation", "UniformTypeIdentifiers", "Security", "ImageIO", "CoreGraphics", "CoreText"]
             c_flags: ["-std=c23", "-fobjc-arc"]

@@ -14,9 +14,6 @@ fn names(sk:bool) -> str needs { Mac } {
     }
     move text
 }
-fn choose_fill(s:App) -> Option<str> needs { Mac } {
-    pick(s,tr("自动|石墨|紫罗兰|薄荷|蜜桃|蓝","Auto|Graphite|Violet|Mint|Peach|Blue"),["Auto","Graphite","Violet","Mint","Peach","Blue"])
-}
 fn tags(text:str) -> Vec<str> {
     let out:Vec<str> = []
     for part in text.replace("\n",",").replace("，",",").replace("、",",").split(",") {
@@ -31,6 +28,33 @@ fn join(v:Vec<str>,sep:str) -> str {
     for x in v {if text!="" {text.push(sep)};text.push(x)}
     move text
 }
+// A toolbar command anchors to its topic. The inspector uses the clicked row.
+fn edit_content(s:App,i:u64,initial:str) -> Option<str> needs { Mac } {
+    let k=index_of(s.map,selected(s))
+    if k>=s.map.items.len() {return .None}
+    let r=field_bounds(s,"inspect",i)
+    if !r.has(s.px,s.py) || r.w==0.0 {
+        r=s.cam.project(s.map.items[k].rect)
+        let a=area(s)
+        if !r.crosses(a) {r=Rect{x:s.px,y:s.py,w:1.0,h:1.0}}
+    }
+    let n=Mac.edit_content(initial,i==5,r.x,r.y,r.w,r.h)
+    if n==0 {return .None}
+    .Some(take_text(n-1))
+}
+fn title_bounds(s:App,i:u64) -> Rect {
+    let row=field_bounds(s,"inspect",0)
+    if row.w>0.0 && row.has(s.px,s.py) {return row}
+    let a=area(s)
+    let r=Rect{x:s.px,y:s.py,w:0.0,h:0.0}
+    for h in s.hits {
+        if h.key=="mark" && h.arg==i && h.mark_title {r=h.rect;break}
+    }
+    let width=low(320.0,high(160.0,r.w))
+    let x=low(a.x+a.w-width,high(a.x,r.x+(r.w-width)/2.0))
+    let y=low(a.y+a.h-32.0,high(a.y,r.y+(r.h-32.0)/2.0))
+    Rect{x,y,w:width,h:32.0}
+}
 fn inspect(mut s:App,i:u64) needs { Mac } {
     let page=s.now.page
     let before=s.now.clone()
@@ -38,23 +62,21 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let c=s.now.doc.sheets[page].canvas.clone()
         match i {
             6=>{
-                let .Some(key)=prompt(tr("标签名称","Tag Name"),"") else {return}
-                if key.trim()=="" {return}
-                let .Some(value)=choose_fill(s) else {return}
-                if (s.now.doc.sheets[page].root.tag_colors.get(key) ?? "Auto")==value {return}
-                if value=="Auto" {let _=s.now.doc.sheets[page].root.tag_colors.remove(key)}
-                else {s.now.doc.sheets[page].root.tag_colors.insert(key.clone(),value.clone())}
+                let (value,key)=color_popover(mut s,"inspect",6,"Auto",true)
+                set_rule(mut s,key,value)
+                return
             },
             7=>{let f=take_text(Mac.choose(false,"json",""));if f=="" {return}
                 let t=std.json.decode<Template>(take_text(Mac.read(f))) ?? {alert(tr("无效模板","Invalid template."));return}
                 if t.schema_version!=1 {alert(tr("不支持的模板版本","Unsupported template version."));return}
                 c=t.canvas.clone();c.palette=t.palette.clone();c.skeleton=t.skeleton.clone()
+                if !valid_canvas(c) {alert(tr("无效模板","Invalid template."));return}
             },
-            8=>{
-                let k=choose(s,tr("仅样式|样式和内容","Style Only|Style and Content"));if k==0 {return}
+            8|9=>{
+                let k=if i==9 {1u64}else{choose(s,tr("仅样式|样式和内容","Style Only|Style and Content"))};if k==0 {return}
                 let f=take_text(Mac.choose(true,"json",tr("模板.limbri-template.json","Template.limbri-template.json")));if f=="" {return}
                 let t=Template{root:if k==2 {.Some(s.now.doc.sheets[page].root.clone())}else{.None},schema_version:1,id:uid(),name:s.now.doc.sheets[page].title.clone(),skeleton:c.skeleton.clone(),palette:c.palette.clone(),canvas:c.clone()}
-                if !Mac.write(f,std.json.encode(t),true) {alert(tr("模板导出失败","Could not export the template."))}
+                if !Mac.write(f,compact_defaults(std.json.encode(t)),true) {alert(tr("模板导出失败","Could not export the template."))}
                 return
             },
             _=>return
@@ -65,12 +87,12 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let j=s.mark-1
         let m=s.now.doc.sheets[page].root.annotations[j].clone()
         if i==0 {
-            let .Some(t)=prompt(tr("标题","Title"),m.label) else {return}
+            let .Some(t)=edit_at(title_bounds(s,j),m.label,tr("标题","Title")) else {return}
             let title=t.trim()
             if title==m.label || (m.kind=="summary" && title=="") {return}
             m.label=title.clone()
             if m.summary_topic is .Some(sub) {
-                let n=sub.clone();n.title=m.label.clone();m.summary_topic=.Some(move n)
+                let n=sub.clone();if n.title!=m.label {n.runs.clear();n.title=m.label.clone()};m.summary_topic=.Some(move n)
             }
             s.now.doc.sheets[page].root.annotations[j]=move m
         }else if i==6 {
@@ -81,16 +103,13 @@ fn inspect(mut s:App,i:u64) needs { Mac } {
         let .Some(n)=primary(s) else {return}
         let info=n.details.clone()
         match i {
-            4=>{let .Some(v)=prompt(tr("备注","Note"),info.note) else {return};info.note=v.clone()},
-            5=>{
-                if info.link!="" {
-                    let choice=choose(s,tr("打开链接|修改链接","Open Link|Edit Link"))
-                    if choice==0 {return}
-                    if choice==1 {Mac.window(4,info.link);return}
-                }
-                let .Some(v)=prompt(tr("链接","Link"),info.link) else {return};info.link=v.trim()
+            4|5=>{
+                let initial=if i==4 {info.note.clone()}else{info.link.clone()}
+                let .Some(v)=edit_content(s,i,initial) else {return}
+                if v==initial {return}
+                if i==4 {info.note=v.clone()}else{info.link=v.trim()}
             },
-            6=>{let .Some(v)=prompt(tr("标签","Tags"),join(info.tags,", ")) else {return};info.tags=tags(v)},
+            6=>{tag_menu(mut s);return},
             7=>{
                 let choice=if info.image is .Some(_) {choose(s,tr("移除图片|替换图片","Remove Image|Replace Image"))}else{2u64}
                 if choice==0 {return}
@@ -130,7 +149,8 @@ fn select_item(mut s:App,i:u64,mode:Selection) {
     if mode.reveal {
         let a=area(s)
         let r=s.cam.project(it.rect)
-        if r.x<a.x || r.x+r.w>a.x+a.w || r.y<a.y || r.y+r.h>a.y+a.h {
+        let covered=mini_visible(s) && mini_rect(s).grow(8.0).crosses(r)
+        if covered || r.x<a.x || r.x+r.w>a.x+a.w || r.y<a.y || r.y+r.h>a.y+a.h {
             s.cam.x+=a.x+a.w/2.0-r.x-r.w/2.0;s.cam.y+=a.y+a.h/2.0-r.y-r.h/2.0
         }
     }
@@ -140,34 +160,44 @@ fn navigate(mut s:App,key:u64) {
     if k>=s.map.items.len() {select_item(mut s,0,Selection{reveal:true});return}
     let it=s.map.items[k]
     let a=it.rect
-    let vertical=s.map.vertical
+    let vertical=it.vertical
     let timeline=s.now.doc.sheets[s.now.page].canvas.skeleton.starts_with("Timeline")
     let along_tree=if vertical {key>=125}else{key<125}
     let sign=if key==123 || key==126 {-1.0f64}else{1.0f64}
     // Move along the hierarchy, not diagonally into an unrelated branch.
+    if !timeline && !it.children.is_empty() {
+        let child=s.map.items[it.children[0]]
+        if child.vertical!=vertical && !along_tree && child.side==sign {
+            select_item(mut s,it.children[0],Selection{reveal:true})
+            return
+        }
+    }
     if !timeline && along_tree {
-        if k>0 && it.side!=sign && it.parent!=k {
+        if k>0 && !it.detached && it.side!=sign && it.parent!=k {
             select_item(mut s,it.parent,Selection{reveal:true})
             return
         }
         for j in it.children {
-            if s.map.items[j].side==sign {
+            if s.map.items[j].side==sign && s.map.items[j].vertical==vertical {
                 select_item(mut s,j,Selection{reveal:true})
                 return
             }
         }
-        return
+        if k!=0 && !it.floating {return}
     }
     let best=1e20f64
     let next=k
     for i in 0..s.map.items.len() {
+        if i==k {continue}
         let item=s.map.items[i]
-        if !timeline && (item.depth!=it.depth || item.side!=it.side) {continue}
+        if k==0 && !timeline {if !item.floating {continue}}
+        else if !timeline && it.floating {if item.depth>1 {continue}}
+        else if !timeline && (item.depth!=it.depth || item.side!=it.side || item.vertical!=it.vertical) {continue}
         let b=item.rect
         let x=b.x+b.w/2.0-a.x-a.w/2.0
         let y=b.y+b.h/2.0-a.y-a.h/2.0
         let along=sign*if key<125 {x}else{y}
-        let score=if timeline {along+2.0*norm(if key<125 {y}else{x})}else{along}
+        let score=if timeline || k==0 || it.floating {along+2.0*norm(if key<125 {y}else{x})}else{along}
         if along>1.0 && score<best {best=score;next=i}
     }
     if next!=k {select_item(mut s,next,Selection{reveal:true})}
@@ -177,99 +207,55 @@ fn rename(mut s:App,fresh:bool) needs { Mac } {
     if s.mark>0 {s.panel=0;inspect(mut s,0);return}
     let i=index_of(s.map,selected(s))
     if i>=s.map.items.len() {return}
+    if s.cam.z<0.5 {
+        let r=s.cam.project(s.map.items[i].rect)
+        s.cam.zoom(r.x+r.w/2.0,r.y+r.h/2.0,1.0)
+    }
     select_item(mut s,i,Selection{reveal:true})
     s.connecting=false;s.drag="";s.hint=""
     s.editing=selected(s);s.pending=fresh
     let it=s.map.items[i]
     let m=map_ink(s.now.doc.sheets[s.now.page].canvas,s.dark)
     let box=edit_box(s,it)
-    inline_editor(it,box,s.cam.z,topic_colors(it,m).text,true)
+    inline_editor(it,box,s.cam.z,topic_colors(it,m).text,true,s.now.doc.sheets[s.now.page].canvas)
 }
-fn add_node(mut s:App,sibling:bool,copy:Option<Node>) needs { Mac } {
+fn add_node(mut s:App,sibling:bool) needs { Mac } {
     let .Some(n)=primary(s) else {return}
     let page=s.now.page
     let pos=location(s.now.doc.sheets[page].root,n.id)
-    let after=sibling && pos.0!=""
+    let after=sibling && pos.0!="" && (s.views.is_empty() || n.id!=s.map.items[0].id)
     let parent=if after {pos.0.clone()}else{n.id.clone()}
     let .Some(p)=lookup(s.now.doc.sheets[page].root,parent) else {return}
     let k=p.children.len()
     let root=p.id==s.now.doc.sheets[page].root.id
-    let c=if copy is .Some(branch) {duplicate(branch)}else{node(if root {tr("分支主题 ${k+1}","Main Topic ${k+1}")}else{tr("细分主题 ${k+1}","Subtopic ${k+1}")})}
+    let c=node(if root {tr("分支主题 ${k+1}","Main Topic ${k+1}")}else{tr("细分主题 ${k+1}","Subtopic ${k+1}")})
     let before=s.now.clone()
     if root {assign_branch(mut s.now.doc.sheets[page].root,mut c,if after {n.id.clone()}else{""})}
     let id=c.id.clone()
-    let marks=std.mem.take(mut c.annotations)
     let at=if after {pos.1+1}else{k}
     if !change(mut s.now.doc.sheets[page].root,parent,.Insert(move c,at)) {s.now=move before;return}
     s.now.selected=[move id]
-    if copy is .Some(_) {
-        for m in marks {s.now.doc.sheets[page].root.annotations.push(m.clone())}
-        commit(mut s,move before);return
-    }
     if !valid(s.now.doc) {s.now=move before;alert(tr("主题超过 60 层","A map can have up to 60 levels."));return}
     s.past.push(move before)
-    refresh(mut s,false);rename(mut s,true)
+    s.pending=true;refresh(mut s,false);rename(mut s,true)
 }
 fn finish(mut s:App,text:str,accept:bool) needs { Mac } {
     if s.editing=="" {return}
-    let id=s.editing.clone();s.editing=""
+    let id=s.editing.clone();s.editing="";s.span_from=0;s.span_to=0
     let fresh=s.pending;s.pending=false
     let before=if fresh {s.past.try_pop() ?? return}else{s.now.clone()}
     let name=text.trim()
     if !accept || name=="" {s.now=move before;refresh(mut s,false);return}
     if !fresh && primary(s) is .Some(old) && old.title==name {return}
-    let _=change(mut s.now.doc.sheets[s.now.page].root,id,.Title(name.clone()))
-    commit(mut s,move before)
-}
-
-// Resolve the system clipboard once. A batch of plain lines is one undo step.
-fn paste_text(mut s:App,text:str) needs { Mac } {
-    if s.now.selected.len()!=1 || text.trim()=="" {return}
-    if text==s.clip_text && s.clip is .Some(_) {add_node(mut s,false,s.clip.clone());return}
-    let rows=text.replace("\r\n","\n").replace("\r","\n").split("\n")
-    if rows.len()==1 {add_node(mut s,false,.Some(node(text.trim())));return}
-    if rows.len()>20000 {alert(tr("一次最多粘贴 20000 行","Paste up to 20,000 lines at a time."));return}
-    let before=s.now.clone()
-    let parent=selected(s)
-    let uid_list:Vec<str> = []
-    let page=s.now.page
-    let root=parent==s.now.doc.sheets[page].root.id
-    if root {pin_branches(mut s.now.doc.sheets[page].root)}
-    let start=s.now.doc.sheets[page].root.children.len()
-    let left=0u64
-    let color=0u64
-    let used:Set<u64> = Set.new()
-    if root {
-        for c in s.now.doc.sheets[page].root.children {
-            if c.branch_side is .Some(side) && side=="Left" {left+=1}
-            if c.branch_color is .Some(v) {let _=used.insert(v)}
-        }
-    }
-    for row in rows {
-        if row.trim()=="" {continue}
-        let n=node(row.trim())
-        if root {
-            let side=if left*2>start+uid_list.len() {"Right"}else{"Left"}
-            if side=="Left" {left+=1}
-            while used.contains(color) {color+=1}
-            n.branch_color=.Some(color);color+=1;n.branch_side=.Some(move side)
-        }
-        uid_list.push(n.id.clone())
-        if !change(mut s.now.doc.sheets[s.now.page].root,parent,.Insert(move n,9999999)) {s.now=move before;return}
-    }
-    if uid_list.is_empty() {return}
-    s.now.selected=move uid_list
+    let runs=if primary(s) is .Some(old) {edited_spans(old,name)}else{[]}
+    let _=change(mut s.now.doc.sheets[s.now.page].root,id,.Rich(name.clone(),move runs))
     commit(mut s,move before)
 }
 fn topic_info(mut s:App) needs { Mac } {
-    let .Some(n)=primary(s) else {return}
-    let fields:Vec<str> = [n.details.note.clone(),n.details.link.clone(),join(n.details.tags,", "),if n.details.image is .Some(data) {data.clone()}else{""}]
-    let data=take_text(Mac.details(std.json.encode(fields)))
-    let values=std.json.decode<Vec<str>>(data) ?? return
-    if values.len()!=4 || values==fields {return}
-    let info=n.details.clone()
-    info.note=values[0].clone();info.link=values[1].trim();info.tags=tags(values[2])
-    info.image=if values[3]=="" {.None}else{.Some(values[3].clone())}
-    let before=s.now.clone()
-    if change(mut s.now.doc.sheets[s.now.page].root,n.id,.Info(move info)) {commit(mut s,move before)}
+    if s.now.selected.is_empty() {return}
+    if s.now.selected.len()>1 {s.now.selected=[selected(s)]}
+    if s.focus {action(mut s,"focus",0)}
+    if s.right==0.0 {action(mut s,"right",0)}
+    s.panel=0;s.mark=0;s.reveal_content=true
+    let _=s.folded_groups.remove(3)
 }

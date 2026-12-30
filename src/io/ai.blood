@@ -38,7 +38,7 @@ fn ai_ready(s:App) -> bool {
 }
 
 fn edit_ai_endpoint(mut s:App) needs { Mac } {
-    let .Some(url)=prompt(tr("聊天接口完整地址（留空则关闭 AI）","Chat endpoint URL (leave blank to turn off AI)"),s.prefs.endpoint) else {return}
+    let .Some(url)=edit_at(ai_value_rect(field_bounds(s,"aiEndpoint",0)),s.prefs.endpoint,tr("聊天接口完整地址","Chat endpoint URL")) else {return}
     let trimmed=url.trim()
     if trimmed=="" {
         s.prefs.endpoint="";s.prefs.model=""
@@ -54,7 +54,7 @@ fn edit_ai_endpoint(mut s:App) needs { Mac } {
 }
 
 fn edit_ai_model(mut s:App) needs { Mac } {
-    let .Some(model)=prompt(tr("模型名称（如 gpt-4o-mini）","Model name (e.g. gpt-4o-mini)"),s.prefs.model) else {return}
+    let .Some(model)=edit_at(ai_value_rect(field_bounds(s,"aiModel",0)),s.prefs.model,tr("模型名称","Model")) else {return}
     let trimmed=model.trim()
     if s.prefs.model!=trimmed {
         s.prefs.model=trimmed;prefs(mut s)
@@ -67,7 +67,7 @@ fn edit_ai_key(mut s:App) needs { Mac } {
         alert(tr("请先填写有效的接口地址","Enter a valid endpoint URL first."))
         return
     }
-    if !Mac.key(ep) {alert(tr("钥匙串未更新","Keychain was not updated."))}
+    let _=write_ai_key(s,ep)
 }
 
 fn clear_ai_config(mut s:App) needs { Mac } {
@@ -76,13 +76,21 @@ fn clear_ai_config(mut s:App) needs { Mac } {
     prefs(mut s)
 }
 
+// Credentials never cross the native secure field / Keychain boundary.
+fn write_ai_key(s:App,endpoint:str) -> bool needs { Mac } {
+    let r=ai_value_rect(field_bounds(s,"aiKey",0))
+    if r.w<=0.0 {return false}
+    let status=Mac.key(endpoint,r.x,r.y+3.0,r.w,26.0)
+    if status==2 {alert(tr("钥匙串未更新","Keychain was not updated."))}
+    status==1
+}
 fn configure_ai(mut s:App) needs { Mac } {
-    let .Some(url)=prompt(tr("聊天接口完整地址","Chat endpoint URL"),s.prefs.endpoint) else {return}
+    let .Some(url)=edit_at(ai_value_rect(field_bounds(s,"aiEndpoint",0)),s.prefs.endpoint,tr("聊天接口完整地址","Chat endpoint URL")) else {return}
     let trimmed=url.trim()
-    if trimmed=="" {s.prefs.endpoint="";s.prefs.model="";return}
+    if trimmed=="" {return}
     if !ai_endpoint_valid(trimmed) {alert(tr("远端仅允许 HTTPS，本地回环允许 HTTP","Use HTTPS for remote servers or HTTP for localhost."));return}
-    let .Some(model)=prompt(tr("模型名称","Model"),s.prefs.model) else {return}
-    if !Mac.key(trimmed) {alert(tr("钥匙串未更新","Keychain was not updated."));return}
+    let .Some(model)=edit_at(ai_value_rect(field_bounds(s,"aiModel",0)),s.prefs.model,tr("模型名称","Model")) else {return}
+    if model.trim()=="" || !write_ai_key(s,trimmed) {return}
     s.prefs.endpoint=trimmed;s.prefs.model=model.trim()
 }
 
@@ -92,14 +100,14 @@ fn ai_sidebar(mut s:App) needs { Mac } {
     let w=high(40.0,s.left-24.0)
     let y=104.0
     if !ai_ready(s) {
-        let card=Rect{x,y,w,h:140.0}
+        let card=Rect{x,y,w,h:148.0}
         solid(card,10.0,p.plate)
         Mac.image("icons/kubai/diagram-flow-horizontal.svg",x+12.0,y+14.0,16.0,16.0,p.dim,false)
-        Mac.text(tr("AI 助手默认关闭","AI is off"),x+34.0,y+12.0,w-46.0,20.0,13.0,p.fg,true,false)
-        Mac.text(tr("配置自有模型接口后，可","Connect a model to"),x+12.0,y+40.0,w-24.0,18.0,12.0,p.dim,false,false)
-        Mac.text(tr("扩展分支或生成新导图。","expand or create maps."),x+12.0,y+58.0,w-24.0,18.0,12.0,p.dim,false,false)
-        Mac.text(tr("发送前均需确认，不上传文件。","Review before sending."),x+12.0,y+78.0,w-24.0,18.0,11.0,p.dim,false,false)
-        let btn=Rect{x:x+12.0,y:y+100.0,w:w-24.0,h:32.0}
+        Mac.text(tr("AI 助手默认关闭","AI is off"),x+36.0,y+12.0,w-48.0,20.0,13.0,p.fg,true,false)
+        Mac.text(tr("连接模型来扩展主题","Connect a model to"),x+12.0,y+36.0,w-24.0,20.0,12.0,p.dim,false,false)
+        Mac.text(tr("或生成新导图。","build or grow maps."),x+12.0,y+56.0,w-24.0,20.0,12.0,p.dim,false,false)
+        Mac.text(tr("发送前由你确认","You confirm first."),x+12.0,y+76.0,w-24.0,20.0,11.0,p.dim,false,false)
+        let btn=Rect{x:x+12.0,y:y+104.0,w:w-24.0,h:32.0}
         let bg=if s.hover=="extend:0" {p.selected}else{pref_control_bg(s.dark)}
         solid(btn,8.0,bg)
         label(btn,tr("前往 AI 设置","AI Settings"),12.0,p.fg,true)
@@ -132,24 +140,28 @@ fn ai_sidebar(mut s:App) needs { Mac } {
     Mac.text(topic_title,x+12.0,y+30.0,w-24.0,22.0,13.0,p.fg,true,false)
     Mac.text(tr("模型：${s.prefs.model}","Model · ${s.prefs.model}"),x+12.0,y+56.0,w-24.0,18.0,11.0,p.dim,false,false)
 
-    let r1=Rect{x,y:y+96.0,w,h:32.0}
+    let input=Rect{x,y:y+96.0,w,h:high(80.0,low(224.0,s.h-376.0))}
+    solid(input,10.0,p.plate)
+    Mac.text(tr("输入想法或粘贴大纲","Ideas or outline"),x+8.0,input.y+6.0,w-16.0,20.0,12.0,p.dim,false,false)
+    let _=Mac.composer(1,s.now.doc.id,x+4.0,input.y+26.0,w-8.0,input.h-30.0)
+    let controls=input.y+input.h+12.0
+    let r1=Rect{x,y:controls,w,h:32.0}
     solid(r1,8.0,if has_target && s.hover=="extend:0" {p.selected}else if has_target {p.plate}else{pref_control_bg(s.dark)})
     label(r1,tr("扩展选中主题","Expand Topic"),12.0,if has_target {p.fg}else{p.dim},has_target)
     s.hits.push(Hit{key:if has_target {"extend"}else{"disabled"},arg:0,rect:r1})
 
-    let r2=Rect{x,y:y+136.0,w,h:32.0}
+    let r2=Rect{x,y:controls+40.0,w,h:32.0}
     solid(r2,8.0,if s.hover=="generate:0" {p.selected}else{pref_control_bg(s.dark)})
     label(r2,tr("文本生成新导图","Map from Text"),12.0,p.fg,false)
     s.hits.push(Hit{key:"generate",arg:0,rect:r2})
 
-    let r3=Rect{x,y:y+180.0,w,h:28.0}
+    let r3=Rect{x,y:controls+84.0,w,h:28.0}
     if s.hover=="aiSettings:0" {solid(r3,8.0,p.selected)}
     Mac.image("icons/kubai/palette.svg",x+10.0,r3.y+6.0,16.0,16.0,p.dim,false)
     Mac.text(tr("AI 接口设置…","AI Settings…"),x+32.0,r3.y,w-40.0,28.0,12.0,p.dim,false,false)
     s.hits.push(Hit{key:"aiSettings",arg:0,rect:r3})
 
-    Mac.text(tr("发送前均预览确认范围","Review before sending."),x+4.0,y+220.0,w-8.0,18.0,11.0,p.dim,false,false)
-    Mac.text(tr("不上传整份导图文件","Map files stay local."),x+4.0,y+238.0,w-8.0,18.0,11.0,p.dim,false,false)
+    Mac.text(tr("发送前会请你确认","Review before sending."),x+4.0,controls+120.0,w-8.0,18.0,11.0,p.dim,false,false)
 }
 
 fn run_ai(mut s:App,new_map:bool) needs { Mac } {
@@ -158,8 +170,9 @@ fn run_ai(mut s:App,new_map:bool) needs { Mac } {
     let k=if new_map {0u64}else{index_of(s.map,selected(s))}
     if k>=s.map.items.len() || (!new_map && s.now.selected.len()!=1) {return}
     let target_node=s.map.items[k]
-    let .Some(q)=prompt(if new_map {tr("根据文本生成导图","Create Map from Text")}else{tr("扩展主题 · ${target_node.title}","Expand Topic · ${target_node.title}")},"") else {return}
-    if q.trim()=="" || q.len>16000 {return}
+    let q=take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))
+    if q.trim()=="" {let _=Mac.composer(3,s.now.doc.id,0.0,0.0,0.0,0.0);return}
+    if q.len>16000 {alert(tr("请将输入缩短到 16000 字节以内","Shorten the input to 16,000 bytes."));return}
     let text=if new_map {q.clone()}else{"${target_node.title}\n$q"}
     if Mac.ask(tr("发送至 ${s.prefs.endpoint}","Send to ${s.prefs.endpoint}"),text,tr("生成|取消","Generate|Cancel"))!=0 {return}
     let req=Request{model:s.prefs.model.clone(),messages:[

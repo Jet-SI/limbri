@@ -23,11 +23,11 @@ LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts
 | 目录 | 职责 | 入口 |
 | --- | --- | --- |
 | [model](model/) | 文档结构、主题树、标注、布局和配色目录 | [文档](model/document.blood) · [树操作](model/tree.blood) |
-| [editor](editor/) | 编辑会话、键鼠命令、撤销、拖拽和查找 | [会话](editor/session.blood) · [事件](editor/events.blood) · [布局](editor/layout.blood) |
+| [editor](editor/) | 编辑会话、键鼠命令、撤销、拖拽和查找 | [会话](editor/session.blood) · [事件](editor/events.blood) · [布局](editor/layout.blood) · [剪贴板](editor/clipboard.blood) · [分支导航](editor/navigation.blood) |
 | [ui](ui/) | 主页、画布、工具栏、属性面板和设置 | [主页](ui/paint.blood) · [画布](ui/canvas.blood) · [样式面板](ui/inspector.blood) |
 | [io](io/) | 本地存储、格式转换与可选 AI 接口 | [存储](io/storage.blood) · [导入导出](io/exchange.blood) · [XMind](io/xmind.blood) · [AI](io/ai.blood) |
-| [macos](macos/) | 原生窗口、输入、绘制、网络和钥匙串 | [Blood 接口](macos/platform.blood) · [AppKit 实现](macos/host.m) |
-| [tests](tests/) | 仅在测试时编译的单元测试 | [文档](tests/document_tests.blood) · [外观与动效](tests/design_tests.blood) |
+| [macos](macos/) | 原生窗口、输入、绘制、网络和钥匙串 | [Blood 接口](macos/platform.blood) · [AppKit 实现](macos/host.m) · [编辑浮层](macos/popover.m) · [调色板](macos/color_picker.m) · [应用内更新](macos/updates.m) |
+| [tests](tests/) | 仅在测试时编译的单元测试 | [文档](tests/document_tests.blood) · [外观与动效](tests/design_tests.blood) · [批量编辑](tests/clipboard_tests.blood) · [视图与拖动](tests/navigation_tests.blood) |
 | [diagnostics](diagnostics/) | 可执行文件的 `--smoke` 和 `--bench` 入口 | [窗口测试与性能测量](diagnostics/smoke.blood) |
 
 [assets](../assets/) 中的品牌、图标和内置模板随应用打包。[scripts](../scripts/) 提供构建、兼容性验证和打包入口。[third_party](../third_party/) 保存图标许可。生成的 SDK、应用和测试产物请放在 `target/` 中。

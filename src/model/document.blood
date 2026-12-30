@@ -3,13 +3,28 @@ namespace limbri
 @std.Json(deny_unknown_fields)
 @derive(std.Json)
 struct Style {
-    shape:str="Auto", fill:str="Auto", scale:str="Normal", weight:str="Auto"
+    shape:str="Auto", fill:str="Auto", scale:str="Normal", weight:str="Auto",
+    font:str="Auto", size:u64=0, ink:str="Auto", align:str="Center", decoration:u64=0,
+    border:str="Auto", border_width:u64=0, width:u64=0, structure:str="Auto",
+    border_pattern:u64=0, line_pattern:u64=0,
+    line:str="Auto", line_color:str="Auto", line_width:u64=0, line_end:str="Auto",
+    @std.Json(omit_empty:true) reverse_children:Option<bool> = .None,
+    @std.Json(omit_empty:true) branch_rainbow:Option<bool> = .None
 }
 @std.Json(deny_unknown_fields)
 @derive(std.Json)
 struct Canvas {
     skeleton:str="MindMapClassic", palette:str="Limbri", monochrome:bool=false,
-    compact:bool=false, background:str="Auto", straight:bool=false, thin:bool=false
+    compact:bool=false, background:str="Auto", straight:bool=false, thin:bool=false,
+    font:str="Auto", cjk_font:str="Auto", ink:str="Auto", grid:bool=false, equal_width:bool=false, balance:bool=false,
+    free_layout:bool=false, flexible_floating:bool=false, topic_overlap:bool=false, show_notes:bool=false, color_floating:bool=true, follow_links:bool=false,
+    rainbow:bool=true, line_color:str="Auto", line_end:str="None",
+    @std.Json(omit_empty:true) line:str="",
+    @std.Json(omit_empty:true) line_width:Option<u64> = .None,
+    @std.Json(omit_empty:true) swatches:Vec<str> = [],
+    watermark_off:bool=false, watermark_font:str="Auto", watermark_size:u64=18,
+    watermark_bold:bool=false, watermark_color:str="Auto",
+    watermark:str="", opacity:u64=15, angle:i64= -30, density:u64=1
 }
 @std.Json(deny_unknown_fields)
 @derive(std.Json)
@@ -22,7 +37,18 @@ struct Compare { profile:str, weights:Vec<u8> }
 @std.Json(deny_unknown_fields)
 @derive(std.Json)
 struct Stroke {
-    dashed:bool=false, thick:bool=false, color:Option<str> = .None, bend:i16=0, arrows:str="end"
+    dashed:bool=false, thick:bool=false, color:Option<str> = .None, bend:i16=0, arrows:str="end",
+    @std.Json(omit_empty:true) pattern:Option<u64> = .None,
+    @std.Json(omit_empty:true) width:Option<u64> = .None,
+    @std.Json(omit_empty:true) shape:Option<str> = .None,
+    @std.Json(omit_empty:true) fill:Option<str> = .None,
+    @std.Json(omit_empty:true) start_arrow:Option<str> = .None,
+    @std.Json(omit_empty:true) end_arrow:Option<str> = .None,
+    @std.Json(omit_empty:true) label_font:Option<str> = .None,
+    @std.Json(omit_empty:true) label_size:Option<u64> = .None,
+    @std.Json(omit_empty:true) label_bold:Option<bool> = .None,
+    @std.Json(omit_empty:true) label_color:Option<str> = .None,
+    @std.Json(omit_empty:true) label_decoration:Option<u64> = .None
 }
 @std.Json(deny_unknown_fields)
 @derive(std.Json)
@@ -30,10 +56,15 @@ struct Mark {
     kind:str, members:Vec<str>, label:str, summary_topic:Option<Node> = .None, style:Option<Stroke> = .None
 }
 @std.Json(deny_unknown_fields)
+@derive(Copy, std.Json)
+struct FloatPos { x:f64, y:f64, detached:bool=true }
+@std.Json(deny_unknown_fields)
 @derive(std.Json)
 struct Node {
     id:str, title:str, children:Vec<Node>, collapsed:bool,
+    @std.Json(omit_empty:true) runs:Vec<RichRun> = [],
     branch_side:Option<str> = .None, branch_color:Option<u64> = .None,
+    @std.Json(omit_empty:true) floating:Option<FloatPos> = .None,
     style:Style=Style {}, details:Details=Details {},
     @std.Json(omit_empty:true) annotations:Vec<Mark> = [],
     @std.Json(omit_empty:true) tag_colors:Map<str,str> = Map.new(),
@@ -77,10 +108,13 @@ fn valid_node(n:Node,depth:u64,root:bool,mut seen:Set<str>,mut local:Set<str>) -
     if depth>60 || !register(mut seen,n.id) || (!root && !n.annotations.is_empty()) {return false}
     let _=local.insert(n.id.clone())
     if n.branch_side is .Some(side) {if side!="Left" && side!="Right" {return false}}
+    if n.floating is .Some(pos) {
+        if depth!=2 || !(pos.x>= -1000000.0 && pos.x<=1000000.0 && pos.y>= -1000000.0 && pos.y<=1000000.0) {return false}
+    }
     let st=n.style
-    if !fill_ok(st.fill) || !(st.shape=="Auto"||st.shape=="Rounded"||st.shape=="Rectangle"||st.shape=="Capsule") {return false}
-    if !(st.scale=="Normal"||st.scale=="Small"||st.scale=="Large") || !(st.weight=="Auto"||st.weight=="Regular"||st.weight=="Bold") {return false}
-    for pair in n.tag_colors.entries() {if pair.0.trim()=="" || pair.1=="Auto" || !fill_ok(pair.1) {return false}}
+    if !valid_style(st) {return false}
+    if !(st.scale=="Normal"||st.scale=="Small"||st.scale=="Large") || !weight_ok(st.weight) || !valid_runs(n.title,n.runs) {return false}
+    for pair in n.tag_colors.entries() {if pair.0.trim()=="" || pair.1=="Auto" || (!fill_ok(pair.1) && !hex_ok(pair.1)) {return false}}
     if n.ratings.len()!=2 {return false}
     for row in n.ratings {
         if row.len()!=3 {return false}
@@ -93,19 +127,20 @@ fn valid_node(n:Node,depth:u64,root:bool,mut seen:Set<str>,mut local:Set<str>) -
     for c in n.children {if !valid_node(c,depth+1,false,mut seen,mut local) {return false}}
     true
 }
+fn valid_canvas(c:Canvas) -> bool {
+    let bg=c.background
+    if !(bg=="Auto" || bg=="Paper" || bg=="White" || bg=="Gray" || opaque_hex(bg)) {return false}
+    if skeleton(skeleton_index(c.skeleton))!=c.skeleton || !valid_paint(c) {return false}
+    for i in 0..8u64 {if palette(i)==c.palette {return true}}
+    false
+}
 fn valid(d:Doc) -> bool {
     let seen:Set<str> = Set.new()
     if d.schema_version!=1 || d.sheets.is_empty() || !register(mut seen,d.id) {return false}
     for sh in d.sheets {
         let local:Set<str> = Set.new()
         if !register(mut seen,sh.id) || !valid_node(sh.root,1,true,mut seen,mut local) {return false}
-        let ok=false
-        for i in 0..18u64 {if skeleton(i)==sh.canvas.skeleton {ok=true}}
-        if !ok {return false}
-        ok=false
-        for i in 0..8u64 {if palette(i)==sh.canvas.palette {ok=true}}
-        let bg=sh.canvas.background
-        if !ok || !(bg=="Auto"||bg=="Paper"||bg=="White"||bg=="Gray") {return false}
+        if !valid_canvas(sh.canvas) {return false}
         for m in sh.root.annotations {
             if m.summary_topic is .Some(sub) {
                 if m.kind!="summary" || !valid_node(sub,1,false,mut seen,mut local) {return false}
@@ -117,8 +152,7 @@ fn valid(d:Doc) -> bool {
             if m.kind=="summary" && m.summary_topic is .None && m.label.trim()=="" {return false}
             let length=0u64
             for ch in m.label.chars() {length+=1; if ch<32 || (ch>=127 && ch<=159) {return false}}
-            let ms=if m.style is .Some(custom) {custom.clone()}else{Stroke{}}; if length>80 || !(ms.arrows=="end"||ms.arrows=="both"||ms.arrows=="none") {return false}
-            if ms.color is .Some(c) {if !fill_ok(c) {return false}}
+            let ms=if m.style is .Some(custom) {custom.clone()}else{Stroke{}}; if length>80 || !valid_stroke(m.kind,ms) {return false}
             let members:Set<str> = Set.new()
             for id in m.members {
                 if !local.contains(id) || members.contains(id) {return false}

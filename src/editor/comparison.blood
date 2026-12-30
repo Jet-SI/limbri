@@ -11,6 +11,7 @@ fn compare_action(mut s:App,key:str,i:u64) needs { Mac } {
     if key=="candidate" {
         if i>=root.children.len() {return}
         let id=root.children[i].id.clone()
+        if !s.views.is_empty() {s.views.clear();refresh(mut s,true)}
         if root.collapsed {
             let before=s.now.clone()
             s.now.doc.sheets[page].root.collapsed=false

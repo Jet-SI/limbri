@@ -1,0 +1,73 @@
+namespace limbri
+
+test "all topic shape choices round trip and only new shapes require newer readers" {
+    provide { Mac } {
+        let d=document(node("A note containing \"shape\":\"Diamond\""))
+        d.sheets[0].root.children=[node("Child")]
+        let choices=style_choices("shape")
+        assert choices.len()==10
+        for i in 0..choices.len() {
+            assert shape_id(choices[i])==i
+            d.sheets[0].root.children[0].style.shape=choices[i].clone()
+            let raw=encode_map(d)
+            assert !raw.contains("\"font\":")
+            assert needs_new_reader(raw)==(i>=4)
+            let .Some(restored)=decode(raw) else {assert false;return}
+            assert restored.sheets[0].root.children[0].style.shape==choices[i]
+        }
+        d.sheets[0].root.style.shape="Unknown"
+        assert !valid_style(d.sheets[0].root.style) && decode(encode_map(d)) is .None
+    }
+}
+
+test "new topic outlines contain the content band and meet horizontal wires" {
+    let r=Rect{x:10.0,y:20.0,w:180.0,h:120.0}
+    let choices=style_choices("shape")
+    for i in 4..choices.len() {
+        let shape=choices[i]
+        let band=topic_content(shape,r)
+        for x in [band.x,band.x+band.w] {
+            for y in [band.y,band.y+band.h] {assert shape_extent(shape,r,x,y)<1.000001}
+        }
+        assert shape_extent(shape,r,r.x,r.y)>1.0
+        let wire=wire_bounds(shape,r)
+        let cy=r.y+r.h/2.0
+        assert norm(shape_extent(shape,r,wire.x,cy)-1.0)<0.000001
+        assert norm(shape_extent(shape,r,wire.x+wire.w,cy)-1.0)<0.000001
+        let tip=shape_socket(shape,r,r.x-150.0,r.y-40.0)
+        assert norm(shape_extent(shape,r,tip.0,tip.1)-1.0)<0.000001
+    }
+}
+
+test "shape changes wrap the title at the inner width and preserve undo and redo" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("中文标题 Title 123")
+        root.details.tags=["tag"]
+        root.details.note="Text that wraps inside the chosen shape."
+        root.style=Style{width:160,align:"Left",border_width:2,border_pattern:1}
+        let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false}
+        s.now.doc.sheets[0].canvas.show_notes=true
+        reset_selection(mut s)
+        refresh(mut s,true)
+        let choices=style_choices("shape")
+        for i in 4..choices.len() {
+            choose_index(mut s,"pick.shape",i)
+            let item=s.map.items[0]
+            assert item.shape==choices[i] && norm(item.rect.w-160.0)<0.00001
+            let band=topic_content(item.shape,item.rect)
+            let available=band.w-text_inset(item.shape)*2.0
+            for line in item.lines {assert Mac.measure(line,item.size,item.bold)<=available+1.0}
+            for line in item.note_lines {assert Mac.measure(line,12.0,false)<=available+1.0}
+            assert title_band(item,band,1.0).h>=(item.size+6.0)*item.lines.len().to_f64()
+            let (options,current,kind)=menu_choices(s,"pick.shape")
+            assert current==i && kind=="shape" && options[i]!=options[0]
+        }
+        history(mut s,false)
+        assert selected_style(s).shape=="Trapezoid"
+        history(mut s,true)
+        assert selected_style(s).shape=="Octagon" && selected_style(s).border_pattern==1
+        apply_topic(mut s,"resetTopic",0)
+        assert style_default(selected_style(s))
+    }
+}

@@ -1,6 +1,8 @@
 namespace limbri
 
 fn design_smoke(mut s:App,output:str) needs { Mac } {
+    let review=s.clone()
+    compact_ui_smoke(mut review,output)
     // Real AppKit timer, no wall clock assumptions for intermediate frames.
     Mac.wake(4)
     let tick=Input{}
@@ -77,4 +79,68 @@ fn design_smoke(mut s:App,output:str) needs { Mac } {
     assert home_items(s).is_empty()
     down(mut s,Input{kind:2,x:208.0+(s.w-208.0)/2.0,y:248.0})
     assert s.section==0
+}
+
+// Exercise the smallest two-pane layout with real input against disposable files.
+fn compact_ui_smoke(mut s:App,output:str) needs { Mac } {
+    s.w=840.0;s.h=500.0;s.folder="";s.path="";s.home=true;s.section=0
+    let file="$output-2.limbri"
+    let label=path_name(file)
+    assert Mac.write(file,std.json.encode(s.now.doc),false)
+    s.prefs.recent=["/A/map-10.limbri","/Z/map-2.limbri",file.clone(),"/B/$label"]
+    s.prefs.grid=true;s.prefs.sort_name=true;s.prefs.favorites=[]
+    let items=home_items(s)
+    assert items.len()==5 && items[0].key=="new" && items[1].arg==2 && items[2].arg==1
+    assert items[3].arg==3 && home_item_hint(items,items[3],false)==file
+    s.section=1
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"showRecent",0,0)
+    assert s.section==0
+    s.search="not-in-the-library"
+    Mac.begin();paint(mut s);Mac.end()
+    let clear=control_rect(s,"clearSearch",0)
+    assert clear.w==32.0 && clear.h==32.0
+    click_control(mut s,"clearSearch",1,0)
+    assert s.search==""
+    s.search=label.clone()
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"star",3,0)
+    assert s.prefs.favorites.len()==1 && s.prefs.favorites[0]==file
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-sorted.png",s.w,s.h)
+    s.section=1;s.prefs.grid=false
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"recent",3,0)
+    assert !s.home && s.path==file && s.map.items.len()==13
+
+    s.left=184.0;s.right=216.0;s.ai=false;s.dark=false
+    s.motion=Motion{reduced:true}
+    refresh(mut s,true)
+    let cam=s.cam
+    Mac.begin();paint(mut s);Mac.end()
+    let x=s.left+4.0
+    point(mut s,2,x,180.0,0);point(mut s,3,68.0,180.0,0);point(mut s,4,68.0,180.0,0)
+    assert s.left==0.0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"left",0,0)
+    assert s.left==184.0 && s.cam.x==cam.x && s.cam.y==cam.y
+    s.left=168.0;s.ai=true
+    scroll(mut s,Input{x:48.0,y:200.0,dy: -100.0})
+    assert s.outline_scroll==0.0
+    s.ai=false;s.path="/tmp/项目-2026-12-30-v1.limbri"
+    s.now.doc.sheets[0].canvas.background="#181620"
+    s.now.doc.sheets[0].root.style.line_color="#BB0099"
+    s.now.doc.sheets[0].root.children[0].children[0].title="周二记录 · Design review 03"
+    refresh(mut s,true)
+    let c=s.now.doc.sheets[0].canvas
+    assert filename_ink(c,false)==0xffffff && filename_ink(c,true)==0xffffff
+    assert outline_color(s.map,map_ink(c,false),s.map.items[1],false)==0xbb0099
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-contrast.png",s.w,s.h)
+    let row=control_rect(s,"jump",2)
+    if hit_test(s,row.x+32.0,row.y+16.0) is .Some(h) {
+        assert h.key=="jump"
+        start_hover(mut s,h)
+        assert s.hint==s.map.items[2].title
+    }else{assert false}
 }

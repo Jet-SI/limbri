@@ -1,0 +1,371 @@
+namespace limbri
+
+fn test_library_app(move doc:Doc,folder:str,file_name:str) -> App needs { Mac } {
+    let s=App{
+        now:Snapshot{doc:move doc,page:0,selected:[],rev:0},
+        prefs:Prefs{},
+        folder:folder.clone(),
+        home:false,
+        right:inspector_width()
+    }
+    s.library.file_name=file_name.clone()
+    reset_selection(mut s)
+    refresh(mut s,true)
+    move s
+}
+
+test "custom palette library saves 6 colors cleanly, applies via commit, supports undo/redo and CRUD" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("秘密标题")
+        root.details.note="私有备注"
+        root.children=[node("主枝一"),node("主枝二")]
+        let doc=document(move root)
+        doc.sheets[0].canvas.swatches=["#112233","#224466","#336699","#4488CC","#55AAEE","#66CCFF"]
+        doc.sheets[0].canvas.rainbow=false
+        doc.sheets[0].canvas.line_color="#224466"
+        doc.sheets[0].canvas.watermark="内部机密"
+        doc.sheets[0].canvas.background="#F4F6FA"
+        let s=test_library_app(move doc,"","")
+
+        // Reject invalid names
+        assert !save_palette_item(mut s,"   ",false)
+        assert !save_palette_item(mut s,"bad\nname",false)
+
+        // Save multiple palettes
+        assert save_palette_item(mut s,"海洋蓝系",false)
+        let first_id=s.library.data.palettes[0].id.clone()
+        let encoded_first=std.json.encode(s.library.data.palettes[0])
+        assert !encoded_first.contains("秘密标题") && !encoded_first.contains("私有备注") && !encoded_first.contains("内部机密")
+
+        // Change canvas to a second palette and save it too
+        let c2=s.now.doc.sheets[0].canvas.clone()
+        c2.swatches=["#AA1122","#BB3344","#CC5566","#DD7788","#EE99AA","#FFBBCC"]
+        c2.rainbow=true
+        c2.line_color="Auto"
+        install_canvas(mut s,move c2)
+        assert save_palette_item(mut s,"珊瑚暖色",false)
+        assert s.library.data.palettes.len()==2 && s.library.palette_index==1
+        assert palette_display_name(mut s,s.now.doc.sheets[0].canvas)=="珊瑚暖色"
+
+        // Select first palette without clobbering current canvas, then apply it
+        assert select_palette_item(mut s,0)
+        assert s.library.palette_index==0
+        assert s.now.doc.sheets[0].canvas.swatches[0]=="#AA1122"
+        let past_before=s.past.len()
+        assert apply_saved_palette(mut s,0)
+        assert s.past.len()==past_before+1
+        let applied=s.now.doc.sheets[0].canvas
+        assert applied.swatches[0]=="#112233" && !applied.rainbow && applied.line_color=="#224466"
+        assert applied.watermark=="内部机密" && applied.background=="#F4F6FA"
+        assert map_ink(applied,false).spine==0x224466
+
+        // Undo & redo restore exact canvas state
+        history(mut s,false)
+        assert s.now.doc.sheets[0].canvas.swatches[0]=="#AA1122" && s.now.doc.sheets[0].canvas.rainbow
+        history(mut s,true)
+        assert s.now.doc.sheets[0].canvas.swatches[0]=="#112233" && !s.now.doc.sheets[0].canvas.rainbow
+
+        // Overwrite (edit) first palette from current canvas with modified color
+        let c3=s.now.doc.sheets[0].canvas.clone()
+        c3.swatches[0]="#0055AA"
+        install_canvas(mut s,move c3)
+        assert update_palette_item(mut s,0,false)
+        assert s.library.data.palettes[0].id==first_id && s.library.data.palettes[0].swatches[0]=="#0055AA"
+
+        // Rename, duplicate, delete
+        assert rename_palette_item(mut s,0,"深海方案",false)
+        assert s.library.data.palettes[0].name=="深海方案"
+        assert duplicate_palette_item(mut s,0,false)
+        assert s.library.data.palettes.len()==3
+        assert s.library.data.palettes[2].id!=first_id
+        assert s.library.data.palettes[2].name.starts_with("深海方案")
+        assert delete_palette_item(mut s,1,false)
+        assert s.library.data.palettes.len()==2
+        assert s.library.data.palettes[0].name=="深海方案"
+    }
+}
+
+test "custom style library captures safe canvas & per-level styles, protects content/watermarks, and applies atomically" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let src_root=node("源中心")
+        src_root.details.note="源备注"
+        src_root.style=Style{shape:"Capsule",fill:"#1E3A5F",size:22,ink:"#FFFFFF",weight:"Bold"}
+        let m1=node("源分支1")
+        m1.style=Style{shape:"Rounded",fill:"#E6F2FF",border:"#2B6CB0",border_width:2,line:"Elbow"}
+        let sub1=node("源细分1")
+        sub1.style=Style{shape:"Rectangle",fill:"Clear",size:12,ink:"#334455"}
+        m1.children=[move sub1]
+        let m2=node("源分支2")
+        m2.style=Style{shape:"Rounded",fill:"#E6F2FF",border:"#2B6CB0",border_width:2,line:"Elbow"}
+        let fl=node("源自由")
+        fl.floating=.Some(FloatPos{x:220.0,y:120.0,detached:true})
+        fl.style=Style{shape:"Capsule",fill:"Mint"}
+        let m1_id=m1.id.clone()
+        src_root.children=[move m1,move m2,move fl]
+        assert annotate(mut src_root,[m1_id],"summary")
+        if src_root.annotations[0].summary_topic is .Some(st_node) {
+            let copy=st_node.clone()
+            copy.style=Style{shape:"Rectangle",fill:"Peach",border_width:1,border:"#C05621"}
+            src_root.annotations[0].summary_topic=.Some(move copy)
+        }
+        let src_doc=document(move src_root)
+        src_doc.sheets[0].canvas=Canvas{
+            skeleton:"LogicRightElbow",
+            palette:"Ocean",
+            compact:true,
+            background:"#F7FAFF",
+            thin:true,
+            font:"Georgia",
+            cjk_font:"PingFang SC",
+            ink:"#1A2B3C",
+            grid:true,
+            equal_width:true,
+            follow_links:true,
+            line_end:"Arrow",
+            swatches:["#1D4ED8","#0F766E","#B45309","#7C3AED","#BE185D","#0369A1"],
+            show_notes:true,
+            free_layout:true,
+            watermark:"严禁外传",
+            watermark_off:false,
+            opacity:45,
+            angle:25,
+            density:2
+        }
+        let s=test_library_app(move src_doc,"","")
+        assert save_style_item(mut s,"商务蓝图",false)
+        assert s.library.data.styles.len()==1
+
+        // Encoded style must exclude content, watermark, show_notes and free_layout
+        let style_json=std.json.encode(s.library.data.styles[0])
+        assert !style_json.contains("源中心") && !style_json.contains("源备注") && !style_json.contains("严禁外传")
+        assert !style_json.contains("watermark") && !style_json.contains("show_notes") && !style_json.contains("free_layout")
+
+        // Build a different target map with rich user content & its own watermark
+        let dst_root=node("项目规划")
+        dst_root.details.note="目标核心备注"
+        dst_root.details.link="https://example.com"
+        dst_root.details.tags=["重要"]
+        dst_root.tag_colors.insert("重要","Violet")
+        let d1=node("阶段一")
+        d1.details.note="子备注"
+        d1.children=[node("任务 A"),node("任务 B")]
+        let d1_id=d1.id.clone()
+        let df=node("独立便签")
+        df.floating=.Some(FloatPos{x:180.0,y: -90.0,detached:true})
+        dst_root.children=[move d1,move df]
+        assert annotate(mut dst_root,[d1_id],"summary")
+        let dst_doc=document(move dst_root)
+        dst_doc.sheets[0].canvas.watermark="目标文档水印"
+        dst_doc.sheets[0].canvas.opacity=20
+        dst_doc.sheets[0].canvas.show_notes=false
+        dst_doc.sheets[0].canvas.free_layout=false
+        open_doc(mut s,move dst_doc,"","")
+        let before_json=std.json.encode(s.now.doc)
+
+        // Apply saved style to target map -> single commit, real layout & style changes, zero content loss
+        assert apply_saved_style(mut s,0)
+        assert s.past.len()==1
+        let sh=s.now.doc.sheets[0]
+        assert sh.canvas.skeleton=="LogicRightElbow" && sh.canvas.compact && sh.canvas.grid && sh.canvas.thin
+        assert sh.canvas.font=="Georgia" && sh.canvas.cjk_font=="PingFang SC" && sh.canvas.line_end=="Arrow"
+        assert sh.canvas.swatches[0]=="#1D4ED8"
+        // Target watermark and private display toggles preserved!
+        assert sh.canvas.watermark=="目标文档水印" && sh.canvas.opacity==20 && !sh.canvas.show_notes && !sh.canvas.free_layout
+        // Per-level node styles applied & content preserved!
+        assert sh.root.title=="项目规划" && sh.root.details.note=="目标核心备注" && sh.root.details.link=="https://example.com"
+        assert (sh.root.tag_colors.get("重要") ?? "")=="Violet"
+        assert sh.root.style.shape=="Capsule" && sh.root.style.fill=="#1E3A5F" && sh.root.style.size==22
+        assert sh.root.children[0].title=="阶段一" && sh.root.children[0].details.note=="子备注"
+        assert sh.root.children[0].style.border=="#2B6CB0" && sh.root.children[0].style.line=="Elbow"
+        assert sh.root.children[0].children[0].title=="任务 A" && sh.root.children[0].children[0].style.shape=="Rectangle" && sh.root.children[0].children[0].style.size==12
+        assert sh.root.children[1].title=="独立便签" && sh.root.children[1].style.fill=="Mint"
+        if sh.root.annotations[0].summary_topic is .Some(sub_sum) {
+            assert sub_sum.style.fill=="Peach" && sub_sum.style.border=="#C05621"
+        }else{assert false}
+        // Verify real canvas layout reflects updated styles
+        assert s.map.items[0].size==22.0 && s.map.items[0].shape=="Capsule"
+        assert valid(s.now.doc)
+
+        // Single undo restores the entire target map cleanly, redo reapplies
+        history(mut s,false)
+        assert std.json.encode(s.now.doc)==before_json
+        history(mut s,true)
+        assert s.now.doc.sheets[0].canvas.skeleton=="LogicRightElbow" && s.now.doc.sheets[0].root.style.size==22
+
+        // Style CRUD: update, rename, duplicate, select, delete
+        s.now.doc.sheets[0].canvas.compact=false
+        assert update_style_item(mut s,0,false)
+        assert !s.library.data.styles[0].canvas.compact
+        assert rename_style_item(mut s,0,"商务蓝图 V2",false)
+        assert duplicate_style_item(mut s,0,false)
+        assert s.library.data.styles.len()==2 && s.library.style_index==1
+        assert select_style_item(mut s,0) && s.library.style_index==0
+        assert delete_style_item(mut s,1,false) && s.library.data.styles.len()==1
+    }
+}
+
+test "library persists across restarts, survives discarded maps, and works across documents" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let file="limbri-lib-persist-${uid()}.json"
+        let doc_a=document(node("草稿导图"))
+        doc_a.sheets[0].canvas.swatches=["#2A6F97","#468FAF","#61A5C2","#89C2D9","#A9D6E5","#014F86"]
+        doc_a.sheets[0].root.style.shape="Capsule"
+        let s1=test_library_app(move doc_a,"../target",file)
+        assert save_palette_item(mut s1,"冷静蓝",false)
+        assert save_style_item(mut s1,"极简胶囊",false)
+
+        // Mutate doc A unsaved, then discard changes (simulating Don't Save / switching doc)
+        s1.now.rev=99
+        assert dirty(s1)
+        s1.saved=s1.now.rev
+        let doc_b=document(node("全新文档"))
+        open_doc(mut s1,move doc_b,"","")
+        assert s1.library.data.palettes.len()==1 && s1.library.data.styles.len()==1
+
+        // Simulate app restart with a fresh App instance pointing to the same folder & library file
+        let s2=initial("../target")
+        s2.library.file_name=file.clone()
+        s2.home=false
+        let doc_c=document(node("重启后文档"))
+        open_doc(mut s2,move doc_c,"","")
+        ensure_library(mut s2)
+        assert !s2.library.corrupted
+        assert s2.library.data.palettes.len()==1 && s2.library.data.palettes[0].name=="冷静蓝"
+        assert s2.library.data.styles.len()==1 && s2.library.data.styles[0].name=="极简胶囊"
+        assert apply_saved_style(mut s2,0)
+        assert s2.now.doc.sheets[0].root.style.shape=="Capsule"
+        assert s2.now.doc.sheets[0].canvas.swatches[0]=="#2A6F97"
+    }
+}
+
+test "corrupted library file is never overwritten on load or before write" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let bad_file="limbri-lib-corrupt-${uid()}.json"
+        let full_path="../target/$bad_file"
+        let broken="{\"schema_version\":1,\"palettes\":[{\"id\":\"not-a-uuid\",\"name\":\"broken\",\"swatches\":[\"#111\"]}]"
+        assert Mac.write(full_path,broken,true)
+
+        let s=test_library_app(document(node("根")),"../target",bad_file)
+        ensure_library(mut s)
+        assert s.library.corrupted
+        assert s.library.data.palettes.is_empty() && s.library.data.styles.is_empty()
+
+        // Every write attempt must fail and leave the corrupted file bytes completely intact
+        assert !save_palette_item(mut s,"新配色",false)
+        assert !save_style_item(mut s,"新风格",false)
+        assert take_text(Mac.read(full_path))==broken
+
+        // Also guard against disk file becoming corrupted after a valid initial load
+        let file2="limbri-lib-midcorrupt-${uid()}.json"
+        let path2="../target/$file2"
+        let s2=test_library_app(document(node("根")),"../target",file2)
+        assert save_palette_item(mut s2,"正常配色",false)
+        let broken2=r#"{"schema_version":999,"palettes":[],"styles":[]}"#
+        assert Mac.write(path2,broken2,true)
+        assert !save_palette_item(mut s2,"二次写入",false)
+        assert s2.library.corrupted
+        assert take_text(Mac.read(path2))==broken2
+
+        // After the damaged file is repaired externally, lib.reload recovers cleanly
+        let fixed=std.json.encode(LibraryFile{})
+        assert Mac.write(path2,fixed,true)
+        action(mut s2,"lib.reload",0)
+        assert !s2.library.corrupted
+        assert save_palette_item(mut s2,"恢复后配色",false)
+
+        // Long UTF-8 duplicate names stay valid without splitting multi-byte chars
+        let long_name="枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十"
+        assert valid_library_name(long_name)
+        let dup=duplicate_library_name(long_name," 副本")
+        assert valid_library_name(dup) && dup.ends_with(" 副本")
+    }
+}
+
+test "legacy and v1 documents stay valid and round-trip after applying library presets" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let legacy=r#"{"title":"旧版导图","collapsed":false,"children":[{"title":"分支 A","collapsed":false,"children":[{"title":"叶子 1","collapsed":false,"children":[]}]}]}"#
+        let .Some(doc)=decode(legacy) else {assert false;return}
+        let s=test_library_app(move doc,"","")
+
+        let preset_doc=document(node("模板"))
+        preset_doc.sheets[0].canvas.palette="Forest"
+        preset_doc.sheets[0].canvas.swatches=["#2D6A4F","#40916C","#52B788","#74C69D","#95D5B2","#1B4332"]
+        preset_doc.sheets[0].root.style.fill="Graphite"
+        preset_doc.sheets[0].root.children=[node("枝")]
+        preset_doc.sheets[0].root.children[0].style.shape="Capsule"
+        let src=test_library_app(move preset_doc,"","")
+        assert save_style_item(mut src,"森林风格",false)
+        s.library.data=src.library.data.clone()
+        s.library.loaded=true
+
+        assert apply_saved_style(mut s,0)
+        assert valid(s.now.doc)
+        let encoded=encode_map(s.now.doc)
+        let .Some(restored)=decode(encoded) else {assert false;return}
+        assert std.json.encode(restored)==std.json.encode(s.now.doc)
+        assert restored.sheets[0].root.title=="旧版导图"
+        assert restored.sheets[0].root.children[0].style.shape=="Capsule"
+    }
+}
+
+test "inspector mounts compact bilingual library controls and keeps template import/export" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let s=test_library_app(document(node("中心")),"","")
+        s.panel=1
+        s.right=216.0
+        for lang in ["zh","en"] {
+            Mac.language(lang)
+            // Empty library state
+            s.hits.clear()
+            Mac.begin()
+            let _=canvas_controls(mut s,Rect{x:20.0,y:64.0,w:184.0,h:600.0})
+            Mac.end()
+            let has_pal_save=false
+            let has_style_save=false
+            let has_import=false
+            let has_export=false
+            for h in s.hits {
+                if h.key=="lib.palette.save" {has_pal_save=true}
+                if h.key=="lib.style.save" {has_style_save=true}
+                if h.key=="inspect" && h.arg==7 {has_import=true}
+                if h.key=="inspect" && h.arg==8 {has_export=true}
+            }
+            assert has_pal_save && has_style_save && has_import && has_export
+        }
+        // Populated library state exposes picker, save, apply, update, and more controls without overlap
+        assert save_palette_item(mut s,"配色 A",false)
+        assert save_palette_item(mut s,"配色 B",false)
+        assert save_style_item(mut s,"风格 A",false)
+        assert save_style_item(mut s,"风格 B",false)
+        s.hits.clear()
+        Mac.begin()
+        let _=canvas_controls(mut s,Rect{x:20.0,y:64.0,w:184.0,h:600.0})
+        Mac.end()
+        let keys:Set<str> = Set.new()
+        let lib_hits:Vec<Hit> = []
+        for h in s.hits {
+            if h.key.starts_with("lib.") {
+                let _=keys.insert(h.key.clone())
+                lib_hits.push(h.clone())
+            }
+        }
+        for need in ["lib.palette.pick","lib.palette.save","lib.palette.apply","lib.palette.update","lib.palette.more","lib.style.pick","lib.style.save","lib.style.apply","lib.style.update","lib.style.more"] {
+            assert keys.contains(need)
+        }
+        for i in 0..lib_hits.len() {
+            for j in 0..i {
+                let a=lib_hits[i].rect
+                let b=lib_hits[j].rect
+                let overlap=a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y
+                assert !overlap
+            }
+        }
+        Mac.language("")
+    }
+}

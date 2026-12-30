@@ -1,0 +1,39 @@
+namespace limbri
+
+// Centered safe band for the title, image, notes and tags. Use the
+// same factors after sibling width equalization and when editing in place.
+fn content_factors(shape:str) -> (f64,f64) {
+    match shape {
+        "Ellipse"=>(0.70,0.70),"Diamond"=>(0.50,0.50),
+        "Hexagon"|"Parallelogram"|"Trapezoid"|"Octagon"=>(0.70,1.0),
+        _=>(1.0,1.0)
+    }
+}
+fn topic_content(shape:str,r:Rect) -> Rect {
+    let (fx,fy)=content_factors(shape)
+    if fx==1.0 {return r}
+    let w=r.w*fx;let h=r.h*fy
+    Rect{x:r.x+(r.w-w)/2.0,y:r.y+(r.h-h)/2.0,w,h}
+}
+fn text_inset(shape:str) -> f64 {if shape_id(shape)<4 {12.0}else{6.0}}
+
+// Normalized distance along a ray, with 1 on the outline. The cut corners
+// match topicVertices in host.m. Use signed axes for asymmetric slopes.
+fn shape_extent(shape:str,r:Rect,x:f64,y:f64) -> f64 {
+    let dx=(x-r.x)*2.0/r.w-1.0;let dy=(y-r.y)*2.0/r.h-1.0
+    let u=norm(dx);let v=norm(dy)
+    match shape {
+        "Ellipse"=>std.f64.sqrt(u*u+v*v),
+        "Diamond"=>u+v,
+        "Hexagon"=>high(v,u+0.30*v),
+        "Parallelogram"=>high(v,norm(dx+0.15*dy)/0.85),
+        "Trapezoid"=>high(v,(u-0.15*dy)/0.85),
+        "Octagon"=>high(high(u,v),(u+0.60*v)/1.30),
+        _=>high(u,v)
+    }
+}
+// Horizontal branches attach halfway down the sloped edge.
+fn wire_bounds(shape:str,r:Rect) -> Rect {
+    if shape!="Parallelogram" && shape!="Trapezoid" {return r}
+    Rect{x:r.x+r.w*0.075,y:r.y,w:r.w*0.85,h:r.h}
+}

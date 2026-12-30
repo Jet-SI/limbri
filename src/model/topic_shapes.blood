@@ -1,0 +1,14 @@
+namespace limbri
+
+// The first four choices can be read by the original v1 reader. The native
+// inspector icons and vector renderer use these same menu indices.
+fn topic_shapes() -> Vec<str> {
+    ["Auto","Rounded","Rectangle","Capsule","Ellipse","Diamond","Hexagon","Parallelogram","Trapezoid","Octagon"]
+}
+fn shape_id(shape:str) -> u64 {
+    match shape {
+        "Auto"=>0,"Rounded"=>1,"Rectangle"=>2,"Capsule"=>3,
+        "Ellipse"=>4,"Diamond"=>5,"Hexagon"=>6,"Parallelogram"=>7,"Trapezoid"=>8,"Octagon"=>9,
+        _=>9999
+    }
+}

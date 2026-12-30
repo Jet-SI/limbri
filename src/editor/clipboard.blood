@@ -1,0 +1,301 @@
+namespace limbri
+
+struct Clip {
+    nodes:Vec<Node> = [],
+    annotations:Vec<Mark> = [],
+    text:str="",
+    change:u64=0,
+    active:bool=false
+}
+
+@derive(Copy)
+struct IndentSlot {
+    heading:bool,
+    level:u64,
+    indent:u64
+}
+
+fn collect_branch(n:Node,selected:Set<str>,mut out:Vec<Node>) {
+    if selected.contains(n.id) {
+        let copy=n.clone()
+        copy.annotations.clear()
+        out.push(move copy)
+        return
+    }
+    for c in n.children {collect_branch(c,selected,mut out)}
+}
+
+fn collect_annotations(root:Node,mut inside:Set<str>,mut kept:Vec<bool>,mut out:Vec<Mark>) {
+    while true {
+        let added=false
+        for i in 0..root.annotations.len() {
+            if kept[i] {continue}
+            let m=root.annotations[i]
+            let ok=for id in m.members {if !inside.contains(id) {break false}}else{true}
+            if ok {
+                kept[i]=true
+                out.push(m.clone())
+                if m.summary_topic is .Some(sub) {gather(sub,mut inside)}
+                added=true
+            }
+        }
+        if !added {break}
+    }
+}
+
+fn build_clip(root:Node,selected:Vec<str>) -> Clip {
+    if selected.is_empty() {return Clip{}}
+    let wanted=selected_ids(selected)
+    let nodes:Vec<Node> = []
+    let annotations:Vec<Mark> = []
+    if wanted.contains(root.id) {
+        let copy=root.clone()
+        annotations=std.mem.take(mut copy.annotations)
+        nodes.push(move copy)
+    }else{
+        for c in root.children {collect_branch(c,wanted,mut nodes)}
+        let inside:Set<str> = Set.new()
+        for n in nodes {gather(n,mut inside)}
+        let kept=Vec.filled(root.annotations.len(),false)
+        collect_annotations(root,mut inside,mut kept,mut annotations)
+        let before=nodes.len()
+        for i in 0..root.annotations.len() {
+            if kept[i] {continue}
+            if root.annotations[i].summary_topic is .Some(sub) {
+                collect_branch(sub,wanted,mut nodes)
+            }
+        }
+        if nodes.len()>before {
+            for i in before..nodes.len() {gather(nodes[i],mut inside)}
+            collect_annotations(root,mut inside,mut kept,mut annotations)
+        }
+    }
+    if nodes.is_empty() {return Clip{}}
+    let text=""
+    for n in nodes {outline(n,0,false,mut text)}
+    Clip{nodes:move nodes,annotations:move annotations,text:move text,change:0,active:true}
+}
+
+fn clipboard(mut s:App,cut:bool) needs { Mac } {
+    if s.now.selected.is_empty() {return}
+    let root=s.now.doc.sheets[s.now.page].root
+    if cut && s.now.selected.contains(root.id) {return}
+    let clip=build_clip(root,s.now.selected)
+    if !clip.active {return}
+    Mac.clipboard(clip.text)
+    clip.change=Mac.clipboard_change()
+    s.clip=move clip
+    if cut {erase(mut s)}
+}
+
+fn node_depth(n:Node,id:str,depth:u64) -> u64 {
+    if n.id==id {return depth}
+    for c in n.children {
+        let found=node_depth(c,id,depth+1)
+        if found>0 {return found}
+    }
+    for m in n.annotations {
+        if m.summary_topic is .Some(sub) {
+            let found=node_depth(sub,id,1)
+            if found>0 {return found}
+        }
+    }
+    0
+}
+
+fn max_subtree_depth(n:Node) -> u64 {
+    let best=0u64
+    for c in n.children {
+        let d=max_subtree_depth(c)
+        if d>best {best=d}
+    }
+    best+1
+}
+
+fn count_nodes(n:Node) -> u64 {
+    let total=1u64
+    for c in n.children {total+=count_nodes(c)}
+    total
+}
+
+fn count_sheet_nodes(root:Node) -> u64 {
+    let total=count_nodes(root)
+    for m in root.annotations {
+        if m.summary_topic is .Some(sub) {total+=count_nodes(sub)}
+    }
+    total
+}
+
+fn paste_limits_ok(root:Node,target:str,nodes:Vec<Node>,annotations:Vec<Mark>) -> bool {
+    let base=node_depth(root,target,1)
+    if base==0 {return false}
+    let total=count_sheet_nodes(root)
+    for n in nodes {
+        if base+max_subtree_depth(n)>60 {return false}
+        total+=count_nodes(n)
+        if total>20000 {return false}
+    }
+    for m in annotations {
+        if m.summary_topic is .Some(sub) {
+            if max_subtree_depth(sub)>60 {return false}
+            total+=count_nodes(sub)
+            if total>20000 {return false}
+        }
+    }
+    total<=20000
+}
+
+fn instantiate_clip(clip:Clip) -> (Vec<Node>,Vec<Mark>) needs { Mac } {
+    let nodes:Vec<Node> = []
+    let ids:Map<str,str> = Map.new()
+    for n in clip.nodes {
+        let c=n.clone()
+        rekey(mut c,mut ids)
+        nodes.push(move c)
+    }
+    let marks:Vec<Mark> = []
+    for m in clip.annotations {
+        let copy=m.clone()
+        if copy.summary_topic is .Some(sub) {
+            let t=sub.clone()
+            rekey(mut t,mut ids)
+            copy.summary_topic=.Some(move t)
+        }
+        marks.push(move copy)
+    }
+    for m in mut marks {
+        for id in mut m.members {id=ids.get(id) ?? ""}
+    }
+    (move nodes,move marks)
+}
+
+fn strip_list_marker(rest:str) -> str {
+    if rest.len>=2 {
+        let b0=rest.byte(0)
+        let b1=rest.byte(1)
+        if (b0==45 || b0==42 || b0==43) && (b1==32 || b1==9) {
+            return rest[2..rest.len].trim()
+        }
+    }
+    let d=0u64
+    while d<rest.len && rest.byte(d)>=48 && rest.byte(d)<=57 {d+=1}
+    if d>0 && d+1<rest.len && (rest.byte(d)==46 || rest.byte(d)==41) && (rest.byte(d+1)==32 || rest.byte(d+1)==9) {
+        return rest[d+2..rest.len].trim()
+    }
+    rest.clone()
+}
+
+fn parse_paste_lines(text:str) -> (Vec<Line>,bool) {
+    let rows:Vec<Line> = []
+    let stack:Vec<IndentSlot> = []
+    let normalized=text.replace("\r\n","\n").replace("\r","\n")
+    for raw in normalized.split("\n") {
+        let i=0u64
+        let tabs=0u64
+        let spaces=0u64
+        while i<raw.len {
+            let b=raw.byte(i)
+            if b==9 {tabs+=1;i+=1}
+            else if b==32 {spaces+=1;i+=1}
+            else {break}
+        }
+        let rest=raw[i..raw.len].trim()
+        if rest=="" {continue}
+        let h=0u64
+        while h<rest.len && h<6 && rest.byte(h)==35 {h+=1}
+        let is_heading=h>0 && h<rest.len && (rest.byte(h)==32 || rest.byte(h)==9)
+        let title=""
+        let indent=0u64
+        if is_heading {
+            title=rest[h..rest.len].trim()
+            if title=="" {continue}
+            while !stack.is_empty() {
+                let top=stack[stack.len()-1]
+                if !top.heading || top.level>=h {let _=stack.try_pop()}
+                else {break}
+            }
+            let depth=stack.len()+1
+            if depth>60 || rows.len()>=20000 {return ([],false)}
+            stack.push(IndentSlot{heading:true,level:h,indent:0})
+            rows.push(Line{depth,title:move title})
+        }else{
+            title=strip_list_marker(rest)
+            if title=="" {continue}
+            indent=tabs*4+(if spaces<2 {0}else{spaces})
+            while !stack.is_empty() {
+                let top=stack[stack.len()-1]
+                if !top.heading && top.indent>=indent {let _=stack.try_pop()}
+                else {break}
+            }
+            let depth=stack.len()+1
+            if depth>60 || rows.len()>=20000 {return ([],false)}
+            stack.push(IndentSlot{heading:false,level:0,indent})
+            rows.push(Line{depth,title:move title})
+        }
+    }
+    (move rows,true)
+}
+
+fn parse_paste_nodes(text:str) -> Option<Vec<Node>> needs { Mac } {
+    let parsed=parse_paste_lines(text)
+    if !parsed.1 {return .None}
+    let rows=parsed.0
+    if rows.is_empty() {return .Some([])}
+    let out:Vec<Node> = []
+    let pos=0u64
+    while pos<rows.len() {out.push(read_level(rows,mut pos))}
+    .Some(move out)
+}
+
+fn insert_pasted(mut s:App,nodes:Vec<Node>,annotations:Vec<Mark>,notify:bool) -> bool needs { Mac } {
+    if s.now.selected.len()!=1 || nodes.is_empty() {return false}
+    let page=s.now.page
+    let parent=selected(s)
+    if !paste_limits_ok(s.now.doc.sheets[page].root,parent,nodes,annotations) {
+        if notify {alert(tr("操作超出文档限制，已保留原内容","This change exceeds the document limits. The original content was kept."))}
+        return false
+    }
+    let before=s.now.clone()
+    let is_root=parent==s.now.doc.sheets[page].root.id
+    let inserted:Vec<str> = []
+    let batch=nodes.clone()
+    position_pasted(mut batch,s.now.doc.sheets[page].root,is_root)
+    if is_root && !s.now.doc.sheets[page].canvas.topic_overlap {avoid_pasted_overlap(mut batch,s.map)}
+    for item in nodes {inserted.push(item.id.clone())}
+    if is_root {assign_group(mut s.now.doc.sheets[page].root,mut batch,"")}
+    if !change(mut s.now.doc.sheets[page].root,parent,.InsertGroup(move batch,9999999)) {
+        s.now=move before
+        return false
+    }
+    for m in annotations {s.now.doc.sheets[page].root.annotations.push(m.clone())}
+    if !annotations.is_empty() {prune(mut s.now.doc.sheets[page].root)}
+    s.now.selected=move inserted
+    commit_checked(mut s,move before,notify)
+}
+
+fn paste_with(mut s:App,text:str,change:u64,notify:bool) -> bool needs { Mac } {
+    if s.now.selected.len()!=1 || text.trim()=="" {return false}
+    if s.clip.active {
+        if s.clip.change==change && text==s.clip.text {
+            let built=instantiate_clip(s.clip)
+            return insert_pasted(mut s,built.0,built.1,notify)
+        }
+        if s.clip.change!=change {s.clip=Clip{}}
+    }
+    let .Some(nodes)=parse_paste_nodes(text) else {
+        if notify {alert(tr("操作超出文档限制，已保留原内容","This change exceeds the document limits. The original content was kept."))}
+        return false
+    }
+    if nodes.is_empty() {return false}
+    insert_pasted(mut s,nodes,[],notify)
+}
+
+fn paste_clipboard(mut s:App) needs { Mac } {
+    let text=take_text(Mac.paste())
+    let change=Mac.clipboard_change()
+    let _=paste_with(mut s,text,change,true)
+}
+
+fn paste_text(mut s:App,text:str) needs { Mac } {
+    let _=paste_with(mut s,text,Mac.clipboard_change(),true)
+}

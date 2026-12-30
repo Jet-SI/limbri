@@ -1,0 +1,677 @@
+namespace limbri
+
+fn ft_app(move root:Node) -> App needs { Mac } {
+    let s=App{now:Snapshot{doc:document(move root),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",home:false}
+    s.w=1100.0;s.h=720.0;s.left=0.0;s.right=0.0
+    reset_selection(mut s)
+    refresh(mut s,true)
+    move s
+}
+
+fn ft_populate_hits(mut s:App) {
+    s.hits.clear()
+    for i in 0..s.map.items.len() {
+        s.hits.push(Hit{key:"node",rect:s.cam.project(s.map.items[i].rect),arg:i})
+    }
+}
+
+fn ft_center(r:Rect) -> (f64,f64) {
+    (r.x+r.w/2.0,r.y+r.h/2.0)
+}
+
+test "legacy documents decode with floating none and free_layout false, and floating coordinates validate" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let a=node("A")
+        let a_id=a.id.clone()
+        root.children=[move a]
+        let doc=document(move root)
+        let raw=std.json.encode(doc)
+        // Strip floating / free_layout if present to simulate an older saved document.
+        let legacy_json=raw.replace(",\"free_layout\":false","").replace(",\"floating\":null","")
+        let .Some(decoded)=decode(legacy_json) else {assert false;return}
+        assert !decoded.sheets[0].canvas.free_layout
+        assert decoded.sheets[0].root.floating is .None
+        assert decoded.sheets[0].root.children[0].floating is .None
+        assert decoded.sheets[0].root.children[0].id==a_id
+
+        // Valid floating topic and free-layout branch roundtrip cleanly.
+        decoded.sheets[0].canvas.free_layout=true
+        decoded.sheets[0].root.children[0].floating=.Some(FloatPos{x:320.5,y:-180.25,detached:true})
+        assert valid(decoded)
+        let rt_text=std.json.encode(decoded)
+        let .Some(rt)=decode(rt_text) else {assert false;return}
+        assert rt.sheets[0].canvas.free_layout
+        if rt.sheets[0].root.children[0].floating is .Some(pos) {
+            assert pos.x==320.5 && pos.y== -180.25 && pos.detached
+        }else{assert false}
+
+        // Invalid coordinates: NaN, Inf, out-of-bounds, and root floating are all rejected.
+        let nan_val=0.0f64/0.0f64
+        let inf_val=1.0f64/0.0f64
+        let bad_nan=rt.clone()
+        bad_nan.sheets[0].root.children[0].floating=.Some(FloatPos{x:nan_val,y:0.0,detached:true})
+        assert !valid(bad_nan)
+
+        let bad_inf=rt.clone()
+        bad_inf.sheets[0].root.children[0].floating=.Some(FloatPos{x:0.0,y:inf_val,detached:true})
+        assert !valid(bad_inf)
+
+        let bad_bound=rt.clone()
+        bad_bound.sheets[0].root.children[0].floating=.Some(FloatPos{x:1000001.0,y:0.0,detached:true})
+        assert !valid(bad_bound)
+
+        let bad_root=rt.clone()
+        bad_root.sheets[0].root.floating=.Some(FloatPos{x:10.0,y:20.0,detached:true})
+        assert !valid(bad_root)
+    }
+}
+
+test "floating topics lay out independently with subtrees, bounds and runs without shifting normal branches" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let sks:Vec<str> = ["MindMapClassic","MindMapClockwise","TimelineAlternating"]
+        for si in 0..sks.len() {
+            let sk=sks[si]
+            let root=node("Root")
+            let ids:Vec<str> = []
+            for i in 0..4u64 {
+                let b=node("Branch $i")
+                ids.push(b.id.clone())
+                root.children.push(move b)
+            }
+            let sh=sheet("S",move root)
+            sh.canvas.skeleton=sk.clone()
+            sh.canvas.equal_width=true
+            sh.canvas.free_layout=true
+            sh.canvas.balance=sk.starts_with("MindMap")
+            let base=layout(sh)
+
+            // Add a floating topic with children and a free-layout attached branch far away.
+            let ft=node("Floating Topic With Long Title")
+            let ft_id=ft.id.clone()
+            let fc1=node("FChild 1")
+            let fc1_id=fc1.id.clone()
+            let fc2=node("FChild 2 Wider")
+            let fc2_id=fc2.id.clone()
+            ft.children=[move fc1,move fc2]
+            ft.floating=.Some(FloatPos{x:900.0,y:-450.0,detached:true})
+
+            let attached=node("Free Branch")
+            let attached_id=attached.id.clone()
+            attached.floating=.Some(FloatPos{x:-850.0,y:500.0,detached:false})
+
+            sh.root.children.push(move ft)
+            sh.root.children.push(move attached)
+            let with_float=layout(sh)
+
+            // Every original normal branch must keep its exact rect, side, and verticality.
+            for id in ids {
+                let a=base.items[index_of(base,id)]
+                let b=with_float.items[index_of(with_float,id)]
+                assert a.rect.x==b.rect.x && a.rect.y==b.rect.y && a.rect.w==b.rect.w && a.rect.h==b.rect.h
+                assert a.side==b.side && a.vertical==b.vertical
+            }
+
+            // Floating topic is centered at (900, -450), detached=true, children placed outside it.
+            let fi=index_of(with_float,ft_id)
+            assert fi<with_float.items.len()
+            let fitem=with_float.items[fi]
+            let fc=ft_center(fitem.rect)
+            assert norm(fc.0-900.0)<0.01 && norm(fc.1-(-450.0))<0.01
+            assert fitem.floating && fitem.detached && fitem.parent==0
+            let c1i=index_of(with_float,fc1_id)
+            let c2i=index_of(with_float,fc2_id)
+            assert c1i<with_float.items.len() && c2i<with_float.items.len()
+            assert with_float.items[c1i].parent==fi && with_float.items[c2i].parent==fi
+            assert !with_float.items[c1i].detached
+
+            // Attached free branch is centered at (-850, 500), detached=false.
+            let ai=index_of(with_float,attached_id)
+            assert ai<with_float.items.len()
+            let aitem=with_float.items[ai]
+            let ac=ft_center(aitem.rect)
+            assert norm(ac.0-(-850.0))<0.01 && norm(ac.1-500.0)<0.01
+            assert aitem.floating && !aitem.detached && aitem.parent==0
+
+            // Bounds and runs must cover floating items and subtrees.
+            assert with_float.bounds.x<=aitem.rect.x+0.01
+            assert with_float.bounds.y<=fitem.rect.y+0.01
+            assert with_float.bounds.x+with_float.bounds.w>=with_float.items[c2i].rect.x+with_float.items[c2i].rect.w-0.01
+            let covered_in_runs=false
+            for run in with_float.runs {
+                if fi>=run.first && fi<run.end {
+                    assert run.nodes.crosses(fitem.rect)
+                    covered_in_runs=true
+                }
+            }
+            assert covered_in_runs
+        }
+    }
+}
+
+test "double click blank canvas creates floating topic at map point without camera drift and respects branch view" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let b=node("Branch")
+        b.children=[node("Sub")]
+        let b_id=b.id.clone()
+        root.children=[move b]
+        let s=ft_app(move root)
+        s.cam=Camera{x:500.0,y:340.0,z:1.25}
+        let cam_before=s.cam
+        ft_populate_hits(mut s)
+
+        // Double-click blank canvas at screen (750, 240) -> map ((750-500)/1.25, (240-340)/1.25) = (200, -80).
+        down(mut s,Input{kind:2,x:750.0,y:240.0,count:2,mods:0})
+        assert s.now.doc.sheets[0].root.children.len()==2
+        let created=s.now.doc.sheets[0].root.children[1]
+        assert s.editing==created.id && s.pending
+        if created.floating is .Some(pos) {
+            assert norm(pos.x-200.0)<0.01 && norm(pos.y-(-80.0))<0.01 && pos.detached
+        }else{assert false}
+        assert norm(s.cam.x-cam_before.x)<0.01 && norm(s.cam.y-cam_before.y)<0.01 && s.cam.z==cam_before.z
+
+        // Esc cancels creation cleanly.
+        finish(mut s,"",false)
+        assert s.now.doc.sheets[0].root.children.len()==1 && s.editing==""
+
+        // Double-click again and commit rename.
+        ft_populate_hits(mut s)
+        down(mut s,Input{kind:2,x:750.0,y:240.0,count:2,mods:0})
+        finish(mut s,"Idea",true)
+        assert s.now.doc.sheets[0].root.children.len()==2
+        assert s.now.doc.sheets[0].root.children[1].title=="Idea"
+        assert valid(s.now.doc)
+
+        // Inside a focused branch view, double-clicking blank canvas must NOT create a floating topic.
+        s.now.selected=[b_id]
+        enter_branch(mut s)
+        assert !s.views.is_empty()
+        let count_before=s.now.doc.sheets[0].root.children.len()
+        ft_populate_hits(mut s)
+        down(mut s,Input{kind:2,x:800.0,y:200.0,count:2,mods:0})
+        assert s.now.doc.sheets[0].root.children.len()==count_before && s.editing==""
+    }
+}
+
+test "dragging floating topic updates position on blank canvas and reattaches when dropped on another node" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let root_id=root.id.clone()
+        let b=node("Target")
+        let b_id=b.id.clone()
+        let ft=node("Float")
+        ft.floating=.Some(FloatPos{x:250.0,y:-120.0,detached:true})
+        let ft_id=ft.id.clone()
+        root.children=[move b,move ft]
+        let s=ft_app(move root)
+        s.cam=Camera{x:550.0,y:360.0,z:0.8}
+        let cam_before=s.cam
+        ft_populate_hits(mut s)
+
+        // Drag floating topic by screen delta (+80, +40) -> map delta (+100, +50) -> (350, -70).
+        let fi=index_of(s.map,ft_id)
+        let frect=s.cam.project(s.map.items[fi].rect)
+        let fx=frect.x+frect.w/2.0
+        let fy=frect.y+frect.h/2.0
+        down(mut s,Input{kind:2,x:fx,y:fy,count:1,mods:0})
+        assert s.drag=="node" && s.source==ft_id
+        drag(mut s,Input{kind:4,x:fx+80.0,y:fy+40.0,mods:0})
+        assert s.drag==""
+        let .Some(updated)=lookup(s.now.doc.sheets[0].root,ft_id) else {assert false;return}
+        if updated.floating is .Some(pos) {
+            assert norm(pos.x-350.0)<0.01 && norm(pos.y-(-70.0))<0.01 && pos.detached
+        }else{assert false}
+        // Camera must not drift on drag-drop.
+        assert norm(s.cam.x-cam_before.x)<0.01 && norm(s.cam.y-cam_before.y)<0.01 && s.cam.z==cam_before.z
+
+        // Drag floating topic onto normal node Target -> becomes normal child of Target with floating=.None.
+        ft_populate_hits(mut s)
+        let fi2=index_of(s.map,ft_id)
+        let bi=index_of(s.map,b_id)
+        let f2=s.cam.project(s.map.items[fi2].rect)
+        let br=s.cam.project(s.map.items[bi].rect)
+        down(mut s,Input{kind:2,x:f2.x+f2.w/2.0,y:f2.y+f2.h/2.0,count:1,mods:0})
+        drag(mut s,Input{kind:4,x:br.x+br.w/2.0,y:br.y+br.h/2.0,mods:0})
+        let .Some(reattached)=lookup(s.now.doc.sheets[0].root,ft_id) else {assert false;return}
+        assert reattached.floating is .None
+        assert location(s.now.doc.sheets[0].root,ft_id).0==b_id
+
+        // Undo brings it back as floating; dropping onto root reattaches as normal main branch.
+        history(mut s,false)
+        ft_populate_hits(mut s)
+        let fi3=index_of(s.map,ft_id)
+        let ri=index_of(s.map,root_id)
+        let f3=s.cam.project(s.map.items[fi3].rect)
+        let rr=s.cam.project(s.map.items[ri].rect)
+        down(mut s,Input{kind:2,x:f3.x+f3.w/2.0,y:f3.y+f3.h/2.0,count:1,mods:0})
+        drag(mut s,Input{kind:4,x:rr.x+rr.w/2.0,y:rr.y+rr.h/2.0,mods:0})
+        let .Some(on_root)=lookup(s.now.doc.sheets[0].root,ft_id) else {assert false;return}
+        assert on_root.floating is .None
+        assert location(s.now.doc.sheets[0].root,ft_id).0==root_id
+    }
+}
+
+test "free_layout toggle controls dragging normal main branches to blank canvas while keeping wires" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let b=node("Main")
+        let b_id=b.id.clone()
+        root.children=[move b]
+        let s=ft_app(move root)
+        s.cam=Camera{x:550.0,y:360.0,z:1.0}
+        ft_populate_hits(mut s)
+
+        // Default free_layout=false: dragging normal branch to blank canvas does nothing.
+        let bi=index_of(s.map,b_id)
+        let br=s.cam.project(s.map.items[bi].rect)
+        down(mut s,Input{kind:2,x:br.x+br.w/2.0,y:br.y+br.h/2.0,count:1,mods:0})
+        drag(mut s,Input{kind:4,x:br.x+br.w/2.0+120.0,y:br.y+br.h/2.0+90.0,mods:0})
+        assert s.now.doc.sheets[0].root.children[0].floating is .None
+
+        // Enable free_layout=true: dragging normal branch to blank canvas sets floating with detached=false.
+        s.now.doc.sheets[0].canvas.free_layout=true
+        ft_populate_hits(mut s)
+        let bi2=index_of(s.map,b_id)
+        let orig_center=ft_center(s.map.items[bi2].rect)
+        let br2=s.cam.project(s.map.items[bi2].rect)
+        down(mut s,Input{kind:2,x:br2.x+br2.w/2.0,y:br2.y+br2.h/2.0,count:1,mods:0})
+        drag(mut s,Input{kind:4,x:br2.x+br2.w/2.0+120.0,y:br2.y+br2.h/2.0+90.0,mods:0})
+        if s.now.doc.sheets[0].root.children[0].floating is .Some(pos) {
+            assert !pos.detached
+            assert norm(pos.x-(orig_center.0+120.0))<0.01 && norm(pos.y-(orig_center.1+90.0))<0.01
+        }else{assert false}
+        let mi=index_of(s.map,b_id)
+        assert s.map.items[mi].floating && !s.map.items[mi].detached
+        apply_canvas(mut s,"freeLayout",0)
+        assert !s.map.items[index_of(s.map,b_id)].floating
+        history(mut s,false)
+        assert s.map.items[index_of(s.map,b_id)].floating
+    }
+}
+
+test "floating topics preserve multi-select copy paste, folding and deletion" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let target=node("Target")
+        let target_id=target.id.clone()
+        let f1=node("F1")
+        f1.children=[node("F1a")]
+        f1.floating=.Some(FloatPos{x:300.0,y:100.0,detached:true})
+        let f1_id=f1.id.clone()
+        let f2=node("F2")
+        f2.floating=.Some(FloatPos{x:300.0,y:220.0,detached:true})
+        let f2_id=f2.id.clone()
+        root.children=[move target,move f1,move f2]
+        let s=ft_app(move root)
+
+        // Fold floating topic F1.
+        let f1i=index_of(s.map,f1_id)
+        assert s.map.items[f1i].children.len()==1
+        action(mut s,"fold",f1i)
+        let f1i_folded=index_of(s.map,f1_id)
+        assert s.map.items[f1i_folded].folded && s.map.items[f1i_folded].children.is_empty()
+
+        // Multi-select copy both floating topics and paste under normal Target node.
+        s.now.selected=[f1_id.clone(),f2_id.clone()]
+        s.clip=build_clip(s.now.doc.sheets[0].root,s.now.selected)
+        assert s.clip.active && s.clip.nodes.len()==2
+        s.now.selected=[target_id.clone()]
+        assert paste_with(mut s,s.clip.text.clone(),s.clip.change,false)
+        assert valid(s.now.doc)
+        let .Some(t)=lookup(s.now.doc.sheets[0].root,target_id) else {assert false;return}
+        assert t.children.len()==2 && t.children[0].title=="F1" && t.children[1].title=="F2"
+
+        assert t.children[0].floating is .None && t.children[1].floating is .None
+        s.now.selected=[s.now.doc.sheets[0].root.id.clone()]
+        assert paste_with(mut s,s.clip.text.clone(),s.clip.change,false)
+        let pasted=s.now.doc.sheets[0].root.children[3]
+        assert pasted.floating is .Some(pos) && pos.y!=100.0
+        history(mut s,false)
+
+        // Multi-select delete both floating topics.
+        s.now.selected=[f1_id,f2_id]
+        erase(mut s)
+        assert valid(s.now.doc)
+        assert s.now.doc.sheets[0].root.children.len()==1
+        assert s.now.doc.sheets[0].root.children[0].id==target_id
+    }
+}
+
+fn ft_no_overlap(l:Layout) -> bool {
+    let n=l.items.len()
+    for i in 0..n {
+        for j in (i+1)..n {
+            if rects_overlap(l.items[i].rect,l.items[j].rect) {return false}
+        }
+    }
+    true
+}
+
+test "flexible_floating and topic_overlap preserve legacy compatibility, default suffix, and reset" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A")]
+        let doc=document(move root)
+        let plain=encode_map(doc)
+        // Default Canvas keeps compact empty suffix after font for old readers.
+        assert !needs_new_reader(plain)
+        let .Some(legacy)=decode(plain) else {assert false;return}
+        assert !legacy.sheets[0].canvas.free_layout
+        assert !legacy.sheets[0].canvas.flexible_floating
+        assert !legacy.sheets[0].canvas.topic_overlap
+        assert canvas_default(legacy.sheets[0].canvas)
+
+        // Enabling either advanced flag writes extended keys and round-trips cleanly.
+        let s=ft_app(node("Root"))
+        apply_canvas(mut s,"flexibleFloating",0)
+        assert s.now.doc.sheets[0].canvas.flexible_floating
+        assert !canvas_default(s.now.doc.sheets[0].canvas)
+        let enc1=encode_map(s.now.doc)
+        assert needs_new_reader(enc1)
+        let .Some(rt1)=decode(enc1) else {assert false;return}
+        assert rt1.sheets[0].canvas.flexible_floating && !rt1.sheets[0].canvas.topic_overlap
+
+        apply_canvas(mut s,"topicOverlap",0)
+        assert s.now.doc.sheets[0].canvas.topic_overlap
+        let enc2=encode_map(s.now.doc)
+        assert needs_new_reader(enc2)
+        let .Some(rt2)=decode(enc2) else {assert false;return}
+        assert rt2.sheets[0].canvas.flexible_floating && rt2.sheets[0].canvas.topic_overlap
+
+        // Reset canvas clears both flags; Undo restores them.
+        apply_canvas(mut s,"resetCanvas",0)
+        assert canvas_default(s.now.doc.sheets[0].canvas)
+        assert !s.now.doc.sheets[0].canvas.flexible_floating && !s.now.doc.sheets[0].canvas.topic_overlap
+        assert !needs_new_reader(encode_map(s.now.doc))
+        history(mut s,false)
+        assert s.now.doc.sheets[0].canvas.flexible_floating && s.now.doc.sheets[0].canvas.topic_overlap
+        history(mut s,true)
+        assert !s.now.doc.sheets[0].canvas.flexible_floating && !s.now.doc.sheets[0].canvas.topic_overlap
+    }
+}
+
+test "flexible_floating prevents auto-attach on nodes and root while keeping normal branch drag and tray guards" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let root_id=root.id.clone()
+        let b1=node("Branch 1")
+        let b1_id=b1.id.clone()
+        let b2=node("Branch 2")
+        let b2_id=b2.id.clone()
+        let f1=node("Float 1")
+        f1.floating=.Some(FloatPos{x:320.0,y:-140.0,detached:true})
+        let f1_id=f1.id.clone()
+        let f2=node("Float 2")
+        f2.floating=.Some(FloatPos{x:320.0,y:-240.0,detached:true})
+        let f2_id=f2.id.clone()
+        root.children=[move b1,move b2,move f1,move f2]
+        let s=ft_app(move root)
+        s.cam=Camera{x:540.0,y:360.0,z:1.25}
+        ft_populate_hits(mut s)
+
+        // Default flexible_floating=false: dragging last-child floating topic onto Root shows drop_at preview and reattaches.
+        let f2i=index_of(s.map,f2_id)
+        let f2r=s.cam.project(s.map.items[f2i].rect)
+        let rr=s.cam.project(s.map.items[0].rect)
+        down(mut s,Input{kind:2,x:f2r.x+f2r.w/2.0,y:f2r.y+f2r.h/2.0,count:1,mods:0})
+        assert drop_at(s,rr.x+rr.w/2.0,rr.y+rr.h/2.0) is .Some(dt) && dt.index==0 && dt.slot==0
+        drag(mut s,Input{kind:4,x:rr.x+rr.w/2.0,y:rr.y+rr.h/2.0,mods:0})
+        let .Some(attached_f2)=lookup(s.now.doc.sheets[0].root,f2_id) else {assert false;return}
+        assert attached_f2.floating is .None
+        history(mut s,false)
+
+        // Enable flexible_floating=true.
+        apply_canvas(mut s,"flexibleFloating",0)
+        assert s.now.doc.sheets[0].canvas.flexible_floating
+        ft_populate_hits(mut s)
+
+        // Drag Float 1 directly onto Branch 1: no drop_at, free drop allowed, stays detached and avoids overlap.
+        let f1i=index_of(s.map,f1_id)
+        let b1i=index_of(s.map,b1_id)
+        let f1r=s.cam.project(s.map.items[f1i].rect)
+        let b1r=s.cam.project(s.map.items[b1i].rect)
+        let tx=b1r.x+b1r.w/2.0;let ty=b1r.y+b1r.h/2.0
+        down(mut s,Input{kind:2,x:f1r.x+f1r.w/2.0,y:f1r.y+f1r.h/2.0,count:1,mods:0})
+        assert drop_at(s,tx,ty) is .None
+        assert can_free_drop_at(s,tx,ty)
+        drag(mut s,Input{kind:4,x:tx,y:ty,mods:0})
+        let .Some(after_f1)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        assert after_f1.floating is .Some(pos) && pos.detached
+        assert location(s.now.doc.sheets[0].root,f1_id).0==root_id
+        assert ft_no_overlap(s.map)
+
+        // Drag Float 1 onto Root: also stays detached, never auto-attaches.
+        ft_populate_hits(mut s)
+        let f1i2=index_of(s.map,f1_id)
+        let f1r2=s.cam.project(s.map.items[f1i2].rect)
+        let rr2=s.cam.project(s.map.items[0].rect)
+        down(mut s,Input{kind:2,x:f1r2.x+f1r2.w/2.0,y:f1r2.y+f1r2.h/2.0,count:1,mods:0})
+        assert drop_at(s,rr2.x+rr2.w/2.0,rr2.y+rr2.h/2.0) is .None
+        assert can_free_drop_at(s,rr2.x+rr2.w/2.0,rr2.y+rr2.h/2.0)
+        drag(mut s,Input{kind:4,x:rr2.x+rr2.w/2.0,y:rr2.y+rr2.h/2.0,mods:0})
+        let .Some(after_root)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        assert after_root.floating is .Some(pos2) && pos2.detached
+        assert ft_no_overlap(s.map)
+
+        // Tray overlay blocks free drop even when flexible_floating=true.
+        ft_populate_hits(mut s)
+        s.hits.push(Hit{key:"tray",rect:Rect{x:20.0,y:20.0,w:120.0,h:40.0},radius:20.0})
+        s.now.selected=[f1_id.clone()]
+        s.start_x=400.0;s.start_y=300.0;s.source=f1_id.clone()
+        assert !can_free_drop_at(s,60.0,40.0)
+
+        // Normal branches STILL reparent onto each other when flexible_floating=true.
+        ft_populate_hits(mut s)
+        let nb1=index_of(s.map,b1_id)
+        let nb2=index_of(s.map,b2_id)
+        let nr1=s.cam.project(s.map.items[nb1].rect)
+        let nr2=s.cam.project(s.map.items[nb2].rect)
+        down(mut s,Input{kind:2,x:nr1.x+nr1.w/2.0,y:nr1.y+nr1.h/2.0,count:1,mods:0})
+        assert drop_at(s,nr2.x+nr2.w/2.0,nr2.y+nr2.h/2.0) is .Some(_)
+        drag(mut s,Input{kind:4,x:nr2.x+nr2.w/2.0,y:nr2.y+nr2.h/2.0,mods:0})
+        assert location(s.now.doc.sheets[0].root,b1_id).0==b2_id
+
+        // Undo restores normal branch parent and floating positions.
+        history(mut s,false)
+        assert location(s.now.doc.sheets[0].root,b1_id).0==root_id
+
+        // Multi-select detached floating topics dragged onto Branch 2 stay detached, move together, and avoid overlap.
+        ft_populate_hits(mut s)
+        let f1_m=index_of(s.map,f1_id)
+        let f2_m=index_of(s.map,f2_id)
+        let b2_m=index_of(s.map,b2_id)
+        let c1_before=ft_center(s.map.items[f1_m].rect)
+        let c2_before=ft_center(s.map.items[f2_m].rect)
+        let rel_dx=c2_before.0-c1_before.0
+        let rel_dy=c2_before.1-c1_before.1
+        let f1_sr=s.cam.project(s.map.items[f1_m].rect)
+        let b2_sr=s.cam.project(s.map.items[b2_m].rect)
+        s.now.selected=[f1_id.clone(),f2_id.clone()]
+        s.source=f1_id.clone();s.drag="node"
+        s.start_x=f1_sr.x+f1_sr.w/2.0;s.start_y=f1_sr.y+f1_sr.h/2.0
+        let mx_dst=b2_sr.x+b2_sr.w/2.0;let my_dst=b2_sr.y+b2_sr.h/2.0
+        assert drop_at(s,mx_dst,my_dst) is .None && can_free_drop_at(s,mx_dst,my_dst)
+        drag(mut s,Input{kind:4,x:mx_dst,y:my_dst,mods:0})
+        let .Some(mf1)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        let .Some(mf2)=lookup(s.now.doc.sheets[0].root,f2_id) else {assert false;return}
+        let .Some(mp1)=mf1.floating else {assert false;return}
+        let .Some(mp2)=mf2.floating else {assert false;return}
+        assert mp1.detached && mp2.detached
+        assert norm((mp2.x-mp1.x)-rel_dx)<0.01 && norm((mp2.y-mp1.y)-rel_dy)<0.01
+        assert ft_no_overlap(s.map)
+    }
+}
+
+test "topic_overlap off prevents overlap across zoom, subtrees, short self-drag, and toggle off/on" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let target=node("Target")
+        let target_id=target.id.clone()
+        let f1=node("Floating Wide Topic")
+        f1.children=[node("Sub Child")]
+        f1.floating=.Some(FloatPos{x:320.0,y:-160.0,detached:true})
+        let f1_id=f1.id.clone()
+        root.children=[move target,move f1]
+        let s=ft_app(move root)
+        apply_canvas(mut s,"flexibleFloating",0)
+        apply_canvas(mut s,"freeLayout",0)
+
+        // Short free drag over own node's hit rect at z=0.5 scales accurately and moves cleanly.
+        s.cam=Camera{x:520.0,y:360.0,z:0.5}
+        let cam_before=s.cam
+        ft_populate_hits(mut s)
+        let fi=index_of(s.map,f1_id)
+        let fr=s.cam.project(s.map.items[fi].rect)
+        let start_center=ft_center(s.map.items[fi].rect)
+        down(mut s,Input{kind:2,x:fr.x+fr.w/2.0,y:fr.y+fr.h/2.0,count:1,mods:0})
+        assert can_free_drop_at(s,fr.x+fr.w/2.0+12.0,fr.y+fr.h/2.0)
+        drag(mut s,Input{kind:4,x:fr.x+fr.w/2.0+12.0,y:fr.y+fr.h/2.0,mods:0})
+        let .Some(short_moved)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        if short_moved.floating is .Some(sp) {
+            assert norm(sp.x-(start_center.0+24.0))<0.01 && norm(sp.y-start_center.1)<0.01
+        }else{assert false}
+        assert norm(s.cam.x-cam_before.x)<0.01 && norm(s.cam.y-cam_before.y)<0.01
+
+        // Drag floating topic directly onto Target at z=1.5 with topic_overlap=false -> preview matches drop & no overlap.
+        s.cam=Camera{x:500.0,y:360.0,z:1.5}
+        ft_populate_hits(mut s)
+        let fi2=index_of(s.map,f1_id)
+        let ti=index_of(s.map,target_id)
+        let fr2=s.cam.project(s.map.items[fi2].rect)
+        let tr2=s.cam.project(s.map.items[ti].rect)
+        let sx=fr2.x+fr2.w/2.0;let sy=fr2.y+fr2.h/2.0
+        let dx=tr2.x+tr2.w/2.0-sx;let dy=tr2.y+tr2.h/2.0-sy
+        down(mut s,Input{kind:2,x:sx,y:sy,count:1,mods:0})
+        let plan=plan_free_drop_map(s,free_drag_eligible(s),dx/s.cam.z,dy/s.cam.z)
+        assert plan.len()==1 && plan[0].avoided
+        drag(mut s,Input{kind:4,x:sx+dx,y:sy+dy,mods:0})
+        let .Some(avoided_node)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        if avoided_node.floating is .Some(ap) {
+            assert norm(ap.x-plan[0].x)<0.01 && norm(ap.y-plan[0].y)<0.01
+        }else{assert false}
+        assert ft_no_overlap(s.map)
+
+        // Enable topic_overlap=true -> dragging directly onto Target ALLOWS exact overlap!
+        apply_canvas(mut s,"topicOverlap",0)
+        assert s.now.doc.sheets[0].canvas.topic_overlap
+        ft_populate_hits(mut s)
+        let fi3=index_of(s.map,f1_id)
+        let ti3=index_of(s.map,target_id)
+        let t_center=ft_center(s.map.items[ti3].rect)
+        let fr3=s.cam.project(s.map.items[fi3].rect)
+        let tr3=s.cam.project(s.map.items[ti3].rect)
+        down(mut s,Input{kind:2,x:fr3.x+fr3.w/2.0,y:fr3.y+fr3.h/2.0,count:1,mods:0})
+        drag(mut s,Input{kind:4,x:tr3.x+tr3.w/2.0,y:tr3.y+tr3.h/2.0,mods:0})
+        let .Some(overlapped)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        if overlapped.floating is .Some(op) {
+            assert norm(op.x-t_center.0)<0.01 && norm(op.y-t_center.1)<0.01
+        }else{assert false}
+        assert rects_overlap(s.map.items[index_of(s.map,f1_id)].rect,s.map.items[index_of(s.map,target_id)].rect)
+
+        // Turning topic_overlap OFF immediately resolves overlap on canvas; Undo restores overlap.
+        apply_canvas(mut s,"topicOverlap",0)
+        assert !s.now.doc.sheets[0].canvas.topic_overlap
+        assert ft_no_overlap(s.map)
+        history(mut s,false)
+        assert s.now.doc.sheets[0].canvas.topic_overlap
+        assert rects_overlap(s.map.items[index_of(s.map,f1_id)].rect,s.map.items[index_of(s.map,target_id)].rect)
+
+        // With topic_overlap=false, double-clicking blank canvas right next to Root avoids overlapping Root.
+        apply_canvas(mut s,"topicOverlap",0)
+        assert !s.now.doc.sheets[0].canvas.topic_overlap
+        s.cam=Camera{x:550.0,y:360.0,z:1.0}
+        ft_populate_hits(mut s)
+        let rr=s.cam.project(s.map.items[0].rect)
+        // Click 6pt below Root's bottom edge (outside Root's hit rect, but centered box would overlap Root).
+        down(mut s,Input{kind:2,x:rr.x+rr.w/2.0,y:rr.y+rr.h+6.0,count:2,mods:0})
+        finish(mut s,"Near Root",true)
+        assert ft_no_overlap(s.map)
+    }
+}
+
+test "quick positioning, arrow navigation, resetPosition, and bilingual inspector advanced toggles" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let root_id=root.id.clone()
+        let b=node("Main")
+        let b_id=b.id.clone()
+        let f1=node("F1")
+        f1.floating=.Some(FloatPos{x:220.0,y:-160.0,detached:true})
+        let f1_id=f1.id.clone()
+        let f2=node("F2")
+        f2.floating=.Some(FloatPos{x:420.0,y:-160.0,detached:true})
+        let f2_id=f2.id.clone()
+        root.children=[move b,move f1,move f2]
+        let s=ft_app(move root)
+        s.cam=Camera{x:400.0,y:400.0,z:1.0}
+
+        // Arrow navigation between Root, F1, and F2.
+        s.now.selected=[root_id]
+        navigate(mut s,126)
+        assert selected(s)==f1_id
+        navigate(mut s,124)
+        assert selected(s)==f2_id
+        navigate(mut s,123)
+        assert selected(s)==f1_id
+
+        // Option+Arrow nudges floating topic cleanly without drifting camera, and Shift+Option+Arrow uses 48pt step.
+        let cam_before=s.cam
+        keyboard(mut s,124,4)
+        let .Some(n1)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        assert n1.floating is .Some(p1) && norm(p1.x-236.0)<0.01 && norm(p1.y-(-160.0))<0.01
+        assert norm(s.cam.x-cam_before.x)<0.01 && norm(s.cam.y-cam_before.y)<0.01
+        keyboard(mut s,126,6)
+        let .Some(n2)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        assert n2.floating is .Some(p2) && norm(p2.x-236.0)<0.01 && norm(p2.y-(-208.0))<0.01
+        history(mut s,false)
+        let .Some(n3)=lookup(s.now.doc.sheets[0].root,f1_id) else {assert false;return}
+        assert n3.floating is .Some(p3) && norm(p3.y-(-160.0))<0.01
+
+        // Normal branch ignores Option+Arrow when free_layout=false.
+        s.now.selected=[b_id.clone()]
+        keyboard(mut s,124,4)
+        assert lookup(s.now.doc.sheets[0].root,b_id) is .Some(nb) && nb.floating is .None
+
+        // resetPosition snaps floating topic back to automatic layout with Undo/Redo.
+        s.now.selected=[f1_id.clone()]
+        action(mut s,"resetPosition",0)
+        assert lookup(s.now.doc.sheets[0].root,f1_id) is .Some(reset_n) && reset_n.floating is .None
+        history(mut s,false)
+        assert lookup(s.now.doc.sheets[0].root,f1_id) is .Some(restored_n) && restored_n.floating is .Some(_)
+
+        // Right inspector exposes all three advanced toggles in both Chinese and English.
+        s.right=inspector_width()
+        s.panel=1
+        let ir=inspector_rect(s)
+        let content=Rect{x:ir.x+20.0,y:ir.y+64.0,w:ir.w-40.0,h:0.0}
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            s.hits.clear()
+            let _=canvas_controls(mut s,content)
+            let has_free=false;let has_flex=false;let has_overlap=false
+            for h in s.hits {
+                if h.key=="freeLayout" {has_free=true;assert h.rect.w==content.w && h.rect.h==32.0}
+                if h.key=="flexibleFloating" {has_flex=true;assert h.rect.w==content.w && h.rect.h==32.0}
+                if h.key=="topicOverlap" {has_overlap=true;assert h.rect.w==content.w && h.rect.h==32.0}
+            }
+            assert has_free && has_flex && has_overlap
+        }
+        Mac.language("")
+        action(mut s,"flexibleFloating",0)
+        action(mut s,"topicOverlap",0)
+        assert s.now.doc.sheets[0].canvas.flexible_floating && s.now.doc.sheets[0].canvas.topic_overlap
+        history(mut s,false)
+        assert s.now.doc.sheets[0].canvas.flexible_floating && !s.now.doc.sheets[0].canvas.topic_overlap
+    }
+}

@@ -3,6 +3,8 @@ namespace limbri
 struct Match { page:u64,id:str,preview:str }
 struct Find {
     active:bool=false,all:bool=false,origin:u64=0,cam:Camera=Camera{},selection:Vec<str> = [],
+    views:Vec<BranchView> = [],outline_scroll:f64=0.0,panel:u64=0,inspector_scroll:f64=0.0,mark:u64=0,
+    layout_group:u64=4,highlight:str="",
     matches:Vec<Match> = [],index:u64=0
 }
 fn collect_matches(n:Node,page:u64,q:str,mut out:Vec<Match>) needs { Mac } {
@@ -36,16 +38,27 @@ fn show_match(mut s:App,index:u64) needs { Mac } {
     let m=s.find.matches[index].clone()
     let sh=s.now.doc.sheets[m.page].clone()
     let _=reveal_path(mut sh.root,m.id)
-    let changed=m.page!=s.now.page
+    let changed=m.page!=s.now.page || !s.views.is_empty()
     s.now.page=m.page
     reset_selection(mut s);s.panel=0
     s.map=layout(sh)
     if changed {s.cam=center(s.map.bounds,area(s),true)}
     select_item(mut s,index_of(s.map,m.id),Selection{reveal:true})
 }
+// A match temporarily shows its full sheet. Clearing the query and cancelling
+// both return to the same branch, without anchoring to the last match.
+fn restore_find_origin(mut s:App) needs { Mac } {
+    s.now.page=s.find.origin;s.now.selected=s.find.selection.clone();s.cam=s.find.cam
+    s.views=s.find.views.clone();s.outline_scroll=s.find.outline_scroll
+    s.panel=s.find.panel;s.inspector_scroll=s.find.inspector_scroll;s.mark=s.find.mark
+    s.layout_group=s.find.layout_group;s.highlight=s.find.highlight.clone()
+    rebuild_view(mut s)
+}
 fn begin_find(mut s:App,all:bool) needs { Mac } {
     if !s.find.active {
-        s.find=Find{active:true,origin:s.now.page,cam:s.cam,selection:s.now.selected.clone()}
+        s.find=Find{active:true,origin:s.now.page,cam:s.cam,selection:s.now.selected.clone(),
+            views:s.views.clone(),outline_scroll:s.outline_scroll,panel:s.panel,
+            inspector_scroll:s.inspector_scroll,mark:s.mark,layout_group:s.layout_group,highlight:s.highlight.clone()}
     }
     let was_showing=!s.find.matches.is_empty()
     s.motion.fold=0
@@ -59,9 +72,7 @@ fn begin_find(mut s:App,all:bool) needs { Mac } {
         }
     }
     if s.find.matches.is_empty() {
-        if !was_showing {return}
-        s.now.page=s.find.origin;s.now.selected=s.find.selection.clone();s.cam=s.find.cam
-        s.map=layout(s.now.doc.sheets[s.now.page])
+        if was_showing {restore_find_origin(mut s)}
         return
     }
     let first=0u64
@@ -82,10 +93,7 @@ fn next_match(mut s:App,back:bool) needs { Mac } {
 fn end_find(mut s:App,cancel:bool) needs { Mac } {
     if !s.find.active {return}
     let _=Mac.query(0,"",0.0,0.0,0.0)
-    if cancel {
-        s.now.page=s.find.origin;s.now.selected=s.find.selection.clone();s.cam=s.find.cam
-        refresh(mut s,false)
-    }
+    if cancel {restore_find_origin(mut s)}
     s.find=Find{}
 }
 fn find_bar(mut s:App) needs { Mac } {
@@ -96,9 +104,10 @@ fn find_bar(mut s:App) needs { Mac } {
     let n=s.find.matches.len()
     let y=a.y-64.0
     tray(mut s,Rect{x,y,w,h:40.0})
-    let _=Mac.query(1,s.search,x+12.0,y+10.0,w-268.0)
+    let count_w=if n>=1000 {high(64.0,Mac.measure("$n/$n",12.0,false)+12.0)}else{64.0f64}
+    let _=Mac.query(1,s.search,x+12.0,y+10.0,w-204.0-count_w)
     let title=if n>0 {"${s.find.index+1}/$n"}else if s.search.trim()=="" {""}else{tr("未找到","No match")}
-    Mac.text(title,x+w-248.0,y+4.0,64.0,32.0,12.0,p.dim,false,true)
+    Mac.text(title,x+w-184.0-count_w,y+4.0,count_w,32.0,12.0,p.dim,false,true)
     let keys:Vec<str> = ["scope","back","next","dismiss"]
     let names:Vec<str> = [if s.find.all {tr("全部画布","All Sheets")}else{tr("当前画布","This Sheet")},"↑","↓","×"]
     let pos=x+w-184.0
