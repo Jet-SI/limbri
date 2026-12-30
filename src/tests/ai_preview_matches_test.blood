@@ -1,0 +1,131 @@
+namespace limbri
+
+priv fn pm_item(id:str,title:str,depth:u64,parent:u64) -> Item {
+    Item{
+        id:id.clone(),title:title.clone(),lines:[title.clone()],depth,parent,branch:0,side:1.0,
+        rect:Rect{x:0.0,y:0.0,w:80.0,h:32.0},size:13.5,bold:depth<2,folded:false,has_child:false,
+        shape:"Auto",fill:"Auto",style:Style{},note:false,link:false,tag_list:[],prefix:""
+    }
+}
+
+priv fn pm_layout(move items:Vec<Item>) -> Layout {
+    let indices:Map<str,u64> = Map.new()
+    for i in 0..items.len() {let _=indices.insert(items[i].id.clone(),i)}
+    Layout{indices:move indices,items:move items}
+}
+
+test "ai_match_id and ai_match_next handle empty, single, cycling, and out-of-bounds indices" {
+    let empty=PreviewMatches{}
+    assert ai_match_id(empty)==""
+    ai_match_next(mut empty,false)
+    assert empty.index==0 && ai_match_id(empty)==""
+    ai_match_next(mut empty,true)
+    assert empty.index==0 && ai_match_id(empty)==""
+
+    let single=PreviewMatches{ids:["only"],index:0}
+    assert ai_match_id(single)=="only"
+    ai_match_next(mut single,false)
+    assert single.index==0 && ai_match_id(single)=="only"
+    ai_match_next(mut single,true)
+    assert single.index==0 && ai_match_id(single)=="only"
+
+    let m=PreviewMatches{ids:["a","b","c"],index:0}
+    assert ai_match_id(m)=="a"
+    ai_match_next(mut m,false); assert m.index==1 && ai_match_id(m)=="b"
+    ai_match_next(mut m,false); assert m.index==2 && ai_match_id(m)=="c"
+    ai_match_next(mut m,false); assert m.index==0 && ai_match_id(m)=="a"
+    ai_match_next(mut m,true); assert m.index==2 && ai_match_id(m)=="c"
+    ai_match_next(mut m,true); assert m.index==1 && ai_match_id(m)=="b"
+    ai_match_next(mut m,true); assert m.index==0 && ai_match_id(m)=="a"
+
+    let bad=PreviewMatches{ids:["a","b"],index:9}
+    assert ai_match_id(bad)==""
+    ai_match_next(mut bad,false); assert bad.index==0 && ai_match_id(bad)=="a"
+    bad.index=9
+    ai_match_next(mut bad,true); assert bad.index==1 && ai_match_id(bad)=="b"
+}
+
+test "ai_match_path formats nearest two ancestor levels, distinguishes duplicates, and excerpts titles" {
+    let long=""
+    for _ in 0..85u64 {long.push("a")}
+    let expected_long=""
+    for _ in 0..80u64 {expected_long.push("a")}
+    expected_long.push("…")
+
+    let graph=pm_layout([
+        pm_item("root","计划",0,0),
+        pm_item("fe","前端",1,0),
+        pm_item("login","登录",2,1),
+        pm_item("dup1","核对",3,2),
+        pm_item("be","后端",1,0),
+        pm_item("auth","权限",2,4),
+        pm_item("dup2","核对",3,5),
+        pm_item("multi","阶段一\n内部详情",1,0),
+        pm_item("deep_p",long,2,7),
+        pm_item("deep_leaf","命中",3,8),
+        pm_item("sum","概要",1,10),
+        pm_item("sum_c","概要子项",2,10),
+        pm_item("blank","",1,0),
+        pm_item("under_blank","子项",2,12)
+    ])
+
+    // Root and missing IDs return empty string.
+    assert ai_match_path(graph,"root")==""
+    assert ai_match_path(graph,"missing")==""
+    assert ai_match_path(graph,"")==""
+
+    // 1 ancestor (direct child of root) and 2 ancestors (excluding matched topic and older ancestors).
+    assert ai_match_path(graph,"fe")=="计划"
+    assert ai_match_path(graph,"login")=="计划 › 前端"
+    assert ai_match_path(graph,"dup1")=="前端 › 登录"
+    assert ai_match_path(graph,"dup2")=="后端 › 权限"
+
+    // Multiline and >80-char ancestor titles are excerpted cleanly per level.
+    assert ai_match_path(graph,"deep_leaf")=="阶段一… › $expected_long"
+
+    // Summary sentinel (self-parent) returns empty; its child shows only the summary title.
+    assert ai_match_path(graph,"sum")==""
+    assert ai_match_path(graph,"sum_c")=="概要"
+
+    // Empty parent title does not leave a dangling separator.
+    assert ai_match_path(graph,"under_blank")=="计划"
+}
+
+test "ai_preview_matches searches titles only in item order and preserves preferred match" {
+    provide { Mac } {
+        let note_only=pm_item("n","无关标题",1,0)
+        note_only.note=true
+        note_only.note_preview="核对备注"
+        note_only.link=true
+        note_only.link_preview="https://example.invalid/核对"
+        note_only.tag_list=["核对"]
+        note_only.tags="#核对 "
+
+        let graph=pm_layout([
+            pm_item("root","发布计划",0,0),
+            pm_item("d1","核对清单",1,0),
+            move note_only,
+            pm_item("d2","二次核对",1,0),
+            pm_item("en","Alpha Check",1,0)
+        ])
+
+        // Empty or whitespace-only query returns no matches.
+        let empty1=ai_preview_matches(graph,"","d1")
+        assert empty1.ids.is_empty() && empty1.index==0
+        let empty2=ai_preview_matches(graph,"  \t\n ","d1")
+        assert empty2.ids.is_empty() && empty2.index==0
+
+        // Matches titles only (ignoring note/link/tags), in graph.items order, keeping preferred ID.
+        let kept=ai_preview_matches(graph,"  核对 ","d2")
+        assert kept.ids.len()==2 && kept.ids[0]=="d1" && kept.ids[1]=="d2"
+        assert kept.index==1 && ai_match_id(kept)=="d2"
+
+        // Falls back to first match when preferred is absent or does not match.
+        let fallback=ai_preview_matches(graph,"核对","root")
+        assert fallback.ids.len()==2 && fallback.index==0 && ai_match_id(fallback)=="d1"
+
+        // Case-insensitive match via Mac.match_text.
+        let ci=ai_preview_matches(graph,"alpha","")
+        assert ci.ids.len()==1 && ci.ids[0]=="en" && ci.index==0
+    }
+}

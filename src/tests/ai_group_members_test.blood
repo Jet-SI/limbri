@@ -1,0 +1,171 @@
+namespace limbri
+
+priv fn gm_node(id:str,title:str) -> Node {
+    Node{id:id.clone(),title:title.clone(),children:[],collapsed:false}
+}
+
+priv fn gm_ctx() -> AIContext {
+    let root=gm_node("r","项目")
+    let a=gm_node("a","主线")
+    let a5=gm_node("a5","子树")
+    a5.children=[gm_node("a5-1","子一"),gm_node("a5-2","子二")]
+    a.children=[
+        gm_node("a1","登录"),
+        gm_node("a2","注册"),
+        gm_node("a3","日志"),
+        gm_node("a4","监控"),
+        move a5,
+        gm_node("a6","重复"),
+        gm_node("a7","重复"),
+        gm_node("a8","留存"),
+        gm_node("a9","安全")
+    ]
+    let b=gm_node("b","外部分支")
+    b.children=[gm_node("b1","工具"),gm_node("b2","文档")]
+    root.children=[move a,move b]
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return AIContext{}}
+    move ctx
+}
+
+test "ai_group_candidates keeps map order, includes current items, and excludes all conflicting steps" {
+    let ctx=gm_ctx()
+    // 1=项目, 2=主线, 3=登录, 4=注册, 5=日志, 6=监控, 7=子树, 8=子一, 9=子二,
+    // 10=重复(a6), 11=重复(a7), 12=留存, 13=安全, 14=外部分支, 15=工具, 16=文档.
+    let steps:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"group",items:[3,4],title:"账号"},
+        ArrangeStep{kind:"group",items:[5,6],title:"观测"},
+        ArrangeStep{kind:"group",items:[8,9],title:"内部"},
+        ArrangeStep{kind:"merge",items:[11],target:10},
+        ArrangeStep{kind:"move",items:[15],target:2},
+        ArrangeStep{kind:"move",items:[16],target:12}
+    ]
+
+    // Excludes: 5,6 (other group), 7 (ancestor of group [8,9]), 10,11 (merge target/source), 12 (move target).
+    // Keeps: 3,4 (own items), 13 (free sibling); move into parent 2 (step 4) does not block parent 2's children.
+    let cands=ai_group_candidates(ctx,steps,0)
+    assert cands.len()==3 && cands[0]==3 && cands[1]==4 && cands[2]==13
+
+    // For group [8,9] under parent 7, candidates are only children of 7 in original order.
+    let sub_cands=ai_group_candidates(ctx,steps,2)
+    assert sub_cands.len()==2 && sub_cands[0]==8 && sub_cands[1]==9
+
+    // Moving a descendant of a sibling also excludes that sibling from candidates.
+    let desc_move:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"group",items:[3,4],title:"账号"},
+        ArrangeStep{kind:"move",items:[8],target:14}
+    ]
+    let cands2=ai_group_candidates(ctx,desc_move,0)
+    assert !cands2.contains(7) && cands2.contains(3) && cands2.contains(4) && cands2.contains(13)
+}
+
+test "ai_group_items_error supports full member replacement, few, catchAll, cross-parent, and conflicts" {
+    let ctx=gm_ctx()
+    // 1=项目, 2=主线, 3=登录, 4=注册, 5=日志, 6=监控, 7=子树, 8=子一, 9=子二,
+    // 10=重复(a6), 11=重复(a7), 12=留存, 13=安全, 14=外部分支, 15=工具, 16=文档.
+    let steps:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"group",items:[3,4],title:"账号"},
+        ArrangeStep{kind:"group",items:[5,6],title:"观测"},
+        ArrangeStep{kind:"merge",items:[11],target:10},
+        ArrangeStep{kind:"move",items:[15],target:12}
+    ]
+
+    // Complete replacement with zero overlap against original [3,4] succeeds (using free siblings 7 and 13).
+    assert ai_group_items_error(ctx,steps,0,[7,13],true)==""
+    assert ai_group_items_error(ctx,steps,0,[13,3],true)==""
+
+    // Fewer than 2 valid siblings returns "few".
+    assert ai_group_items_error(ctx,steps,0,[],true)=="few"
+    assert ai_group_items_error(ctx,steps,0,[3],true)=="few"
+    assert ai_group_items_error(ctx,steps,0,[13],false)=="few"
+
+    // Conflicts with other group, merge source/target, or move target return "invalid".
+    assert ai_group_items_error(ctx,steps,0,[3,5],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,10],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,11],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,12],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[5],false)=="invalid"
+
+    // Duplicates, cross-parent, root, and out-of-bounds return "invalid".
+    assert ai_group_items_error(ctx,steps,0,[3,3],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,8],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,15],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[1,3],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[3,99],false)=="invalid"
+    assert ai_group_items_error(ctx,steps,0,[99],false)=="invalid"
+
+    // catchAll triggers only when quick=true and all siblings under parent are selected.
+    let small_root=gm_node("r","根")
+    small_root.children=[gm_node("x","一"),gm_node("y","二"),gm_node("z","三")]
+    let .Some(sctx)=ai_branch_context(small_root) else {assert false; return}
+    let ssteps:Vec<ArrangeStep> = [ArrangeStep{kind:"group",items:[2,3],title:"组"}]
+    assert ai_group_items_error(sctx,ssteps,0,[2,3,4],true)=="catchAll"
+    assert ai_group_items_error(sctx,ssteps,0,[4,2,3],true)=="catchAll"
+    assert ai_group_items_error(sctx,ssteps,0,[2,3,4],false)==""
+    assert ai_group_items_error(sctx,ssteps,0,[3,4],true)==""
+}
+
+test "ai_group_candidates and ai_group_items_error handle invalid indices, malformed steps, and cyclic ctx safely" {
+    let ctx=gm_ctx()
+    let steps:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"move",items:[15],target:2},
+        ArrangeStep{kind:"merge",items:[11],target:10},
+        ArrangeStep{kind:"group",items:[3],title:"单项"},
+        ArrangeStep{kind:"group",items:[3,3],title:"重复"},
+        ArrangeStep{kind:"group",items:[3,15],title:"跨父"},
+        ArrangeStep{kind:"group",items:[3,99],title:"越界"},
+        ArrangeStep{kind:"group",items:[3,4],target:2,title:"带目标"}
+    ]
+    for i in 0..steps.len() {
+        assert ai_group_candidates(ctx,steps,i).is_empty()
+        assert ai_group_items_error(ctx,steps,i,[3,4],false)=="invalid"
+    }
+    assert ai_group_candidates(ctx,steps,99).is_empty()
+    assert ai_group_items_error(ctx,steps,99,[3,4],false)=="invalid"
+    assert ai_group_candidates(AIContext{},steps,0).is_empty()
+    assert ai_group_items_error(AIContext{},steps,0,[3,4],false)=="invalid"
+
+    // Cyclic parent chains and out-of-bounds parent numbers in ctx must not loop or crash.
+    let cyclic=AIContext{
+        rows:[
+            AIEntry{number:1,parent:0,title:"根"},
+            AIEntry{number:2,parent:3,title:"环甲"},
+            AIEntry{number:3,parent:2,title:"环乙"},
+            AIEntry{number:4,parent:2,title:"子甲"},
+            AIEntry{number:5,parent:2,title:"子乙"}
+        ]
+    }
+    let csteps:Vec<ArrangeStep> = [ArrangeStep{kind:"group",items:[4,5],title:"组"}]
+    assert ai_group_candidates(cyclic,csteps,0).is_empty()
+    assert ai_group_items_error(cyclic,csteps,0,[4,5],false)=="invalid"
+
+    let self_loop=AIContext{
+        rows:[
+            AIEntry{number:1,parent:0,title:"根"},
+            AIEntry{number:2,parent:2,title:"自环"},
+            AIEntry{number:3,parent:1,title:"甲"},
+            AIEntry{number:4,parent:1,title:"乙"}
+        ]
+    }
+    let lsteps:Vec<ArrangeStep> = [ArrangeStep{kind:"group",items:[3,4],title:"组"}]
+    assert ai_group_candidates(self_loop,lsteps,0).is_empty()
+    assert ai_group_items_error(self_loop,lsteps,0,[3,4],false)=="invalid"
+
+    let oob_parent=AIContext{
+        rows:[
+            AIEntry{number:1,parent:0,title:"根"},
+            AIEntry{number:2,parent:99,title:"越界父"},
+            AIEntry{number:3,parent:1,title:"甲"},
+            AIEntry{number:4,parent:1,title:"乙"}
+        ]
+    }
+    assert ai_group_candidates(oob_parent,lsteps,0).is_empty()
+    assert ai_group_items_error(oob_parent,lsteps,0,[3,4],false)=="invalid"
+
+    // Noisy peer step with out-of-bounds target/items does not crash candidate or error checks.
+    let noisy:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"group",items:[3,4],title:"账号"},
+        ArrangeStep{kind:"move",items:[0,999],target:888}
+    ]
+    assert ai_group_candidates(ctx,noisy,0).contains(13)
+    assert ai_group_items_error(ctx,noisy,0,[3,13],false)==""
+}

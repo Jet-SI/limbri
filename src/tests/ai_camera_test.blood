@@ -1,0 +1,171 @@
+namespace limbri
+
+test "ai_preview_camera tracks fit live on huge, tall, and small maps and clamps manual zoom" {
+    let view=Rect{x:312.0,y:64.0,w:720.0,h:520.0}
+    let resized=Rect{x:240.0,y:64.0,w:960.0,h:680.0}
+
+    // Huge map fits inside view and tracks resize live while fitted=true.
+    let huge=Rect{x:-3000.0,y:-2000.0,w:6000.0,h:4000.0}
+    let fit1=ai_preview_camera(Camera{fitted:true},huge,view)
+    let expected1=center(huge,view,true)
+    assert fit1.fitted && fit1.z==expected1.z && fit1.x==expected1.x && fit1.y==expected1.y
+    assert fit1.z>0.0 && fit1.z<0.2
+    let p1=fit1.project(huge)
+    assert view.has(p1.x,p1.y) && view.has(p1.x+p1.w,p1.y+p1.h)
+
+    let fit2=ai_preview_camera(fit1,huge,resized)
+    let expected2=center(huge,resized,true)
+    assert fit2.fitted && fit2.z==expected2.z && fit2.x==expected2.x && fit2.y==expected2.y
+
+    // Very tall map fits cleanly with tiny positive zoom.
+    let tall=Rect{x:-200.0,y:-450000.0,w:400.0,h:900000.0}
+    let tfit=ai_preview_camera(Camera{fitted:true},tall,view)
+    let pt=tfit.project(tall)
+    assert tfit.fitted && tfit.z>0.0 && tfit.z<0.01
+    assert view.has(pt.x,pt.y) && view.has(pt.x+pt.w,pt.y+pt.h)
+
+    // Small map fits at 1.0 and tracks resize.
+    let small=Rect{x:-80.0,y:-30.0,w:160.0,h:60.0}
+    let sfit=ai_preview_camera(Camera{fitted:true},small,view)
+    assert sfit.fitted && sfit.z==1.0
+    assert norm(sfit.x-(view.x+view.w/2.0))<0.001 && norm(sfit.y-(view.y+view.h/2.0))<0.001
+
+    // Manual zoom is clamped to [fit.z, 3.0] without toggling fitted back on.
+    let too_small=ai_preview_camera(Camera{x:fit1.x,y:fit1.y,z:fit1.z*0.2,fitted:false},huge,view)
+    assert !too_small.fitted && norm(too_small.z-fit1.z)<1e-9
+    let too_big=ai_preview_camera(Camera{x:fit1.x,y:fit1.y,z:5.0,fitted:false},huge,view)
+    assert !too_big.fitted && too_big.z==3.0
+    let small_below=ai_preview_camera(Camera{x:sfit.x,y:sfit.y,z:0.4,fitted:false},small,view)
+    assert !small_below.fitted && small_below.z==1.0
+}
+
+test "ai_preview_camera keeps at least 32pt visible on all sides while allowing edge topics at center" {
+    let view=Rect{x:312.0,y:64.0,w:720.0,h:520.0}
+    let cx=view.x+view.w/2.0
+    let cy=view.y+view.h/2.0
+    let huge=Rect{x:-2000.0,y:-1200.0,w:4000.0,h:2400.0}
+
+    // Extreme pans in all four directions keep exactly 32pt of the map inside view.
+    let far_left=ai_preview_camera(Camera{x:-99999.0,y:cy,z:1.0,fitted:false},huge,view).project(huge)
+    assert norm((far_left.x+far_left.w)-(view.x+32.0))<0.001
+
+    let far_right=ai_preview_camera(Camera{x:99999.0,y:cy,z:1.0,fitted:false},huge,view).project(huge)
+    assert norm(far_right.x-(view.x+view.w-32.0))<0.001
+
+    let far_up=ai_preview_camera(Camera{x:cx,y:-99999.0,z:1.0,fitted:false},huge,view).project(huge)
+    assert norm((far_up.y+far_up.h)-(view.y+32.0))<0.001
+
+    let far_down=ai_preview_camera(Camera{x:cx,y:99999.0,z:1.0,fitted:false},huge,view).project(huge)
+    assert norm(far_down.y-(view.y+view.h-32.0))<0.001
+
+    // Edge topics on all four sides can be placed directly at the center of view without clamping drift.
+    let edge_left=Camera{x:cx-huge.x,y:cy,z:1.0,fitted:false}
+    let edge_right=Camera{x:cx-(huge.x+huge.w),y:cy,z:1.0,fitted:false}
+    let edge_top=Camera{x:cx,y:cy-huge.y,z:1.0,fitted:false}
+    let edge_bottom=Camera{x:cx,y:cy-(huge.y+huge.h),z:1.0,fitted:false}
+    assert ai_preview_camera(edge_left,huge,view).x==edge_left.x
+    assert ai_preview_camera(edge_right,huge,view).x==edge_right.x
+    assert ai_preview_camera(edge_top,huge,view).y==edge_top.y
+    assert ai_preview_camera(edge_bottom,huge,view).y==edge_bottom.y
+
+    // Small map also keeps 32pt visible at extremes and allows centering its edges.
+    let small=Rect{x:-60.0,y:-24.0,w:120.0,h:48.0}
+    let s_left=ai_preview_camera(Camera{x:-5000.0,y:cy,z:1.0,fitted:false},small,view).project(small)
+    assert norm((s_left.x+s_left.w)-(view.x+32.0))<0.001
+    let s_down=ai_preview_camera(Camera{x:cx,y:5000.0,z:1.0,fitted:false},small,view).project(small)
+    assert norm(s_down.y-(view.y+view.h-32.0))<0.001
+    let s_edge=Camera{x:cx-(small.x+small.w),y:cy-small.y,z:1.0,fitted:false}
+    let s_clamped=ai_preview_camera(s_edge,small,view)
+    assert s_clamped.x==s_edge.x && s_clamped.y==s_edge.y
+
+    // Tiny map smaller than 32pt stays fully inside view without inverting bounds.
+    let tiny=Rect{x:-10.0,y:-8.0,w:20.0,h:16.0}
+    let t_left=ai_preview_camera(Camera{x:-5000.0,y:-5000.0,z:1.0,fitted:false},tiny,view).project(tiny)
+    assert norm(t_left.x-view.x)<0.001 && norm(t_left.y-view.y)<0.001
+    let t_right=ai_preview_camera(Camera{x:5000.0,y:5000.0,z:1.0,fitted:false},tiny,view).project(tiny)
+    assert norm((t_right.x+t_right.w)-(view.x+view.w))<0.001
+    assert norm((t_right.y+t_right.h)-(view.y+view.h))<0.001
+}
+
+test "ai_preview_zoom anchors at cursor, caps at 3.0, and returns to fitted at fit scale" {
+    let view=Rect{x:312.0,y:64.0,w:720.0,h:520.0}
+    let huge=Rect{x:-2400.0,y:-1600.0,w:4800.0,h:3200.0}
+    let fit=center(huge,view,true)
+    let anchor_x=view.x+210.0
+    let anchor_y=view.y+150.0
+
+    // Zooming from an uninitialized fitted camera resolves fit first and preserves the map point under cursor.
+    let map_x=(anchor_x-fit.x)/fit.z
+    let map_y=(anchor_y-fit.y)/fit.z
+    let z1=ai_preview_zoom(Camera{fitted:true},huge,view,anchor_x,anchor_y,1.5)
+    assert !z1.fitted && norm(z1.z-1.5)<1e-9
+    assert norm((z1.x+map_x*z1.z)-anchor_x)<1e-6
+    assert norm((z1.y+map_y*z1.z)-anchor_y)<1e-6
+
+    // Zooming beyond 3.0 caps at 3.0 (not 2.0) while preserving the anchor point.
+    let z_max=ai_preview_zoom(z1,huge,view,anchor_x,anchor_y,4.5)
+    assert !z_max.fitted && z_max.z==3.0
+    assert norm((z_max.x+map_x*z_max.z)-anchor_x)<1e-6
+    assert norm((z_max.y+map_y*z_max.z)-anchor_y)<1e-6
+
+    // Zooming back to fit.z (or below) returns cleanly to auto-fit.
+    let back_exact=ai_preview_zoom(z_max,huge,view,anchor_x,anchor_y,fit.z)
+    assert back_exact.fitted && back_exact.z==fit.z && back_exact.x==fit.x && back_exact.y==fit.y
+    let back_below=ai_preview_zoom(z1,huge,view,anchor_x,anchor_y,fit.z*0.5)
+    assert back_below.fitted && back_below.z==fit.z && back_below.x==fit.x && back_below.y==fit.y
+
+    // Small map (fit.z == 1.0): zoom in then zoom back to 1.0 snaps back to auto-fit.
+    let small=Rect{x:-90.0,y:-30.0,w:180.0,h:60.0}
+    let sfit=center(small,view,true)
+    let sz=ai_preview_zoom(sfit,small,view,view.x+400.0,view.y+300.0,2.5)
+    assert !sz.fitted && sz.z==2.5
+    let sback=ai_preview_zoom(sz,small,view,view.x+400.0,view.y+300.0,1.0)
+    assert sback.fitted && sback.z==1.0 && sback.x==sfit.x && sback.y==sfit.y
+
+    // Very tall map: slight zoom-in (e.g. *1.15) does not falsely snap back to fit.
+    let tall=Rect{x:-200.0,y:-450000.0,w:400.0,h:900000.0}
+    let tfit=center(tall,view,true)
+    let tz=ai_preview_zoom(tfit,tall,view,view.x+360.0,view.y+260.0,tfit.z*1.15)
+    assert !tz.fitted && norm(tz.z-tfit.z*1.15)<1e-9
+}
+
+test "ai_preview_focus centers a topic at 1.0 and shrinks oversized topics to stay visible" {
+    let view=Rect{x:312.0,y:64.0,w:720.0,h:520.0}
+    let cx=view.x+view.w/2.0
+    let cy=view.y+view.h/2.0
+    let huge=Rect{x:-2400.0,y:-1600.0,w:4800.0,h:3200.0}
+
+    // Normal topic at extreme bottom-right corner focuses at 1.0, centered in view, stable under clamp.
+    let corner=Rect{x:2220.0,y:1556.0,w:180.0,h:44.0}
+    let cam=ai_preview_focus(huge,view,corner)
+    let proj=cam.project(corner)
+    assert !cam.fitted && cam.z==1.0
+    assert norm((proj.x+proj.w/2.0)-cx)<0.001 && norm((proj.y+proj.h/2.0)-cy)<0.001
+    assert view.has(proj.x,proj.y) && view.has(proj.x+proj.w,proj.y+proj.h)
+    let stable=ai_preview_camera(cam,huge,view)
+    assert stable.x==cam.x && stable.y==cam.y && stable.z==cam.z && !stable.fitted
+
+    // Overly wide topic shrinks below 1.0 so its full width is visible and centered.
+    let wide=Rect{x:100.0,y:-20.0,w:1100.0,h:44.0}
+    let wcam=ai_preview_focus(huge,view,wide)
+    let wproj=wcam.project(wide)
+    assert !wcam.fitted && wcam.z<1.0 && wcam.z>0.0
+    assert norm((wproj.x+wproj.w/2.0)-cx)<0.001 && norm((wproj.y+wproj.h/2.0)-cy)<0.001
+    assert view.has(wproj.x,wproj.y) && view.has(wproj.x+wproj.w,wproj.y+wproj.h)
+
+    // Overly tall topic also shrinks below 1.0 to remain fully visible.
+    let tall_topic=Rect{x:-120.0,y:-340.0,w:240.0,h:680.0}
+    let tcam=ai_preview_focus(huge,view,tall_topic)
+    let tproj=tcam.project(tall_topic)
+    assert !tcam.fitted && tcam.z<1.0 && tcam.z>0.0
+    assert norm((tproj.x+tproj.w/2.0)-cx)<0.001 && norm((tproj.y+tproj.h/2.0)-cy)<0.001
+    assert view.has(tproj.x,tproj.y) && view.has(tproj.x+tproj.w,tproj.y+tproj.h)
+
+    // Focusing an off-center topic on a small map keeps fitted=false and centers the topic, not bounds.
+    let small=Rect{x:-120.0,y:-40.0,w:240.0,h:80.0}
+    let leaf=Rect{x:40.0,y:-18.0,w:80.0,h:36.0}
+    let scam=ai_preview_focus(small,view,leaf)
+    let sproj=scam.project(leaf)
+    assert !scam.fitted && scam.z==1.0
+    assert norm((sproj.x+sproj.w/2.0)-cx)<0.001 && norm((sproj.y+sproj.h/2.0)-cy)<0.001
+}

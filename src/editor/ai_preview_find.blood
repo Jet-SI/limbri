@@ -1,0 +1,102 @@
+namespace limbri
+
+// The preview has no access to the editor's search state or document fields.
+// Keep the prior view so clearing the search also restores a focused edit.
+struct PreviewFind {
+    active:bool=false,query:str="",matches:PreviewMatches=PreviewMatches{},
+    origin:PreviewView=PreviewView{},offset:f64=0.0,path:str="",anchor:str="",group:u64=0
+}
+
+fn ai_find_open(mut a:Assistant) needs { Mac } {
+    if !a.enlarged {return}
+    if a.preview_find.active {let _=Mac.query(3,"",0.0,0.0,0.0);return}
+    a.view.pan=0
+    a.preview_find=PreviewFind{active:true,origin:a.view.clone(),offset:a.offset}
+    if a.view.step!=0 {
+        let graph=if a.compare_original {a.original}else{a.preview}
+        let i=ai_step_target(a,graph,a.view.step)
+        if i<graph.items.len() {a.preview_find.anchor=graph.items[i].id.clone()}
+    }
+}
+
+fn ai_find_close(mut a:Assistant) {
+    if !a.preview_find.active {return}
+    a.view=a.preview_find.origin.clone()
+    a.offset=a.preview_find.offset
+    a.preview_find=PreviewFind{}
+}
+
+// Preserve the requested source when comparing a merge in both directions.
+// For a new group, the checklist index outlives the generated parent ID.
+priv fn ai_find_preferred(a:Assistant,graph:Layout) -> str {
+    let id=a.preview_find.anchor
+    if id=="" || a.compare_original || !a.organize || index_of(graph,id)<graph.items.len() {return id.clone()}
+    let group=a.preview_find.group
+    if group!=0 {
+        let i=ai_step_target(a,graph,group)
+        if i<graph.items.len() {return graph.items[i].id.clone()}
+    }
+    for i in 0..a.steps.len() {
+        let step=a.steps[i]
+        if step.kind!="merge" || !ai_checked(a.chosen,i) {continue}
+        for number in step.items {
+            if a.context.ids[number-1]==id {return a.context.ids[step.target-1].clone()}
+        }
+    }
+    ""
+}
+
+// A retained topic can represent several merges. Avoid pointing to an
+// arbitrary checklist row when the current match is ambiguous.
+priv fn ai_find_step(a:Assistant,graph:Layout,id:str) -> u64 {
+    if !a.organize || id=="" {return 0}
+    let pos=index_of(graph,id)
+    let found=0u64
+    for i in 0..a.steps.len() {
+        if !ai_checked(a.chosen,i) {continue}
+        let step=a.steps[i]
+        for number in ai_preview_members(a,i) {
+            if a.context.ids[number-1]==id {return i+1}
+        }
+        let retained=step.kind=="merge" && a.context.ids[step.target-1]==id
+        let group=step.kind=="group" && !a.compare_original && ai_step_target(a,graph,i+1)==pos
+        if retained || group {
+            if found!=0 {return 0}
+            found=i+1
+        }
+    }
+    found
+}
+
+priv fn ai_find_focus(mut a:Assistant,remember:bool) {
+    let id=ai_match_id(a.preview_find.matches)
+    let graph=if a.compare_original {a.original}else{a.preview}
+    let n=ai_find_step(a,graph,id)
+    if remember {
+        a.preview_find.anchor=id.clone()
+        a.preview_find.group=if n!=0 && a.steps[n-1].kind=="group" && index_of(a.original,id)==a.original.items.len() {n}else{0u64}
+    }
+    a.preview_find.path=ai_match_path(graph,id)
+    if id=="" {
+        a.view=a.preview_find.origin.clone()
+        a.offset=a.preview_find.offset
+        return
+    }
+    a.view=PreviewView{step:n,tracking:true}
+    if n!=0 {ai_show_step(mut a,n-1)}
+}
+
+// Rebuild on a query or layout change only, never while panning or painting.
+fn ai_find_refresh(mut a:Assistant,typed:bool) needs { Mac } {
+    if !a.preview_find.active {return}
+    let graph=if a.compare_original {a.original}else{a.preview}
+    let preferred=ai_find_preferred(a,graph)
+    a.preview_find.matches=ai_preview_matches(graph,a.preview_find.query,preferred)
+    ai_find_focus(mut a,typed || a.preview_find.anchor=="")
+}
+
+fn ai_find_next(mut a:Assistant,back:bool) {
+    if !a.preview_find.active || a.preview_find.matches.ids.is_empty() {return}
+    ai_match_next(mut a.preview_find.matches,back)
+    ai_find_focus(mut a,true)
+}

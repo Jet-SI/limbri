@@ -1,0 +1,494 @@
+namespace limbri
+
+priv fn ai_sheet_node(id:str, title:str) -> Node {
+    Node{id:id.clone(), title:title.clone(), children:[], collapsed:false}
+}
+
+test "ai_sheet_context captures root, branches, floating topics, and summary subtrees while keeping branch behavior intact" {
+    let root=ai_sheet_node("id-root", "季度发布")
+    let a=ai_sheet_node("id-a", "准备")
+    a.children=[ai_sheet_node("id-a1", "打包"), ai_sheet_node("id-a2", "更新说明")]
+
+    let fl=ai_sheet_node("id-float", "自由灵感")
+    fl.floating=.Some(FloatPos{x:320.0, y:-180.0, detached:true})
+    fl.children=[ai_sheet_node("id-float-1", "草图")]
+
+    let free_branch=ai_sheet_node("id-free", "自由分支")
+    free_branch.floating=.Some(FloatPos{x:-240.0, y:160.0, detached:false})
+
+    root.children=[move a, move fl, move free_branch]
+
+    let s1=ai_sheet_node("id-s1", "上线检查")
+    s1.children=[ai_sheet_node("id-s1a", "灰度")]
+    let summary=ai_sheet_node("id-sum", "核心汇总")
+    summary.children=[move s1]
+
+    root.annotations=[
+        Mark{kind:"boundary", members:["id-a"], label:"BOUNDARY_LABEL_ONLY"},
+        Mark{kind:"relation", members:["id-a", "id-free"], label:"RELATION_LABEL_ONLY"},
+        Mark{kind:"summary", members:["id-a1"], label:"LEGACY_LABEL_ONLY", summary_topic:.None},
+        Mark{kind:"summary", members:["id-a"], label:"SUMMARY_MARK_LABEL", summary_topic:.Some(move summary)}
+    ]
+
+    let .Some(ctx)=ai_sheet_context(root) else {assert false; return}
+    assert ctx.folded==0
+    assert ctx.rows.len()==10 && ctx.ids.len()==10
+
+    assert ctx.rows[0].number==1 && ctx.rows[0].parent==0 && ctx.rows[0].title=="季度发布" && ctx.ids[0]=="id-root"
+    assert ctx.rows[1].number==2 && ctx.rows[1].parent==1 && ctx.rows[1].title=="准备" && ctx.ids[1]=="id-a"
+    assert ctx.rows[2].number==3 && ctx.rows[2].parent==2 && ctx.rows[2].title=="打包" && ctx.ids[2]=="id-a1"
+    assert ctx.rows[3].number==4 && ctx.rows[3].parent==2 && ctx.rows[3].title=="更新说明" && ctx.ids[3]=="id-a2"
+    assert ctx.rows[4].number==5 && ctx.rows[4].parent==1 && ctx.rows[4].title=="自由灵感" && ctx.ids[4]=="id-float"
+    assert ctx.rows[5].number==6 && ctx.rows[5].parent==5 && ctx.rows[5].title=="草图" && ctx.ids[5]=="id-float-1"
+    assert ctx.rows[6].number==7 && ctx.rows[6].parent==1 && ctx.rows[6].title=="自由分支" && ctx.ids[6]=="id-free"
+    assert ctx.rows[7].number==8 && ctx.rows[7].parent==1 && ctx.rows[7].title=="核心汇总" && ctx.ids[7]=="id-sum"
+    assert ctx.rows[8].number==9 && ctx.rows[8].parent==8 && ctx.rows[8].title=="上线检查" && ctx.ids[8]=="id-s1"
+    assert ctx.rows[9].number==10 && ctx.rows[9].parent==9 && ctx.rows[9].title=="灰度" && ctx.ids[9]=="id-s1a"
+
+    for i in 0..ctx.rows.len() {
+        let row=ctx.rows[i]
+        assert row.number==i+1
+        if i==0 {assert row.parent==0}
+        else {assert row.parent>=1 && row.parent<row.number}
+    }
+
+    assert ai_sheet_matches(ctx, root)
+
+    // Existing branch API must preserve old behavior (excludes annotations/summary_topic).
+    let .Some(branch_ctx)=ai_branch_context(root) else {assert false; return}
+    assert branch_ctx.rows.len()==7 && branch_ctx.ids.len()==7
+    assert ai_context_matches(branch_ctx, root)
+    assert !ai_sheet_matches(branch_ctx, root)
+    assert !ai_context_matches(ctx, root)
+}
+
+test "ai_sheet_context attaches nested annotations to the owning topic and detects holder moves" {
+    let root=ai_sheet_node("r", "画布")
+
+    let branch=ai_sheet_node("b", "分支")
+    branch.children=[ai_sheet_node("b1", "子项")]
+    let branch_sum=ai_sheet_node("bs", "分支摘要")
+    branch_sum.children=[ai_sheet_node("bs1", "细则")]
+    branch.annotations=[Mark{kind:"summary", members:["b1"], label:"分支摘要", summary_topic:.Some(move branch_sum)}]
+
+    let nested_sum=ai_sheet_node("ns", "嵌套摘要")
+    nested_sum.children=[ai_sheet_node("ns1", "尾注")]
+    let root_sum=ai_sheet_node("rs", "根摘要")
+    root_sum.children=[ai_sheet_node("rs1", "结论")]
+    root_sum.annotations=[Mark{kind:"summary", members:["rs1"], label:"嵌套摘要", summary_topic:.Some(move nested_sum)}]
+
+    root.children=[move branch]
+    root.annotations=[Mark{kind:"summary", members:["b"], label:"根摘要", summary_topic:.Some(move root_sum)}]
+
+    let .Some(ctx)=ai_sheet_context(root) else {assert false; return}
+    assert ctx.rows.len()==9 && ctx.ids.len()==9
+    assert ctx.rows[0].number==1 && ctx.rows[0].parent==0 && ctx.ids[0]=="r"
+    assert ctx.rows[1].number==2 && ctx.rows[1].parent==1 && ctx.ids[1]=="b"
+    assert ctx.rows[2].number==3 && ctx.rows[2].parent==2 && ctx.ids[2]=="b1"
+    assert ctx.rows[3].number==4 && ctx.rows[3].parent==2 && ctx.rows[3].title=="分支摘要" && ctx.ids[3]=="bs"
+    assert ctx.rows[4].number==5 && ctx.rows[4].parent==4 && ctx.rows[4].title=="细则" && ctx.ids[4]=="bs1"
+    assert ctx.rows[5].number==6 && ctx.rows[5].parent==1 && ctx.rows[5].title=="根摘要" && ctx.ids[5]=="rs"
+    assert ctx.rows[6].number==7 && ctx.rows[6].parent==6 && ctx.rows[6].title=="结论" && ctx.ids[6]=="rs1"
+    assert ctx.rows[7].number==8 && ctx.rows[7].parent==6 && ctx.rows[7].title=="嵌套摘要" && ctx.ids[7]=="ns"
+    assert ctx.rows[8].number==9 && ctx.rows[8].parent==8 && ctx.rows[8].title=="尾注" && ctx.ids[8]=="ns1"
+    assert ai_sheet_matches(ctx, root)
+
+    // Moving branch summary annotation onto root preserves exact preorder IDs & titles, but changes parent (2 -> 1).
+    let moved_holder=root.clone()
+    let moved_mark=moved_holder.children[0].annotations[0].clone()
+    moved_holder.children[0].annotations.clear()
+    let old_root_mark=moved_holder.annotations[0].clone()
+    moved_holder.annotations=[move moved_mark, move old_root_mark]
+    assert !ai_sheet_matches(ctx, moved_holder)
+
+    // Moving nested summary annotation from root_sum onto root also invalidates via parent number (6 -> 1).
+    let moved_nested=root.clone()
+    if moved_nested.annotations[0].summary_topic is .Some(rs) {
+        let rs_copy=rs.clone()
+        let nested_mark=rs_copy.annotations[0].clone()
+        rs_copy.annotations.clear()
+        moved_nested.annotations[0].summary_topic=.Some(move rs_copy)
+        moved_nested.annotations.push(move nested_mark)
+    }
+    assert !ai_sheet_matches(ctx, moved_nested)
+
+    // Editing a nested summary descendant title invalidates.
+    let edited_nested=root.clone()
+    if edited_nested.annotations[0].summary_topic is .Some(rs) {
+        let rs_copy=rs.clone()
+        if rs_copy.annotations[0].summary_topic is .Some(ns) {
+            let ns_copy=ns.clone()
+            ns_copy.children[0].title="尾注（改）"
+            rs_copy.annotations[0].summary_topic=.Some(move ns_copy)
+        }
+        edited_nested.annotations[0].summary_topic=.Some(move rs_copy)
+    }
+    assert !ai_sheet_matches(ctx, edited_nested)
+}
+
+test "ai_sheet_matches detects deep duplicate-title id, order, and structural changes" {
+    let root=ai_sheet_node("r", "项目")
+
+    let sub1=ai_sheet_node("sub1", "子项")
+    sub1.children=[ai_sheet_node("d1", "核对"), ai_sheet_node("d2", "核对")]
+    let g1=ai_sheet_node("g1", "阶段")
+    g1.children=[move sub1]
+
+    let sub2=ai_sheet_node("sub2", "子项")
+    sub2.children=[ai_sheet_node("d3", "核对")]
+    let g2=ai_sheet_node("g2", "阶段")
+    g2.children=[move sub2]
+
+    let fl=ai_sheet_node("fl", "核对")
+    fl.floating=.Some(FloatPos{x:200.0, y:80.0, detached:true})
+
+    root.children=[move g1, move g2, move fl]
+
+    let s1=ai_sheet_node("s1", "摘要")
+    s1.children=[ai_sheet_node("sc1", "核对"), ai_sheet_node("sc2", "核对")]
+    let s2=ai_sheet_node("s2", "摘要")
+    s2.children=[ai_sheet_node("sc3", "核对")]
+    root.annotations=[
+        Mark{kind:"summary", members:["g1"], label:"摘要", summary_topic:.Some(move s1)},
+        Mark{kind:"summary", members:["g2"], label:"摘要", summary_topic:.Some(move s2)}
+    ]
+
+    let .Some(ctx)=ai_sheet_context(root) else {assert false; return}
+    assert ctx.rows.len()==14 && ctx.ids.len()==14
+    assert ai_sheet_matches(ctx, root)
+
+    // 1. Swapping two deep same-titled siblings with different IDs invalidates.
+    let swapped_deep=root.clone()
+    let a_node=swapped_deep.children[0].children[0].children[0].clone()
+    let b_node=swapped_deep.children[0].children[0].children[1].clone()
+    swapped_deep.children[0].children[0].children=[move b_node, move a_node]
+    assert !ai_sheet_matches(ctx, swapped_deep)
+
+    // 2. Replacing a deep node ID while keeping identical title invalidates.
+    let rekeyed_deep=root.clone()
+    rekeyed_deep.children[1].children[0].children[0].id="d3-new"
+    assert !ai_sheet_matches(ctx, rekeyed_deep)
+
+    // 3. Reparenting deep same-titled siblings while keeping identical preorder sequence invalidates via parent number.
+    let reparented_deep=root.clone()
+    let d1_copy=reparented_deep.children[0].children[0].children[0].clone()
+    let d2_copy=reparented_deep.children[0].children[0].children[1].clone()
+    d1_copy.children=[move d2_copy]
+    reparented_deep.children[0].children[0].children=[move d1_copy]
+    assert !ai_sheet_matches(ctx, reparented_deep)
+
+    // 4. Moving a deep topic between identically named parents invalidates.
+    let moved_cross=root.clone()
+    let moved_d2=moved_cross.children[0].children[0].children[1].clone()
+    let _=moved_cross.children[0].children[0].children.try_pop()
+    moved_cross.children[1].children[0].children.push(move moved_d2)
+    assert !ai_sheet_matches(ctx, moved_cross)
+
+    // 5. Reordering two same-titled summaries invalidates.
+    let swapped_sums=root.clone()
+    let m0=swapped_sums.annotations[0].clone()
+    let m1=swapped_sums.annotations[1].clone()
+    swapped_sums.annotations=[move m1, move m0]
+    assert !ai_sheet_matches(ctx, swapped_sums)
+
+    // 6. Reparenting same-titled summary descendants while keeping identical preorder invalidates via parent number.
+    let reparented_sum=root.clone()
+    if reparented_sum.annotations[0].summary_topic is .Some(st) {
+        let st_copy=st.clone()
+        let c0=st_copy.children[0].clone()
+        let c1=st_copy.children[1].clone()
+        c0.children=[move c1]
+        st_copy.children=[move c0]
+        reparented_sum.annotations[0].summary_topic=.Some(move st_copy)
+    }
+    assert !ai_sheet_matches(ctx, reparented_sum)
+
+    // 7. Replacing a summary descendant ID with identical title invalidates.
+    let rekeyed_sum=root.clone()
+    if rekeyed_sum.annotations[1].summary_topic is .Some(st) {
+        let st_copy=st.clone()
+        st_copy.children[0].id="sc3-new"
+        rekeyed_sum.annotations[1].summary_topic=.Some(move st_copy)
+    }
+    assert !ai_sheet_matches(ctx, rekeyed_sum)
+
+    // 8. Reordering a floating topic with a normal root child invalidates.
+    let reordered_float=root.clone()
+    let c_g2=reordered_float.children[1].clone()
+    let c_fl=reordered_float.children[2].clone()
+    reordered_float.children[1]=move c_fl
+    reordered_float.children[2]=move c_g2
+    assert !ai_sheet_matches(ctx, reordered_float)
+}
+
+test "ai_sheet_context counts folded topics accurately across branches, floats, and summaries while ignoring fold toggles in match" {
+    let root=ai_sheet_node("r", "根")
+
+    let b1=ai_sheet_node("b1", "折叠枝")
+    b1.collapsed=true
+    let sub=ai_sheet_node("sub", "嵌套折叠")
+    sub.collapsed=true
+    sub.children=[ai_sheet_node("leaf1", "叶 1"), ai_sheet_node("leaf2", "叶 2")]
+    b1.children=[move sub, ai_sheet_node("sib", "同级")]
+
+    let fl=ai_sheet_node("fl", "独立浮动")
+    fl.floating=.Some(FloatPos{x:360.0, y:-120.0, detached:true})
+    fl.collapsed=true
+    fl.children=[ai_sheet_node("fl1", "浮动子项")]
+
+    let attached_fl=ai_sheet_node("af", "附着自由枝")
+    attached_fl.floating=.Some(FloatPos{x:-320.0, y:120.0, detached:false})
+    attached_fl.children=[ai_sheet_node("af1", "附着子项")]
+
+    root.children=[move b1, move fl, move attached_fl]
+
+    // Summary over a folded member ("sib") is hidden on canvas together with its children.
+    let hidden_sum=ai_sheet_node("hs", "折叠区摘要")
+    hidden_sum.children=[ai_sheet_node("hs1", "摘要子项")]
+
+    // Summary over a visible member ("b1") is visible, while its own collapsed child is hidden.
+    let vis_sum=ai_sheet_node("vs", "可见摘要")
+    vis_sum.collapsed=true
+    vis_sum.children=[ai_sheet_node("vs1", "隐藏摘要子项")]
+
+    // Summary over a detached floating topic stays visible even when root collapses.
+    let float_sum=ai_sheet_node("fs", "浮动摘要")
+    float_sum.children=[ai_sheet_node("fs1", "浮动摘要子项")]
+
+    root.annotations=[
+        Mark{kind:"summary", members:["sib"], label:"折叠区摘要", summary_topic:.Some(move hidden_sum)},
+        Mark{kind:"summary", members:["b1"], label:"可见摘要", summary_topic:.Some(move vis_sum)},
+        Mark{kind:"summary", members:["fl"], label:"浮动摘要", summary_topic:.Some(move float_sum)}
+    ]
+
+    let .Some(ctx)=ai_sheet_context(root) else {assert false; return}
+    assert ctx.rows.len()==16
+    // Hidden: sub, leaf1, leaf2, sib (4) + fl1 (1) + hs, hs1 (2) + vs1 (1) = 8.
+    assert ctx.folded==8
+
+    // Collapsing root hides b1, attached_fl, af1, and vis_sum as well; detached fl and float_sum remain visible.
+    let root_folded=root.clone()
+    root_folded.collapsed=true
+    let .Some(ctx_root_folded)=ai_sheet_context(root_folded) else {assert false; return}
+    assert ctx_root_folded.rows.len()==16
+    // Visible: r, fl, fs, fs1 (4). Hidden: 16 - 4 = 12.
+    assert ctx_root_folded.folded==12
+
+    // Toggling collapsed state anywhere in the sheet must not invalidate ai_sheet_matches.
+    let toggled=root.clone()
+    toggled.collapsed=true
+    toggled.children[0].collapsed=false
+    toggled.children[0].children[0].collapsed=false
+    toggled.children[1].collapsed=false
+    toggled.children[2].collapsed=true
+    if toggled.annotations[1].summary_topic is .Some(st) {
+        let st_copy=st.clone()
+        st_copy.collapsed=false
+        toggled.annotations[1].summary_topic=.Some(move st_copy)
+    }
+    assert ai_sheet_matches(ctx, toggled)
+    assert ai_sheet_matches(ctx_root_folded, root)
+}
+
+test "ai_sheet_context excludes private metadata and non-title fields while keeping ids local" {
+    let root=ai_sheet_node("SECRET_UUID_ROOT", "公开根标题")
+    root.details=Details{
+        note:"SECRET_ROOT_NOTE",
+        link:"https://secret.invalid/root",
+        tags:["SECRET_ROOT_TAG"],
+        image:.Some("SECRET_ROOT_IMAGE")
+    }
+    root.runs=[RichRun{start:0, end:2, ink:"#123456", weight:"Bold"}]
+    root.style.fill="Blue"
+    root.tag_colors.insert("SECRET_ROOT_TAG", "#abcdef")
+    root.comparison=.Some(Compare{profile:"General", weights:[1, 2, 3]})
+    root.ratings=[[5, 4, 3], [2, 1, 0]]
+
+    let fl=ai_sheet_node("SECRET_UUID_FLOAT", "公开自由主题")
+    fl.floating=.Some(FloatPos{x:999.5, y:-888.25, detached:true})
+    fl.details=Details{note:"SECRET_FLOAT_NOTE", link:"https://secret.invalid/float", tags:["SECRET_FLOAT_TAG"], image:.Some("SECRET_FLOAT_IMG")}
+
+    let sum_child=ai_sheet_node("SECRET_UUID_SUM_CHILD", "公开摘要子项")
+    sum_child.details=Details{note:"SECRET_SUM_CHILD_NOTE", link:"https://secret.invalid/sc", tags:["SECRET_SC_TAG"], image:.Some("SECRET_SC_IMG")}
+    let summary=ai_sheet_node("SECRET_UUID_SUMMARY", "公开摘要标题")
+    summary.details=Details{note:"SECRET_SUMMARY_NOTE", link:"https://secret.invalid/sum", tags:["SECRET_SUM_TAG"], image:.Some("SECRET_SUM_IMG")}
+    summary.children=[move sum_child]
+
+    root.children=[move fl]
+    root.annotations=[
+        Mark{kind:"boundary", members:["SECRET_UUID_FLOAT"], label:"SECRET_BOUNDARY_LABEL"},
+        Mark{kind:"relation", members:["SECRET_UUID_ROOT", "SECRET_UUID_FLOAT"], label:"SECRET_RELATION_LABEL"},
+        Mark{kind:"summary", members:["SECRET_UUID_FLOAT"], label:"SECRET_LABEL_ONLY_SUMMARY", summary_topic:.None},
+        Mark{kind:"summary", members:["SECRET_UUID_FLOAT"], label:"SECRET_SUMMARY_MARK_LABEL", summary_topic:.Some(move summary)}
+    ]
+
+    let .Some(ctx)=ai_sheet_context(root) else {assert false; return}
+    assert ctx.rows.len()==4 && ctx.ids.len()==4
+    assert ctx.ids[0]=="SECRET_UUID_ROOT"
+    assert ctx.ids[1]=="SECRET_UUID_FLOAT"
+    assert ctx.ids[2]=="SECRET_UUID_SUMMARY"
+    assert ctx.ids[3]=="SECRET_UUID_SUM_CHILD"
+
+    let encoded=std.json.encode(ctx.rows)
+    assert encoded.contains("公开根标题")
+    assert encoded.contains("公开自由主题")
+    assert encoded.contains("公开摘要标题")
+    assert encoded.contains("公开摘要子项")
+
+    assert !encoded.contains("SECRET_UUID_")
+    assert !encoded.contains("SECRET_ROOT_")
+    assert !encoded.contains("SECRET_FLOAT_")
+    assert !encoded.contains("SECRET_SUMMARY_")
+    assert !encoded.contains("SECRET_SUM_")
+    assert !encoded.contains("SECRET_SC_")
+    assert !encoded.contains("SECRET_BOUNDARY_LABEL")
+    assert !encoded.contains("SECRET_RELATION_LABEL")
+    assert !encoded.contains("SECRET_LABEL_ONLY_SUMMARY")
+    assert !encoded.contains("secret.invalid")
+    assert !encoded.contains("#123456")
+    assert !encoded.contains("#abcdef")
+    assert !encoded.contains("999.5")
+    assert !encoded.contains("Blue")
+
+    // Metadata, style, coordinate, and non-summary annotation edits do not invalidate snapshot.
+    let meta_changed=root.clone()
+    meta_changed.details.note="CHANGED_NOTE"
+    meta_changed.details.link="https://changed.invalid"
+    meta_changed.details.tags=["CHANGED_TAG"]
+    meta_changed.details.image=.None
+    meta_changed.style.shape="Capsule"
+    meta_changed.children[0].floating=.Some(FloatPos{x:12.0, y:34.0, detached:true})
+    meta_changed.annotations[0].label="CHANGED_BOUNDARY"
+    meta_changed.annotations[1].label="CHANGED_RELATION"
+    meta_changed.annotations[3].label="CHANGED_MARK_LABEL"
+    meta_changed.annotations.push(Mark{kind:"boundary", members:["SECRET_UUID_FLOAT"], label:"NEW_BOUNDARY"})
+    assert ai_sheet_matches(ctx, meta_changed)
+}
+
+test "ai_sheet_context enforces 160-topic and 24000-byte hard limits and ai_sheet_matches prevents out-of-bounds" {
+    // 1. Exact 160-topic boundary including floating topic, summary_topic, and summary descendants.
+    let sheet160=ai_sheet_node("r", "Root")
+    for i in 0..154u64 {
+        sheet160.children.push(ai_sheet_node("c-$i", "T$i"))
+    }
+    let fl=ai_sheet_node("fl", "Float")
+    fl.floating=.Some(FloatPos{x:100.0, y:100.0, detached:true})
+    sheet160.children.push(move fl)
+    let sum=ai_sheet_node("sum", "Sum")
+    sum.children=[ai_sheet_node("sc-0", "S0"), ai_sheet_node("sc-1", "S1"), ai_sheet_node("sc-2", "S2")]
+    sheet160.annotations=[Mark{kind:"summary", members:["c-0"], label:"Sum", summary_topic:.Some(move sum)}]
+
+    let .Some(ctx160)=ai_sheet_context(sheet160) else {assert false; return}
+    assert ctx160.rows.len()==160 && ctx160.ids.len()==160
+    assert ctx160.rows[159].number==160 && ctx160.rows[159].parent==157 && ctx160.ids[159]=="sc-2"
+    assert ai_sheet_matches(ctx160, sheet160)
+
+    // 161st topic inside summary descendants returns .None without truncation.
+    let over_sum=sheet160.clone()
+    if over_sum.annotations[0].summary_topic is .Some(st) {
+        let st_copy=st.clone()
+        st_copy.children.push(ai_sheet_node("sc-3", "S3"))
+        over_sum.annotations[0].summary_topic=.Some(move st_copy)
+    }
+    assert ai_sheet_context(over_sum) is .None
+    assert !ai_sheet_matches(ctx160, over_sum)
+
+    // 161st topic as an extra floating topic also returns .None without truncation.
+    let over_float=sheet160.clone()
+    let fl2=ai_sheet_node("fl2", "Float2")
+    fl2.floating=.Some(FloatPos{x:200.0, y:200.0, detached:true})
+    over_float.children.push(move fl2)
+    assert ai_sheet_context(over_float) is .None
+    assert !ai_sheet_matches(ctx160, over_float)
+
+    // Deep chain of 161 nodes returns .None cleanly without truncation.
+    let deep=ai_sheet_node("d-160", "L160")
+    for i in 0..160u64 {
+        let p=ai_sheet_node("d-$i", "L$i")
+        p.children=[move deep]
+        deep=move p
+    }
+    assert ai_sheet_context(deep) is .None
+
+    // 2. Exact 24000-byte vs 24001-byte JSON encoding boundary (fewer than 160 topics).
+    let chunk="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let block=""
+    for _ in 0..15u64 {block.push(chunk)}
+    let base_bytes=ai_sheet_node("r", "R")
+    for i in 0..23u64 {
+        base_bytes.children.push(ai_sheet_node("b-$i", block))
+    }
+    base_bytes.annotations=[Mark{kind:"summary", members:["b-0"], label:"", summary_topic:.Some(ai_sheet_node("bs", ""))}]
+    let .Some(base_ctx)=ai_sheet_context(base_bytes) else {assert false; return}
+    let base_len=std.json.encode(base_ctx.rows).len
+    assert base_len<24000
+
+    let pad=""
+    for _ in 0..(24000-base_len) {pad.push("a")}
+    let exact_bytes=base_bytes.clone()
+    exact_bytes.annotations[0].summary_topic=.Some(ai_sheet_node("bs", pad))
+    let .Some(ctx_exact)=ai_sheet_context(exact_bytes) else {assert false; return}
+    assert std.json.encode(ctx_exact.rows).len==24000
+    assert ai_sheet_matches(ctx_exact, exact_bytes)
+
+    let over_by_one=base_bytes.clone()
+    let pad_over=pad.clone()
+    pad_over.push("a")
+    over_by_one.annotations[0].summary_topic=.Some(ai_sheet_node("bs", pad_over))
+    assert ai_sheet_context(over_by_one) is .None
+
+    // Multi-byte UTF-8 and JSON-escaped characters count by encoded bytes, not topic count.
+    let cjk=""
+    for _ in 0..120u64 {cjk.push("枝序\"\\")}
+    let utf8_over=ai_sheet_node("r", "根")
+    for i in 0..35u64 {
+        utf8_over.children.push(ai_sheet_node("u-$i", cjk))
+    }
+    assert utf8_over.children.len()+1<160
+    assert ai_sheet_context(utf8_over) is .None
+
+    // 3. Out-of-bounds and malformed AIContext checks in ai_sheet_matches.
+    let small=ai_sheet_node("r", "根")
+    small.children=[ai_sheet_node("a", "子")]
+    small.annotations=[Mark{kind:"summary", members:["a"], label:"摘", summary_topic:.Some(ai_sheet_node("s", "摘"))}]
+    let .Some(sctx)=ai_sheet_context(small) else {assert false; return}
+    assert ai_sheet_matches(sctx, small)
+
+    // Empty context.
+    assert !ai_sheet_matches(AIContext{}, small)
+
+    // Mismatched ids length (shorter and longer).
+    assert !ai_sheet_matches(AIContext{rows:sctx.rows.clone(), ids:["r"]}, small)
+    assert !ai_sheet_matches(AIContext{rows:sctx.rows.clone(), ids:["r", "a", "s", "extra"]}, small)
+
+    // Context shorter than tree (extra child or extra summary).
+    let truncated=AIContext{rows:[sctx.rows[0].clone(), sctx.rows[1].clone()], ids:["r", "a"]}
+    assert !ai_sheet_matches(truncated, small)
+
+    // Context longer than tree (removed summary).
+    let removed_sum=small.clone()
+    removed_sum.annotations.clear()
+    assert !ai_sheet_matches(sctx, removed_sum)
+
+    // Forged context exceeding 160 rows.
+    let forged_rows:Vec<AIEntry> = []
+    let forged_ids:Vec<str> = []
+    for i in 0..161u64 {
+        forged_rows.push(AIEntry{number:i+1, parent:if i==0 {0u64}else{1u64}, title:"X"})
+        forged_ids.push("f-$i")
+    }
+    assert !ai_sheet_matches(AIContext{rows:move forged_rows, ids:move forged_ids}, small)
+
+    // Tampered row.number and row.parent (including out-of-bounds parent index).
+    let bad_num=AIContext{rows:sctx.rows.clone(), ids:sctx.ids.clone()}
+    bad_num.rows[2].number=999
+    assert !ai_sheet_matches(bad_num, small)
+
+    let bad_parent=AIContext{rows:sctx.rows.clone(), ids:sctx.ids.clone()}
+    bad_parent.rows[2].parent=999999
+    assert !ai_sheet_matches(bad_parent, small)
+
+    let bad_root_parent=AIContext{rows:sctx.rows.clone(), ids:sctx.ids.clone()}
+    bad_root_parent.rows[0].parent=1
+    assert !ai_sheet_matches(bad_root_parent, small)
+}

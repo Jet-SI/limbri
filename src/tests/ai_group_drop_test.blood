@@ -1,0 +1,146 @@
+namespace limbri
+
+priv fn drop_node(id:str,title:str) -> Node {
+    Node{id:id.clone(),title:title.clone(),children:[],collapsed:false}
+}
+
+priv fn drop_context() -> AIContext {
+    let root=drop_node("r","项目")
+    let a=drop_node("a","主线")
+    a.children=[
+        drop_node("a1","登录"),
+        drop_node("a2","注册"),
+        drop_node("a3","找回"),
+        drop_node("a4","日志"),
+        drop_node("a5","监控"),
+        drop_node("a6","重复"),
+        drop_node("a7","重复"),
+        drop_node("a8","留存"),
+        drop_node("a9","安全")
+    ]
+    let b=drop_node("b","外枝")
+    b.children=[drop_node("b1","工具"),drop_node("b2","文档"),drop_node("b3","脚本")]
+    root.children=[move a,move b]
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return AIContext{}}
+    move ctx
+}
+
+priv fn drop_steps() -> Vec<ArrangeStep> {
+    [
+        ArrangeStep{kind:"group",items:[4,3],title:"账号"},
+        ArrangeStep{kind:"group",items:[7,6],title:"观测"},
+        ArrangeStep{kind:"group",items:[10,11],title:"未选组"},
+        ArrangeStep{kind:"merge",items:[9],target:8},
+        ArrangeStep{kind:"move",items:[15],target:2},
+        ArrangeStep{kind:"group",items:[13,14],title:"外组"}
+    ]
+}
+
+test "ai_group_drop supports join, remove, and cross-group transfer in original order without touching other steps" {
+    let ctx=drop_context()
+    // 1=项目, 2=主线, 3=登录, 4=注册, 5=找回, 6=日志, 7=监控, 8=重复, 9=重复, 10=留存, 11=安全,
+    // 12=外枝, 13=工具, 14=文档, 15=脚本.
+    let steps=drop_steps()
+    let chosen=59u64 // All six steps except the third.
+    let keep_unchecked=std.json.encode(steps[2])
+    let keep_merge=std.json.encode(steps[3])
+    let keep_move=std.json.encode(steps[4])
+    let keep_other=std.json.encode(steps[5])
+
+    // 1. Join ungrouped sibling 5 into group 1 (source=0, dest=1): result sorted in map order [3,4,5].
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,1,true)==""
+    assert steps[0].items.len()==3 && steps[0].items[0]==3 && steps[0].items[1]==4 && steps[0].items[2]==5
+
+    // 2. Cross-group transfer of 5 from group 1 to group 2 (source=1, dest=2): [3,4] and [5,6,7].
+    assert ai_group_drop(mut steps,ctx,chosen,5,1,2,true)==""
+    assert steps[0].items.len()==2 && steps[0].items[0]==3 && steps[0].items[1]==4
+    assert steps[1].items.len()==3 && steps[1].items[0]==5 && steps[1].items[1]==6 && steps[1].items[2]==7
+
+    // 3. Remove 6 from group 2 back to parent (source=2, dest=0): [5,7].
+    assert ai_group_drop(mut steps,ctx,chosen,6,2,0,true)==""
+    assert steps[1].items.len()==2 && steps[1].items[0]==5 && steps[1].items[1]==7
+
+    // Other actions and unchecked suggestions remain completely intact.
+    assert std.json.encode(steps[2])==keep_unchecked
+    assert std.json.encode(steps[3])==keep_merge
+    assert std.json.encode(steps[4])==keep_move
+    assert std.json.encode(steps[5])==keep_other
+}
+
+test "ai_group_drop enforces few, catchAll, checked-only, conflict, cross-parent, and bounds guards" {
+    let ctx=drop_context()
+    let steps=drop_steps()
+    let chosen=59u64 // All six steps except the third.
+    let before=std.json.encode(steps)
+
+    // Removing or transferring out of a 2-item group returns "few".
+    assert ai_group_drop(mut steps,ctx,chosen,3,1,0,true)=="few"
+    assert ai_group_drop(mut steps,ctx,chosen,3,1,2,false)=="few"
+
+    // Unchecked groups, non-group actions, no-ops, membership mismatches, conflicts, cross-parent, and out-of-bounds return "invalid".
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,3,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,10,3,0,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,10,3,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,4,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,9,4,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,5,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,0,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,3,1,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,5,1,0,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,3,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,10,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,8,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,9,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,6,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,13,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,3,1,6,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,0,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,1,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,99,0,1,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,5,0,99,false)=="invalid"
+    assert ai_group_drop(mut steps,ctx,chosen,3,99,0,false)=="invalid"
+    assert std.json.encode(steps)==before
+
+    // catchAll rejects covering all siblings when quick=true, allows when quick=false.
+    let small=drop_node("r","根")
+    small.children=[drop_node("x","一"),drop_node("y","二"),drop_node("z","三")]
+    let .Some(sctx)=ai_branch_context(small) else {assert false; return}
+    let ssteps:Vec<ArrangeStep> = [ArrangeStep{kind:"group",items:[2,3],title:"组"}]
+    let sbefore=std.json.encode(ssteps)
+    assert ai_group_drop(mut ssteps,sctx,1u64,4,0,1,true)=="catchAll"
+    assert std.json.encode(ssteps)==sbefore
+    assert ai_group_drop(mut ssteps,sctx,1u64,4,0,1,false)==""
+    assert ssteps[0].items.len()==3 && ssteps[0].items[2]==4
+}
+
+test "ai_group_drop rolls back atomically on cross-group destination failure and handles bad ctx safely" {
+    let ctx=drop_context()
+    // Synthetic conflict: unchecked move on 5 lets source=[3,4] pass after releasing 5,
+    // then destination=[5,6,7] fails; source must roll back atomically to [3,4,5].
+    let steps:Vec<ArrangeStep> = [
+        ArrangeStep{kind:"group",items:[3,4,5],title:"账号"},
+        ArrangeStep{kind:"group",items:[6,7],title:"观测"},
+        ArrangeStep{kind:"move",items:[5],target:12}
+    ]
+    let chosen=(1u64<<0)|(1u64<<1)
+    let before=std.json.encode(steps)
+    assert ai_group_drop(mut steps,ctx,chosen,5,1,2,false)=="invalid"
+    assert std.json.encode(steps)==before
+
+    // Empty and cyclic ctx never panic or modify steps.
+    assert ai_group_drop(mut steps,AIContext{},chosen,5,1,2,false)=="invalid"
+    let cyclic=AIContext{
+        rows:[
+            AIEntry{number:1,parent:0,title:"根"},
+            AIEntry{number:2,parent:3,title:"环甲"},
+            AIEntry{number:3,parent:2,title:"环乙"},
+            AIEntry{number:4,parent:2,title:"子甲"},
+            AIEntry{number:5,parent:2,title:"子乙"},
+            AIEntry{number:6,parent:2,title:"子丙"}
+        ]
+    }
+    let csteps:Vec<ArrangeStep> = [ArrangeStep{kind:"group",items:[4,5,6],title:"组"}]
+    let cbefore=std.json.encode(csteps)
+    assert ai_group_drop(mut csteps,cyclic,1u64,6,1,0,false)=="invalid"
+    assert std.json.encode(csteps)==cbefore
+}

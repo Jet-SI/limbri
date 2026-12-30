@@ -1,0 +1,75 @@
+namespace limbri
+
+// The picker has its own scroll range. Opening it never moves the checklist
+// or the search result behind it.
+fn ai_member_picker(mut s:App,p:Ink,r:Rect) needs { Mac } {
+    let step=s.ai.members.step
+    let title=s.ai.steps[step-1].title.trim()
+    let count=s.ai.members.items.len()
+    let total=s.ai.members.rows.len()
+    let header=tr("分组成员","Members")
+    Mac.caption(title,r.x+4.0,r.y,r.w-8.0,24.0,15.0,p.fg,true,false)
+    let summary="$count / $total"
+    let width=Mac.measure(summary,12.0,false)+4.0
+    Mac.caption(header,r.x+4.0,r.y+28.0,r.w-width-12.0,20.0,12.0,p.dim,false,false)
+    Mac.caption(summary,r.x+r.w-width-4.0,r.y+28.0,width,20.0,12.0,p.dim,false,false)
+    let bottom=r.y+r.h-32.0
+    let issue=s.ai.members.issue
+    let hint=match issue {
+        "few"=>tr("至少选择两个主题","Select at least two"),
+        "catchAll"=>tr("至少保留一个同级主题","Leave one outside"),
+        "unsafe"|"invalid"=>tr("此组合不可用，请调整","Choose other topics"),
+        _=>""
+    }
+    let top=r.y+56.0
+    // Keep the same last visible row while an error appears or clears.
+    let end=bottom-44.0
+    let height=end-top
+    let limit=high(0.0,total.to_f64()*36.0-4.0-height)
+    s.ai.members.limit=limit
+    if s.ai.members.offset<0.0 {
+        s.ai.members.offset=0.0
+        for i in 0..total {
+            if !s.ai.members.items.contains(s.ai.members.rows[i].number) {continue}
+            let at=i.to_f64()*36.0
+            if at+32.0>height {s.ai.members.offset=high(0.0,at-36.0)}
+            break
+        }
+    }
+    s.ai.members.offset=low(limit,s.ai.members.offset)
+    let y=top-s.ai.members.offset
+    Mac.clip(0.0,top,s.left,height)
+    for choice in s.ai.members.rows {
+        if y>=end {break}
+        if y+32.0>top {
+            let num=choice.number
+            let row=s.ai.context.rows[num-1]
+            let checked=s.ai.members.items.contains(num)
+            let disabled=choice.blocked!=""
+            let hot=!disabled && s.hover=="ai.member:$num"
+            if hot {solid(Rect{x:r.x,y,w:r.w,h:32.0},8.0,p.control)}
+            let icon=if disabled {"lock"}else if checked {"checkmark.square.fill"}else{"square"}
+            let tint=if checked || hot {p.accent}else{p.dim}
+            Mac.image("symbol:$icon",r.x+4.0,y+8.0,16.0,16.0,tint,false)
+            let label="$num. ${row.title}"
+            Mac.caption(label,r.x+28.0,y,r.w-32.0,32.0,13.0,if disabled {p.dim}else{p.fg},false,false)
+            let reason=match choice.blocked {
+                "conflict"=>tr("已用于其他建议","Used by another edit"),
+                "floating"=>tr("自由主题不能分组","Free topic"),
+                "depth"=>tr("超出层级上限","Depth limit"),
+                _=>""
+            }
+            let a=high(y,top)
+            let b=low(y+32.0,end)
+            s.hits.push(Hit{key:if disabled {"disabled"}else{"ai.member"},arg:num,rect:Rect{x:r.x,y:a,w:r.w,h:b-a},
+                hint:if disabled {"$label · $reason"}else{move label}})
+        }
+        y+=36.0
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+    ai_scrollbar(p,s.left,top,height,s.ai.members.offset,limit)
+    if hint!="" {Mac.caption(hint,r.x,bottom-32.0,r.w,20.0,12.0,p.dim,false,true)}
+    let w=(r.w-8.0)/2.0
+    button(mut s,"ai.cancelMembers",0,Rect{x:r.x,y:bottom,w,h:32.0},tr("取消","Cancel"),false)
+    ai_button(mut s,p,Rect{x:r.x+w+8.0,y:bottom,w,h:32.0},"ai.doneMembers",tr("完成","Done"),issue=="")
+}

@@ -143,6 +143,8 @@ fn context(mut s:App) needs { Mac } {
         if ai_composing(s.ai) && s.ai.previous=="" && !ai_has_draft(s) {
             names.push(tr("与 AI 讨论此分支…","Discuss Branch with AI…"));keys.push("discussBranch")
             names.push(tr("用 AI 扩展主题…","Expand Topic with AI…"));keys.push("expandTopic")
+            names.push(tr("用 AI 改写标题…","Rewrite Title with AI…"));keys.push("rewriteTopic")
+            names.push(tr("用 AI 整理分支…","Organize Branch with AI…"));keys.push("organizeBranch")
         }else{
             names.push(tr("查看 AI 助手","Show AI Assistant"));keys.push("showAssistant")
         }
@@ -232,7 +234,13 @@ fn down(mut s:App,e:Input) needs { Mac } {
             return
         }
         // The confirmation button can appear beneath the same pointer.
-        if e.count>1 && h.key.starts_with("ai.") {return}
+        if e.count>1 && h.key.starts_with("ai.") {
+            let repeat=match h.key {
+                "ai.zoomIn"|"ai.zoomOut"|"ai.prevEdit"|"ai.nextEdit"|"ai.prevMatch"|"ai.nextMatch"=>true,
+                _=>false
+            }
+            if !repeat {return}
+        }
         if h.key=="filename" {Mac.window(3,"");return}
         if h.key=="tray" || h.key=="disabled" || h.key=="outlineBody" {return}
         if h.key=="tagChip" {select_item(mut s,h.arg,Selection{});tag_menu(mut s);return}
@@ -349,7 +357,9 @@ fn scroll(mut s:App,e:Input) needs { Mac } {
     }else if s.outline_open && outline_rect(s).has(e.x,e.y) {
         s.outline_scroll=high(0.0,low(outline_limit(s),s.outline_scroll-e.dy))
     }else if !s.focus && e.x<s.left {
-        s.ai.offset=high(0.0,low(s.ai.limit,s.ai.offset-e.dy))
+        if s.ai.members.step!=0 {
+            s.ai.members.offset=high(0.0,low(s.ai.members.limit,s.ai.members.offset-e.dy))
+        }else{s.ai.offset=high(0.0,low(s.ai.limit,s.ai.offset-e.dy))}
     }else if !s.focus && s.right>0.0 && inspector_rect(s).rounded_has(e.x,e.y,corners()) {
         s.inspector_scroll=high(0.0,low(s.inspector_limit,s.inspector_scroll-e.dy))
     }
@@ -362,15 +372,34 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
     if e.kind==21 {clear_hover(mut s);s.motion.tip_tray=.None;return true}
     if e.kind==20 {return true}
     // An asynchronous response must not dismiss an editor, outline, slides or settings.
+    if e.kind==27 {
+        if e.key==0 || e.key!=s.ai.token || s.ai.phase!="pending" {return false}
+        if s.home || s.ai.doc!=s.now.doc.id || s.ai.page!=s.now.doc.sheets[s.now.page].id {
+            let _=Mac.request("","")
+            s.ai.token=0
+            ai_stale(mut s.ai)
+            return true
+        }
+        if e.count==1 {
+            s.ai.receiving=true
+            s.ai.layout=AssistantLayout{}
+        }else{ai_delta(mut s.ai,e.key,take_text(Mac.ai_progress(e.key)))}
+        return !s.settings && !s.focus && s.left>0.0 && s.show.topics.is_empty()
+    }
     if e.kind==12 {
         if e.key==0 || s.ai.token!=e.key {return false}
         let data=take_text(Mac.response())
-        receive_ai(mut s,e.key,data)
+        receive_ai(mut s,e.key,e.count,data)
         return !s.settings && !s.focus && s.left>0.0 && s.show.topics.is_empty()
     }
     if e.kind==26 {
         if !s.settings && !s.home && !s.focus && s.left>0.0 && s.show.topics.is_empty() && !s.picker.open {
-            prepare_ai(mut s);return true
+            if e.key==53 {
+                if s.ai.enlarged {ai_action(mut s,"ai.preview",0);return true}
+                if s.ai.phase!="confirm" {return false}
+                ai_action(mut s,"ai.edit",0)
+            }else{ai_action(mut s,"ai.send",0)}
+            return true
         }
         return false
     }
@@ -443,6 +472,22 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
             Mac.settings(false);s.settings=false
         }else{settings_event(mut s,e);return true}
     }
+    if s.ai.phase=="confirm" && s.left>0.0 && !s.home && !s.focus && s.editing=="" &&
+        !s.find.active && !s.outline_open && !s.picker.open && s.show.topics.is_empty() &&
+        e.kind==6 && e.mods==0 && e.key==53 {
+        ai_action(mut s,"ai.edit",0);return true
+    }
+    if s.ai.members.step!=0 && s.left>0.0 && !s.home && !s.focus && s.editing=="" &&
+        !s.find.active && !s.outline_open && e.kind==6 && e.mods==0 {
+        if e.key==53 {ai_action(mut s,"ai.cancelMembers",0);return true}
+        if (e.key==36 || e.key==76) && !s.ai.preview_find.active {
+            if s.ai.members.issue=="" {ai_finish_members(mut s)}
+            return true
+        }
+    }
+    // The enlarged draft owns the workspace, including its blank areas.
+    // Never route edits, gestures or a context menu to the hidden sheet.
+    if s.ai.enlarged && ai_preview_input(mut s,e) is .Some(redraw) {return redraw}
     if e.kind==2 || e.kind==3 || e.kind==10 || e.kind==11 || e.kind==22 || e.kind==23 {s.px=e.x;s.py=e.y}
     match e.kind {
         24=>if s.editing!="" {

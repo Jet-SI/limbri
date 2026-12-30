@@ -44,3 +44,76 @@ fn ai_context_matches(ctx:AIContext, n:Node) -> bool {
     let cursor=0u64
     ai_match_branch(ctx, n, 0, mut cursor) && cursor==ctx.rows.len()
 }
+
+priv fn ai_detached_floating(n:Node) -> bool {
+    if n.floating is .Some(pos) {pos.detached}else{false}
+}
+
+priv fn ai_summary_hidden(m:Mark, hidden:bool, child_hidden:bool, visible:Set<str>, hidden_ids:Set<str>) -> bool {
+    let any_hidden=false
+    let any_known=false
+    for id in m.members {
+        if hidden_ids.contains(id) {any_hidden=true; any_known=true}
+        else if visible.contains(id) {any_known=true}
+    }
+    if any_hidden {true}else if any_known {hidden}else{child_hidden}
+}
+
+priv fn ai_collect_sheet(n:Node, parent:u64, hidden:bool, mut ctx:AIContext, mut visible:Set<str>, mut hidden_ids:Set<str>) -> bool {
+    if ctx.rows.len()>=160 {return false}
+    let number=ctx.rows.len()+1
+    if hidden {
+        ctx.folded+=1
+        let _=hidden_ids.insert(n.id.clone())
+    }else{
+        let _=visible.insert(n.id.clone())
+    }
+    ctx.rows.push(AIEntry{number, parent, title:n.title.clone()})
+    ctx.ids.push(n.id.clone())
+    let child_hidden=hidden || n.collapsed
+    for c in n.children {
+        let c_hidden=if parent==0 && ai_detached_floating(c) {false}else{child_hidden}
+        if !ai_collect_sheet(c, number, c_hidden, mut ctx, mut visible, mut hidden_ids) {return false}
+    }
+    for m in n.annotations {
+        if m.summary_topic is .Some(sub) {
+            let sub_hidden=ai_summary_hidden(m, hidden, child_hidden, visible, hidden_ids)
+            if !ai_collect_sheet(sub, number, sub_hidden, mut ctx, mut visible, mut hidden_ids) {return false}
+        }
+    }
+    true
+}
+
+fn ai_sheet_context(root:Node) -> Option<AIContext> {
+    let ctx=AIContext{}
+    let visible:Set<str> = Set.new()
+    let hidden_ids:Set<str> = Set.new()
+    if !ai_collect_sheet(root, 0, false, mut ctx, mut visible, mut hidden_ids) {return .None}
+    if std.json.encode(ctx.rows).len>24000 {return .None}
+    .Some(move ctx)
+}
+
+priv fn ai_match_sheet(ctx:AIContext, n:Node, parent:u64, mut cursor:u64) -> bool {
+    if cursor>=ctx.rows.len() || cursor>=ctx.ids.len() {return false}
+    let row=ctx.rows[cursor]
+    let number=cursor+1
+    if row.number!=number || row.parent!=parent || row.title!=n.title || ctx.ids[cursor]!=n.id {
+        return false
+    }
+    cursor+=1
+    for c in n.children {
+        if !ai_match_sheet(ctx, c, number, mut cursor) {return false}
+    }
+    for m in n.annotations {
+        if m.summary_topic is .Some(sub) {
+            if !ai_match_sheet(ctx, sub, number, mut cursor) {return false}
+        }
+    }
+    true
+}
+
+fn ai_sheet_matches(ctx:AIContext, root:Node) -> bool {
+    if ctx.rows.is_empty() || ctx.rows.len()>160 || ctx.rows.len()!=ctx.ids.len() {return false}
+    let cursor=0u64
+    ai_match_sheet(ctx, root, 0, mut cursor) && cursor==ctx.rows.len()
+}

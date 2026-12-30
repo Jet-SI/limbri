@@ -28,6 +28,10 @@ jobs:
           ./scripts/blood lint
       - name: Check, test, build and run AppKit smoke tests
         run: ./scripts/blood verify
+      - name: Test AI streaming and cancellation offline
+        run: |
+          clang -std=c23 -Wall -Werror -fobjc-arc -framework Foundation scripts/test-ai-stream.m -o "$RUNNER_TEMP/test-ai-stream"
+          "$RUNNER_TEMP/test-ai-stream"
       - name: Test update scheduling and version checks offline
         run: |
           clang -std=c23 -Wall -Werror -fobjc-arc -framework AppKit scripts/test-macos-updates.m -o "$RUNNER_TEMP/test-updates"

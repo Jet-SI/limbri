@@ -51,8 +51,11 @@ fn inline_input(s:App,key:str,initial:str,placeholder:str) -> Option<str> needs 
     edit_at(field_bounds(s,key,0),initial,placeholder)
 }
 fn edit_at(r:Rect,initial:str,placeholder:str) -> Option<str> needs { Mac } {
+    edit_with_hint(r,initial,placeholder,"")
+}
+fn edit_with_hint(r:Rect,initial:str,placeholder:str,hint:str) -> Option<str> needs { Mac } {
     if r.w<=0.0 {return .None}
-    let n=Mac.inspector_input(initial,placeholder,r.x,r.y+(r.h-26.0)/2.0,r.w,26.0)
+    let n=Mac.inspector_input(initial,placeholder,hint,r.x,r.y+(r.h-26.0)/2.0,r.w,26.0)
     if n==0 {return .None}
     .Some(take_text(n-1))
 }

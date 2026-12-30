@@ -1,0 +1,39 @@
+namespace limbri
+
+// Source and destination are one-based suggestion numbers. Zero denotes
+// the topic's original parent. A failed transfer leaves both groups intact.
+fn ai_group_drop(mut steps:Vec<ArrangeStep>,ctx:AIContext,chosen:u64,number:u64,source:u64,dest:u64,quick:bool) -> str {
+    if source==dest || number<2 || number>ctx.rows.len() {return "invalid"}
+    let row=ctx.rows[number-1]
+    if row.number!=number || row.parent==0 {return "invalid"}
+    for n in [source,dest] {
+        if n==0 {continue}
+        if n>steps.len() || n>64 || !ai_checked(chosen,n-1) {return "invalid"}
+        let step=steps[n-1]
+        if arrange_group_parent(ctx,step)!=row.parent || step.items.contains(number)!=(n==source) {return "invalid"}
+    }
+    // Release first so the destination's eligibility check sees the topic
+    // as available. Keep the original order for an exact rollback.
+    let prior:Vec<u64> = []
+    if source!=0 {
+        prior=steps[source-1].items.clone()
+        let items=prior.clone()
+        items.retain {n => n!=number}
+        items.sort()
+        let issue=ai_group_items_error(ctx,steps,source-1,items,quick)
+        if issue!="" {return move issue}
+        steps[source-1].items=move items
+    }
+    if dest!=0 {
+        let items=steps[dest-1].items.clone()
+        items.push(number)
+        items.sort()
+        let issue=ai_group_items_error(ctx,steps,dest-1,items,quick)
+        if issue!="" {
+            if source!=0 {steps[source-1].items=move prior}
+            return move issue
+        }
+        steps[dest-1].items=move items
+    }
+    ""
+}

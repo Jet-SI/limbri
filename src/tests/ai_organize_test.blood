@@ -1,0 +1,66 @@
+namespace limbri
+
+test "quick grouping distinguishes a useful subset from one wrapper per parent" {
+    let ctx=AIContext{rows:[
+        AIEntry{number:1,parent:0,title:"Trip"},AIEntry{number:2,parent:1,title:"Kit"},
+        AIEntry{number:3,parent:2,title:"Lamp"},AIEntry{number:4,parent:2,title:"Tent"},
+        AIEntry{number:5,parent:1,title:"Meals"}]}
+    assert !ai_can_split(ctx)
+    assert ai_covers_siblings(ctx,[4,3]) && ai_covers_siblings(ctx,[2,5])
+    assert !ai_covers_siblings(ctx,[2,3]) && !ai_covers_siblings(ctx,[])
+    ctx.rows.push(AIEntry{number:6,parent:1,title:"Plans"})
+    assert ai_can_split(ctx) && !ai_covers_siblings(ctx,[2,5])
+    assert ai_covers_siblings(ctx,[2,5,6])
+}
+
+test "move hints use only distinct non-root parents in the confirmed scope" {
+    let ctx=AIContext{rows:[
+        AIEntry{number:1,parent:0,title:"Trip"},AIEntry{number:2,parent:1,title:"Kit"},
+        AIEntry{number:3,parent:2,title:"Lamp"},AIEntry{number:4,parent:2,title:"Tent"},
+        AIEntry{number:5,parent:1,title:"Kit"},AIEntry{number:6,parent:5,title:"Food"}]}
+    let categories=ai_category_numbers(ctx)
+    assert categories.len()==2 && categories[0]==2 && categories[1]==5
+    assert ai_category_numbers(AIContext{}).is_empty()
+}
+
+test "local duplicates use the first matching sibling, trimming only surrounding spaces" {
+    let ctx=AIContext{rows:[
+        AIEntry{number:1,parent:0,title:"Map"},AIEntry{number:2,parent:1,title:"Kit"},
+        AIEntry{number:3,parent:2,title:"Kit"},AIEntry{number:4,parent:1,title:" Kit "},
+        AIEntry{number:5,parent:1,title:"kit"},AIEntry{number:6,parent:1,title:"Kit"},
+        AIEntry{number:7,parent:1,title:" "},AIEntry{number:8,parent:1,title:" "}]}
+    let steps=ai_duplicates(ctx)
+    assert steps.len()==2
+    assert steps[0].kind=="merge" && steps[0].target==2 && steps[0].items[0]==4
+    assert steps[1].kind=="merge" && steps[1].target==2 && steps[1].items[0]==6
+}
+
+test "organization accepts a bounded list of edits, never document commands or IDs" {
+    assert ai_parse_steps("{\"steps\":[]}") is .Some(empty) && empty.steps.is_empty()
+    assert ai_parse_steps("{\"steps\":[{\"kind\":\"group\",\"items\":[2,3],\"title\":\"Kit\"}]}") is .Some(plan) && plan.steps[0].target==0
+    assert ai_parse_steps("{\"steps\":[{\"kind\":\"move\",\"items\":[2],\"target\":3,\"uuid\":\"secret\"}]}") is .None
+    assert ai_parse_steps("{\"steps\":[],\"command\":\"delete\"}") is .None
+    assert ai_parse_steps("{\"steps\":[{\"kind\":\"move\",\"items\":[\"external\"],\"target\":3}]}") is .None
+    let steps:Vec<ArrangeStep> = []
+    for i in 0..13u64 {steps.push(ArrangeStep{kind:"move",items:[i+2],target:1})}
+    assert ai_parse_steps(std.json.encode(ArrangeReply{steps:move steps})) is .None
+}
+
+test "organization refuses dependencies between checkboxes in either order" {
+    let ctx=AIContext{rows:[
+        AIEntry{number:1,parent:0,title:"Trip"},AIEntry{number:2,parent:1,title:"Kit"},
+        AIEntry{number:3,parent:2,title:"Lamp"},AIEntry{number:4,parent:1,title:"Tent"},
+        AIEntry{number:5,parent:1,title:"Plan"},AIEntry{number:6,parent:1,title:"Food"}]}
+    let group=ArrangeStep{kind:"group",items:[2,4],title:"Supplies"}
+    let move_child=ArrangeStep{kind:"move",items:[3],target:6}
+    let into_child=ArrangeStep{kind:"move",items:[6],target:3}
+    assert !ai_independent(ctx,[group.clone()],move_child)
+    assert !ai_independent(ctx,[move_child.clone()],group)
+    assert !ai_independent(ctx,[group.clone()],into_child)
+    assert !ai_independent(ctx,[into_child.clone()],group)
+    assert !ai_independent(ctx,[group.clone()],group)
+    assert ai_independent(ctx,[group.clone()],ArrangeStep{kind:"move",items:[6],target:5})
+    assert !ai_independent(ctx,[],ArrangeStep{kind:"move",items:[1],target:2})
+    assert !ai_independent(ctx,[],ArrangeStep{kind:"move",items:[7],target:2})
+    assert !ai_independent(ctx,[],ArrangeStep{kind:"move",items:[2],target:7})
+}

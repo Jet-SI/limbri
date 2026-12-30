@@ -1,0 +1,131 @@
+namespace limbri
+
+// Exercise preview, conflict detection and a single undo through native controls.
+// The smoke host returns the request body locally and never contacts a provider.
+fn ai_edit_smoke(mut s:App,output:str) needs { Mac } {
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    s.motion.reduced=true
+    let target=s.now.doc.sheets[0].root.children[0].clone()
+    target.title=tr("🌱 需要提前准备的装备","🌱 Equipment to prepare in advance")
+    target.runs=[RichRun{start:0,end:2,size:18}]
+    target.details=Details{note:"Private note",tags:["Private tag"]}
+    target.collapsed=true
+    s.now.doc.sheets[0].root.children[0]=target.clone()
+    s.now.doc.sheets[0].root.children[1].title="Other branch"
+    s.now.doc.sheets.push(sheet("Other sheet",node("Off-sheet content")))
+    s.now.selected=[target.id.clone()]
+    s.left=0.0
+    refresh(mut s,true)
+    let before=std.json.encode(s.now.doc)
+    action(mut s,"rewriteTopic",0)
+    assert s.left>0.0 && s.ai.rewrite && !s.ai.whole
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-rewrite.png",s.w,s.h)
+    check_composer_layout(s)
+    assert field_bounds(s,"ai.scope",0).w==0.0
+    click_control(mut s,"ai.quick",1,0)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.send",0,0)
+    assert s.ai.phase=="pending" && s.ai.target==target.id && s.ai.context.rows.is_empty()
+    let body=take_text(Mac.response())
+    assert body.contains(target.title) && !body.contains(target.id) && !body.contains(target.children[0].title)
+    assert !body.contains("Private") && !body.contains("Other branch") && !body.contains("Off-sheet")
+    assert s.ai.phase=="pending" && s.ai.started>0
+    let waiting=s.clone()
+    waiting.motion.now=waiting.ai.started+2150
+    assert ai_frame_delay(waiting,0)==850 && ai_frame_delay(waiting,16)==16
+    waiting.left=0.0
+    assert ai_frame_delay(waiting,0)==0
+    let title=tr("🌱 装备清单","🌱 Gear list")
+    let reply=std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:std.json.encode(AIRewriteResult{title:title.clone()})}}]})
+    let stale=s.clone()
+    stale.now.doc.sheets[0].root.children[0].title="Changed while waiting"
+    receive_ai(mut stale,stale.ai.token,0,reply)
+    assert stale.ai.phase=="error" && !ai_can_retry(stale.ai)
+    let unchanged=s.clone()
+    let same=std.json.encode(AIRewriteResult{title:target.title.clone()})
+    receive_ai(mut unchanged,unchanged.ai.token,0,std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:move same}}]}))
+    assert unchanged.ai.phase=="error" && ai_can_retry(unchanged.ai)
+    s.now.selected=[s.now.doc.sheets[0].root.children[1].id.clone()]
+    receive_ai(mut s,s.ai.token,0,reply)
+    assert s.ai.phase=="review" && s.ai.answer==title && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-rewrite-review.png",s.w,s.h)
+    let styled=s.clone()
+    styled.now.doc.sheets[0].root.children[0].runs.clear()
+    ai_action(mut styled,"ai.apply",0)
+    assert styled.ai.phase=="error" && styled.now.doc.sheets[0].root.children[0].title==target.title
+    click_control(mut s,"ai.apply",0,0)
+    let expected=target.clone()
+    expected.title=title.clone()
+    assert s.ai.phase=="done" && std.json.encode(s.now.doc.sheets[0].root.children[0])==std.json.encode(expected)
+    assert s.now.doc.sheets[0].root.children[1].title=="Other branch"
+    ai_roundtrip(s,"$output-ai-rewrite.limbri")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==before
+    reset_ai(mut s,true)
+
+    // Selecting the full sheet is explicit. It works without a topic selected,
+    // includes collapsed titles and does not include any other sheet or notes.
+    s.now.selected.clear()
+    Mac.begin();paint(mut s);Mac.end()
+    choose_ai_mode(mut s,2)
+    assert s.ai.discuss && !s.ai.sheet_scope && s.ai.whole
+    ai_set_scope(mut s.ai,3)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-sheet.png",s.w,s.h)
+    check_composer_layout(s)
+    click_control(mut s,"ai.quick",0,0)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.target==s.now.doc.sheets[0].root.id && s.ai.context.rows.len()==13 && s.ai.context.folded==2
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-sheet-confirm.png",s.w,s.h)
+    let compact=s.ai.layout.height
+    assert !s.ai.details && s.ai.context.folded==2
+    click_control(mut s,"ai.details",0,0)
+    assert s.ai.details && s.ai.layout.height>compact+240.0 && s.ai.token==0
+    click_control(mut s,"ai.details",0,0)
+    assert !s.ai.details && s.ai.layout.height==compact
+    click_control(mut s,"ai.send",0,0)
+    let sent=take_text(Mac.response())
+    assert sent.contains(target.children[0].title) && sent.contains("Other branch")
+    assert !sent.contains(target.id) && !sent.contains("Private") && !sent.contains("Off-sheet")
+    let overview=simulated_discussion(BranchReply{answer:"One more step",refs:[3],suggestions:[Suggestion{title:"Review"}]})
+    let changed=s.clone()
+    changed.now.doc.sheets[0].root.children[1].title="Another name"
+    receive_ai(mut changed,changed.ai.token,0,overview)
+    assert changed.ai.phase=="error" && !ai_can_retry(changed.ai)
+    receive_ai(mut s,s.ai.token,0,overview)
+    assert s.ai.phase=="review" && s.ai.chosen==0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.ref",3,0)
+    assert selected(s)==target.children[0].id && std.json.encode(s.now.doc)==before
+    click_control(mut s,"ai.pick",0,0)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.now.doc.sheets[0].root.children.len()==5
+    assert s.now.doc.sheets[0].root.children[4].title=="Review"
+    ai_roundtrip(s,"$output-ai-sheet.limbri")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==before
+    reset_ai(mut s,true)
+
+    // A summary has no layout item while any member of its brace is folded.
+    // Follow the citation in a view copy, without changing the stored folds.
+    let summary=node("Checklist")
+    summary.children=[node("Verify equipment")]
+    summary.collapsed=true
+    let m=Mark{kind:"summary",members:[target.children[0].id.clone(),target.children[1].id.clone()],
+        label:summary.title.clone(),summary_topic:.Some(summary.clone())}
+    s.now.doc.sheets[0].root.annotations.push(move m)
+    let snapshot=std.json.encode(s.now.doc)
+    refresh(mut s,true)
+    let .Some(ctx)=ai_sheet_context(s.now.doc.sheets[0].root) else {assert false;return}
+    assert ctx.rows.len()==15 && ctx.folded==4
+    s.ai=Assistant{phase:"review",discuss:true,whole:true,sheet_scope:true,context:move ctx,refs:[15],
+        doc:s.now.doc.id.clone(),page:s.now.doc.sheets[0].id.clone(),target:s.now.doc.sheets[0].root.id.clone()}
+    assert index_of(s.map,summary.id)==s.map.items.len()
+    ai_reference(mut s,15)
+    assert selected(s)==summary.children[0].id && std.json.encode(s.now.doc)==snapshot
+    reset_ai(mut s,true)
+}

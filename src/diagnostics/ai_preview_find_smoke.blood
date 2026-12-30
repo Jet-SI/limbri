@@ -1,0 +1,105 @@
+namespace limbri
+
+fn preview_key(mut s:App,key:u64,mods:u64) needs { Mac } {
+    let _=event(mut s,Input{kind:6,key,mods,w:s.w,h:s.h,dark:if s.dark {1u64}else{0u64}})
+    Mac.begin();paint(mut s);Mac.end()
+}
+
+// Drive the real single-line editor, including its text-change notification.
+fn preview_query(mut s:App,text:str) needs { Mac } {
+    assert Mac.find_test(text)
+    let query=Input{}
+    while query.kind!=19 {Mac.poll(mut query)}
+    let _=event(mut s,query)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.preview_find.active && s.ai.preview_find.query==text
+    assert s.ai.enlarged && !s.find.active && !s.home_find
+}
+
+fn ai_find_large_smoke(mut s:App,output:str) needs { Mac } {
+    let old=s.ai.view.clone()
+    let selection=s.ai.chosen
+    let history=s.past.len()
+    let search=s.search.clone()
+    let offset=s.ai.offset
+    preview_key(mut s,3,1)
+    preview_query(mut s,tr("  晚餐  ","  dinNER  "))
+    assert s.ai.preview_find.matches.ids.len()==10 && s.ai.preview_find.matches.index==9
+    assert s.ai.preview_find.path.contains(tr("第 10 天","Day 10"))
+    assert Mac.editor_test("$output-ai-find-bar.png",0.0,0.0)
+    let retained=ai_match_id(s.ai.preview_find.matches)
+    click_control(mut s,"ai.nextMatch",0,0)
+    assert s.ai.preview_find.matches.index==0 && s.ai.view.step==1 && field_bounds(s,"ai.jumpEdit",0).w>0.0
+    click_control(mut s,"ai.prevMatch",0,0)
+    assert ai_match_id(s.ai.preview_find.matches)==retained
+    preview_key(mut s,36,0)
+    assert s.ai.preview_find.matches.index==0
+    preview_key(mut s,36,2)
+    assert ai_match_id(s.ai.preview_find.matches)==retained && s.ai.view.step==10
+    click_control(mut s,"ai.compare",0,0)
+    assert s.ai.preview_find.matches.ids.len()==20 && ai_match_id(s.ai.preview_find.matches)==retained
+    preview_key(mut s,5,1)
+    let source=ai_match_id(s.ai.preview_find.matches)
+    assert source!=retained && s.ai.preview_find.matches.index==19
+    click_control(mut s,"ai.compare",1,0)
+    assert ai_match_id(s.ai.preview_find.matches)==retained && s.ai.preview_find.matches.index==9
+    click_control(mut s,"ai.compare",0,0)
+    assert ai_match_id(s.ai.preview_find.matches)==source
+    preview_key(mut s,5,3)
+    assert ai_match_id(s.ai.preview_find.matches)==retained
+    click_control(mut s,"ai.changes",0,0)
+    preview_query(mut s,"no such topic")
+    assert s.ai.preview_find.matches.ids.is_empty() && s.ai.preview_find.path==""
+    assert field_bounds(s,"ai.nextMatch",0).w==0.0
+    preview_query(mut s,"   ")
+    assert s.ai.preview_find.matches.ids.is_empty() && s.ai.view.step==10
+    preview_query(mut s,tr("徒步路线","trail"))
+    assert s.ai.preview_find.matches.ids.len()==10
+    preview_key(mut s,53,0)
+    assert !s.ai.preview_find.active && s.ai.enlarged && s.ai.chosen==selection
+    assert s.ai.view.step==old.step && s.ai.view.cam.x==old.cam.x && s.ai.view.cam.y==old.cam.y
+    assert s.ai.view.cam.z==old.cam.z && s.past.len()==history && s.search==search && s.ai.offset==offset
+    // Two merges with the same destination have no unique checklist row.
+    let many=s.clone()
+    let duplicate_scope=node(tr("第 1 天","Day 1"))
+    let title=tr("晚餐","Dinner")
+    duplicate_scope.children=[node(title),node(title),node(title)]
+    many.ai=Assistant{organize:true,whole:true}
+    many.now.selected=[duplicate_scope.id.clone()]
+    many.now.doc.sheets[0].root.children=[move duplicate_scope]
+    refresh(mut many,true)
+    ai_action(mut many,"ai.duplicates",0)
+    assert many.ai.steps.len()==2
+    ai_action(mut many,"ai.allSteps",0)
+    ai_action(mut many,"ai.preview",0)
+    preview_key(mut many,3,1)
+    preview_query(mut many,tr("晚餐","Dinner"))
+    assert many.ai.preview_find.matches.ids.len()==1 && many.ai.view.step==0 && many.ai.chosen==3
+    click_control(mut many,"ai.preview",0,0)
+    assert !many.ai.enlarged && !many.ai.preview_find.active && !Mac.find_test("closed")
+}
+
+fn ai_find_plan_smoke(mut s:App,group:str) needs { Mac } {
+    click_control(mut s,"ai.find",0,0)
+    preview_query(mut s,"Never shared")
+    assert s.ai.preview_find.matches.ids.is_empty()
+    preview_query(mut s,"Outside scope")
+    assert s.ai.preview_find.matches.ids.is_empty()
+    preview_query(mut s,group)
+    assert s.ai.preview_find.matches.ids.len()==1 && s.ai.preview_find.group==1
+    click_control(mut s,"ai.compare",0,0)
+    assert s.ai.preview_find.matches.ids.is_empty()
+    click_control(mut s,"ai.compare",1,0)
+    assert s.ai.preview_find.matches.ids.len()==1
+    click_control(mut s,"ai.pick",1,0)
+    assert s.ai.chosen==5 && s.ai.preview_find.matches.ids.len()==1
+    let hit=ai_preview_target(s.ai,s.ai.preview)
+    assert hit<s.ai.preview.items.len() && s.ai.preview.items[hit].title==group
+    click_control(mut s,"ai.pick",1,0)
+    click_control(mut s,"ai.allSteps",0,0)
+    assert s.ai.chosen==0 && s.ai.preview_find.matches.ids.is_empty()
+    click_control(mut s,"ai.allSteps",0,0)
+    assert s.ai.preview_find.matches.ids.len()==1
+    click_control(mut s,"ai.jumpEdit",1,0)
+    assert !s.ai.preview_find.active && s.ai.view.step==2 && s.ai.chosen==7
+}

@@ -91,6 +91,8 @@ fn remember(s:App) needs { Mac } {
 }
 fn open_doc(mut s:App,move doc:Doc,path:str,original:str) needs { Mac } {
     reset_ai(mut s,true)
+    // Start with a question and keep the initial scope to the selected title.
+    s.ai.discuss=true
     end_find(mut s,false)
     s.reveal_content=false
     s.now=Snapshot{doc:move doc,page:0,selected:[],rev:0}

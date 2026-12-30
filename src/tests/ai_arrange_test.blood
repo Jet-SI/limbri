@@ -1,0 +1,408 @@
+namespace limbri
+
+priv fn arr_ctx(n:Node) -> AIContext {
+    let .Some(ctx)=ai_branch_context(n) else {assert false; return AIContext{}}
+    move ctx
+}
+
+test "ArrangeStep JSON schema and common arrange_step bounds and scope guards" {
+    provide { Mac } {
+        let g=std.json.decode<ArrangeStep>("{\"kind\":\"group\",\"items\":[2,3],\"title\":\"分类\"}") ?? {assert false; return}
+        assert g.kind=="group" && g.items.len()==2 && g.target==0 && g.title=="分类"
+        let mv=std.json.decode<ArrangeStep>("{\"kind\":\"move\",\"items\":[2],\"target\":3}") ?? {assert false; return}
+        assert mv.kind=="move" && mv.target==3 && mv.title==""
+        assert (std.json.decode<ArrangeStep>("{\"kind\":\"move\",\"items\":[2],\"target\":3,\"extra\":1}") ?? ArrangeStep{kind:"rejected", items:[]}).kind=="rejected"
+
+        let root=node("主图")
+        let scope=node("子域")
+        scope.children=[node("甲"), node("乙")]
+        let other=node("外部")
+        root.children=[move scope, move other]
+        let before=std.json.encode(root)
+        let full_ctx=arr_ctx(root)
+        let local_ctx=arr_ctx(root.children[0])
+
+        // Unknown op, bad ctx, out-of-bounds, duplicates, moving roots, disallowed target/title.
+        assert arrange_step(root, full_ctx, ArrangeStep{kind:"delete", items:[2], target:3}) is .None
+        assert arrange_step(root, AIContext{}, ArrangeStep{kind:"move", items:[2], target:3}) is .None
+        assert arrange_step(root, AIContext{rows:full_ctx.rows.clone(), ids:[root.id.clone()]}, ArrangeStep{kind:"move", items:[2], target:3}) is .None
+        assert arrange_step(root, full_ctx, ArrangeStep{kind:"move", items:[0], target:2}) is .None
+        assert arrange_step(root, full_ctx, ArrangeStep{kind:"move", items:[99], target:2}) is .None
+        assert arrange_step(root, full_ctx, ArrangeStep{kind:"move", items:[2], target:99}) is .None
+        assert arrange_step(root, full_ctx, ArrangeStep{kind:"move", items:[1], target:5}) is .None
+        assert arrange_step(root, local_ctx, ArrangeStep{kind:"move", items:[1], target:2}) is .None
+        assert arrange_step(root, local_ctx, ArrangeStep{kind:"group", items:[2, 2], title:"组"}) is .None
+        assert arrange_step(root, local_ctx, ArrangeStep{kind:"group", items:[2, 3], target:1, title:"组"}) is .None
+        assert arrange_step(root, local_ctx, ArrangeStep{kind:"move", items:[2], target:3, title:"多余"}) is .None
+        assert arrange_step(root, local_ctx, ArrangeStep{kind:"merge", items:[3], target:2, title:"多余"}) is .None
+
+        // Forged ctx referencing an out-of-scope node is rejected; original root is untouched.
+        let forged=AIContext{
+            rows:[AIEntry{number:1, parent:0, title:"子域"}, AIEntry{number:2, parent:1, title:"甲"}, AIEntry{number:3, parent:1, title:"外部"}],
+            ids:[root.children[0].id.clone(), root.children[0].children[0].id.clone(), root.children[1].id.clone()]
+        }
+        assert arrange_step(root, forged, ArrangeStep{kind:"move", items:[3], target:2}) is .None
+        assert arrange_step(root, forged, ArrangeStep{kind:"move", items:[2], target:3}) is .None
+        assert std.json.encode(root)==before
+    }
+}
+
+test "arrange_step group inserts category at first position in original order and validates titles and scope" {
+    provide { Mac } {
+        let root=node("项目")
+        let keep_before=node("前置")
+        keep_before.details.note="保留"
+        let a=node("登录")
+        let a_id=a.id.clone()
+        a.branch_side=.Some("Left")
+        a.branch_color=.Some(3)
+        let mid=node("日志")
+        let mid_id=mid.id.clone()
+        let b=node("注册")
+        let b_id=b.id.clone()
+        let fl=node("自由")
+        let fl_id=fl.id.clone()
+        fl.floating=.Some(FloatPos{x:240.0, y:-120.0, detached:true})
+        root.children=[move keep_before, move a, move mid, move b, move fl]
+        let ctx=arr_ctx(root)
+
+        // Out-of-order item numbers [5, 3] (注册, 登录) still group in original order [登录, 注册] at index 1.
+        let .Some(grouped)=arrange_step(root, ctx, ArrangeStep{kind:"group", items:[5, 3], target:0, title:" 账号 "}) else {assert false; return}
+        assert valid(document(grouped.clone()))
+        assert grouped.children.len()==4
+        assert grouped.children[0].title=="前置" && grouped.children[0].details.note=="保留"
+        assert grouped.children[1].title=="账号"
+        assert grouped.children[1].branch_side is .Some(side) && side=="Left"
+        assert grouped.children[1].branch_color is .Some(col) && col==3
+        assert grouped.children[1].children.len()==2
+        assert grouped.children[1].children[0].id==a_id && grouped.children[1].children[1].id==b_id
+        assert grouped.children[2].id==mid_id
+        assert grouped.children[3].id==fl_id && grouped.children[3].floating is .Some(pos) && pos.x==240.0 && pos.y== -120.0 && pos.detached
+
+        // Title and structural rejections.
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3], title:"单项"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:""}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"   "}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"第一行\n第二行"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"第一行\r第二行"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"第一行\u{2028}第二行"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:" 日志 "}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"登录"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 6], title:"含浮动"}) is .None
+
+        // Exact 300 UTF-8 bytes allowed; 301 rejected.
+        let t300=""
+        for _ in 0..100u64 {t300.push("枝")}
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:t300.clone()}) is .Some(_)
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[3, 5], title:"$t300!"}) is .None
+
+        // Different parents rejected.
+        let nested=node("根")
+        let p1=node("一"); p1.children=[node("一甲")]
+        let p2=node("二"); p2.children=[node("二甲")]
+        nested.children=[move p1, move p2]
+        let nctx=arr_ctx(nested)
+        assert arrange_step(nested, nctx, ArrangeStep{kind:"group", items:[3, 5], title:"跨父"}) is .None
+
+        // Depth 60 overflow rejected.
+        let deep=node("底")
+        for _ in 1..59u64 {
+            let wrap=node("层")
+            wrap.children=[move deep]
+            deep=move wrap
+        }
+        let droot=node("顶")
+        droot.children=[move deep, node("伴")]
+        let dctx=arr_ctx(droot)
+        assert valid(document(droot.clone()))
+        assert arrange_step(droot, dctx, ArrangeStep{kind:"group", items:[2, 61], title:"超深"}) is .None
+    }
+}
+
+test "arrange_step move appends into target and rejects cycle, in-place, ancestor-descendant, and floating moves" {
+    provide { Mac } {
+        let root=node("根")
+        let a=node("甲")
+        let a1=node("甲一")
+        let a1_id=a1.id.clone()
+        a.children=[move a1]
+        a.collapsed=true
+
+        let b=node("乙")
+        let b1=node("乙一")
+        let b1_id=b1.id.clone()
+        let b2=node("乙二")
+        let b2_id=b2.id.clone()
+        b.children=[move b1, move b2]
+
+        let dst=node("目标")
+        let keep=node("原有")
+        let keep_id=keep.id.clone()
+        dst.children=[move keep]
+
+        let fl=node("浮动")
+        fl.floating=.Some(FloatPos{x:180.0, y:90.0, detached:true})
+
+        root.children=[move a, move b, move dst, move fl]
+        let ctx=arr_ctx(root)
+        // Preorder numbers: 1=根, 2=甲, 3=甲一, 4=乙, 5=乙一, 6=乙二, 7=目标, 8=原有, 9=浮动.
+
+        // Move [6, 3] (乙二, 甲一) into 目标(7): inserted in tree preorder [甲一, 乙二] after 原有; emptied 甲 unfolds.
+        let .Some(moved)=arrange_step(root, ctx, ArrangeStep{kind:"move", items:[6, 3], target:7}) else {assert false; return}
+        assert valid(document(moved.clone()))
+        assert moved.children[0].children.is_empty() && !moved.children[0].collapsed
+        assert moved.children[1].children.len()==1 && moved.children[1].children[0].id==b1_id
+        assert moved.children[2].children.len()==3
+        assert moved.children[2].children[0].id==keep_id
+        assert moved.children[2].children[1].id==a1_id
+        assert moved.children[2].children[2].id==b2_id
+
+        // Moving a grandchild up into root (target=1) succeeds.
+        let .Some(lifted)=arrange_step(root, ctx, ArrangeStep{kind:"move", items:[5], target:1}) else {assert false; return}
+        assert valid(document(lifted.clone()))
+        assert lifted.children.len()==5 && lifted.children[4].id==b1_id
+
+        // Rejections: empty items, target=0, self, cycle, in-place (both non-last and last), ancestor+descendant, floating.
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[], target:7}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[3], target:0}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[7], target:7}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[4], target:5}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[5], target:4}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[6], target:4}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[4, 5], target:7}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[9], target:7}) is .None
+    }
+}
+
+test "arrange_step merge consolidates plain duplicates and protects user metadata and annotation references" {
+    provide { Mac } {
+        let root=node("根")
+        let target=node("核对")
+        let target_id=target.id.clone()
+        target.details=Details{note:"主备注", link:"https://limbri.app", tags:["核心"], image:.Some("resources/a.png")}
+        target.style.fill="Mint"
+        target.ratings=[[5, 4, 3], [0, 0, 0]]
+        let tc=node("原项")
+        let tc_id=tc.id.clone()
+        target.children=[move tc]
+
+        let dup1=node(" 核对 ")
+        let d1c=node("补项一")
+        let d1c_id=d1c.id.clone()
+        dup1.children=[move d1c]
+
+        let dup2=node("核对")
+        dup2.branch_side=.Some("Right")
+        dup2.branch_color=.Some(2)
+        let d2c=node("补项二")
+        let d2c_id=d2c.id.clone()
+        dup2.children=[move d2c]
+
+        let other=node("核对项")
+        let other_id=other.id.clone()
+        root.children=[move target, move dup1, move dup2, move other]
+        assert annotate(mut root, [target_id.clone(), other_id.clone()], "relation")
+        let ctx=arr_ctx(root)
+        // 1=根, 2=核对(target), 3=原项, 4= 核对 (dup1), 5=补项一, 6=核对(dup2), 7=补项二, 8=核对项.
+
+        let .Some(merged)=arrange_step(root, ctx, ArrangeStep{kind:"merge", items:[6, 4], target:2}) else {assert false; return}
+        assert valid(document(merged.clone()))
+        assert merged.children.len()==2
+        assert merged.children[0].id==target_id && merged.children[0].details.note=="主备注" && merged.children[0].style.fill=="Mint"
+        assert merged.children[0].children.len()==3
+        assert merged.children[0].children[0].id==tc_id
+        assert merged.children[0].children[1].id==d1c_id
+        assert merged.children[0].children[2].id==d2c_id
+        assert merged.children[1].id==other_id
+        assert merged.annotations.len()==1
+
+        // Mismatched title or different parent rejected.
+        assert arrange_step(root, ctx, ArrangeStep{kind:"merge", items:[8], target:2}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"merge", items:[5], target:2}) is .None
+
+        // Reject removing duplicates with any unique data.
+        let with_note=root.clone(); with_note.children[1].details.note="独有"
+        assert arrange_step(with_note, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_link=root.clone(); with_link.children[1].details.link="https://example.invalid"
+        assert arrange_step(with_link, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_tag=root.clone(); with_tag.children[1].details.tags=["P0"]
+        assert arrange_step(with_tag, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_img=root.clone(); with_img.children[1].details.image=.Some("resources/b.png")
+        assert arrange_step(with_img, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_style=root.clone(); with_style.children[1].style.shape="Capsule"
+        assert arrange_step(with_style, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_runs=root.clone(); with_runs.children[1].runs=[RichRun{start:1, end:3, weight:"Bold"}]
+        assert arrange_step(with_runs, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_rating=root.clone(); with_rating.children[1].ratings[0][1]=3
+        assert arrange_step(with_rating, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_cmp=root.clone(); with_cmp.children[1].comparison=.Some(Compare{profile:"General", weights:[1, 2, 3]})
+        assert arrange_step(with_cmp, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_float=root.clone(); with_float.children[1].floating=.Some(FloatPos{x:50.0, y:60.0, detached:true})
+        assert arrange_merge_guard(with_float, with_float.children[1])=="floating"
+        assert arrange_step(with_float, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_tag_color=root.clone(); let _=with_tag_color.children[1].tag_colors.insert("核心", "Blue")
+        assert arrange_merge_guard(with_tag_color, with_tag_color.children[1])=="data"
+        assert arrange_step(with_tag_color, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        // Reject removing duplicates referenced by summary, boundary, or relation.
+        let dup1_id=root.children[1].id.clone()
+        let with_sum=root.clone(); assert annotate(mut with_sum, [dup1_id.clone()], "summary")
+        assert arrange_step(with_sum, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_bnd=root.clone(); assert annotate(mut with_bnd, [dup1_id.clone()], "boundary")
+        assert arrange_step(with_bnd, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+
+        let with_rel=root.clone(); assert annotate(mut with_rel, [dup1_id.clone(), other_id.clone()], "relation")
+        assert arrange_step(with_rel, ctx, ArrangeStep{kind:"merge", items:[4], target:2}) is .None
+    }
+}
+
+test "arrange_step protects boundaries, summaries, relations, and floating subtrees" {
+    provide { Mac } {
+        let root=node("根")
+        let a=node("甲")
+        let b=node("乙")
+        let c=node("丙")
+        let fl=node("浮动")
+        fl.floating=.Some(FloatPos{x:400.0, y:-220.0, detached:true})
+        fl.children=[node("浮一"), node("浮二")]
+        let a_id=a.id.clone(); let b_id=b.id.clone(); let c_id=c.id.clone(); let fl_id=fl.id.clone()
+        root.children=[move a, move b, move c, move fl]
+        assert annotate(mut root, [a_id.clone(), b_id.clone()], "boundary")
+        assert annotate(mut root, [a_id.clone(), b_id.clone()], "summary")
+        assert annotate(mut root, [a_id.clone(), c_id.clone()], "relation")
+        let ctx=arr_ctx(root)
+        // 1=根, 2=甲, 3=乙, 4=丙, 5=浮动, 6=浮一, 7=浮二.
+
+        // Splitting [甲, 乙] boundary/summary via group or move is rejected.
+        assert arrange_step(root, ctx, ArrangeStep{kind:"group", items:[2, 4], title:"拆散"}) is .None
+        assert arrange_step(root, ctx, ArrangeStep{kind:"move", items:[2], target:4}) is .None
+
+        // Grouping [甲, 乙] together keeps boundary, summary, and relation intact.
+        let .Some(together)=arrange_step(root, ctx, ArrangeStep{kind:"group", items:[2, 3], title:"合组"}) else {assert false; return}
+        assert valid(document(together.clone()))
+        assert together.annotations.len()==3
+        assert together.children[0].children[0].id==a_id && together.children[0].children[1].id==b_id
+        assert together.children[2].id==fl_id && together.children[2].floating is .Some(pos) && pos.x==400.0 && pos.y== -220.0
+
+        // Moving [甲, 乙] together into 丙 also keeps all three annotations valid.
+        let .Some(moved_pair)=arrange_step(root, ctx, ArrangeStep{kind:"move", items:[3, 2], target:4}) else {assert false; return}
+        assert valid(document(moved_pair.clone()))
+        assert moved_pair.children[0].id==c_id && moved_pair.children[0].children.len()==2
+        assert moved_pair.children[0].children[0].id==a_id && moved_pair.children[0].children[1].id==b_id
+
+        // Grouping children inside a floating topic preserves the floating topic's coordinates.
+        let fl_ctx=arr_ctx(root.children[3])
+        let .Some(inside_fl)=arrange_step(root, fl_ctx, ArrangeStep{kind:"group", items:[2, 3], title:"浮组"}) else {assert false; return}
+        assert valid(document(inside_fl.clone()))
+        assert inside_fl.children[3].id==fl_id && inside_fl.children[3].floating is .Some(fpos) && fpos.x==400.0 && fpos.y== -220.0
+        assert inside_fl.children[3].children.len()==1 && inside_fl.children[3].children[0].title=="浮组"
+
+        // Summary topic cannot be targeted even if injected into a sheet ctx.
+        let .Some(sctx)=ai_sheet_context(root) else {assert false; return}
+        assert arrange_step(root, sctx, ArrangeStep{kind:"move", items:[sctx.rows.len()], target:4}) is .None
+    }
+}
+
+test "arrange_step supports multi-step sequences with updated root and original ctx" {
+    provide { Mac } {
+        let root=node("发布")
+        let login=node("登录"); let login_id=login.id.clone()
+        let signup=node("注册"); let signup_id=signup.id.clone()
+        let log1=node("日志"); let log1_id=log1.id.clone()
+        let log2=node("日志")
+        let err=node("错误上报"); let err_id=err.id.clone()
+        log2.children=[move err]
+        let mon=node("监控"); let mon_id=mon.id.clone()
+        root.children=[move login, move signup, move log1, move log2, move mon]
+        let ctx=arr_ctx(root)
+        // 1=发布, 2=登录, 3=注册, 4=日志(log1), 5=日志(log2), 6=错误上报, 7=监控.
+
+        let .Some(r1)=arrange_step(root, ctx, ArrangeStep{kind:"group", items:[2, 3], title:"账号"}) else {assert false; return}
+        let .Some(r2)=arrange_step(r1, ctx, ArrangeStep{kind:"merge", items:[5], target:4}) else {assert false; return}
+        let .Some(r3)=arrange_step(r2, ctx, ArrangeStep{kind:"move", items:[7], target:4}) else {assert false; return}
+
+        assert valid(document(r3.clone()))
+        assert r3.children.len()==2
+        assert r3.children[0].title=="账号" && r3.children[0].children[0].id==login_id && r3.children[0].children[1].id==signup_id
+        assert r3.children[1].id==log1_id && r3.children[1].children.len()==2
+        assert r3.children[1].children[0].id==err_id && r3.children[1].children[1].id==mon_id
+
+        // Reusing an already-merged item number in a later step cleanly returns .None.
+        assert arrange_step(r3, ctx, ArrangeStep{kind:"move", items:[5], target:2}) is .None
+    }
+}
+
+test "arrange_merge_guard reports protected merge reasons in priority order and allows default branch slots" {
+    let root=Node{id:"r", title:"根", children:[], collapsed:false}
+    let item=Node{
+        id:"dup", title:"核对",
+        children:[Node{id:"c1", title:"子项", children:[], collapsed:false}],
+        collapsed:true,
+        branch_side:.Some("Left"), branch_color:.Some(4)
+    }
+    root.children=[item.clone()]
+    assert arrange_merge_guard(root, item)==""
+
+    // Individual relation / boundary / summary reference checks.
+    let by_rel=root.clone()
+    by_rel.annotations=[Mark{kind:"relation", members:["r", "dup"], label:""}]
+    assert arrange_merge_guard(by_rel, item)=="reference"
+
+    let by_bnd=root.clone()
+    by_bnd.annotations=[Mark{kind:"boundary", members:["dup"], label:""}]
+    assert arrange_merge_guard(by_bnd, item)=="reference"
+
+    let by_sum=root.clone()
+    by_sum.annotations=[Mark{kind:"summary", members:["dup"], label:"概要"}]
+    assert arrange_merge_guard(by_sum, item)=="reference"
+
+    // Full priority cascade: note > link > image > tags > reference > style > floating > data > "".
+    let loaded=item.clone()
+    loaded.details=Details{note:"备注", link:"https://limbri.app", tags:["P0"], image:.Some("resources/a.png")}
+    loaded.annotations=[Mark{kind:"boundary", members:["c1"], label:""}]
+    loaded.runs=[RichRun{start:0, end:1, weight:"Bold"}]
+    loaded.style.fill="Blue"
+    loaded.floating=.Some(FloatPos{x:100.0, y:50.0, detached:true})
+    loaded.ratings[0][0]=5
+    loaded.comparison=.Some(Compare{profile:"General", weights:[1, 2, 3]})
+    let _=loaded.tag_colors.insert("P0", "Peach")
+    let ref_root=root.clone()
+    ref_root.children=[loaded.clone()]
+    ref_root.annotations=[Mark{kind:"relation", members:["r", "dup"], label:""}]
+
+    assert arrange_merge_guard(ref_root, loaded)=="note"
+    loaded.details.note=""
+    assert arrange_merge_guard(ref_root, loaded)=="link"
+    loaded.details.link=""
+    assert arrange_merge_guard(ref_root, loaded)=="image"
+    loaded.details.image=.None
+    assert arrange_merge_guard(ref_root, loaded)=="tags"
+    loaded.details.tags.clear()
+    assert arrange_merge_guard(ref_root, loaded)=="reference"
+    ref_root.annotations.clear()
+    assert arrange_merge_guard(ref_root, loaded)=="reference"
+    loaded.annotations.clear()
+    assert arrange_merge_guard(ref_root, loaded)=="style"
+    loaded.runs.clear()
+    assert arrange_merge_guard(ref_root, loaded)=="style"
+    loaded.style=Style{}
+    assert arrange_merge_guard(ref_root, loaded)=="floating"
+    loaded.floating=.None
+    assert arrange_merge_guard(ref_root, loaded)=="data"
+    loaded.ratings=[[0, 0, 0], [0, 0, 0]]
+    assert arrange_merge_guard(ref_root, loaded)=="data"
+    loaded.comparison=.None
+    assert arrange_merge_guard(ref_root, loaded)=="data"
+    loaded.tag_colors=Map.new()
+    assert arrange_merge_guard(ref_root, loaded)==""
+}

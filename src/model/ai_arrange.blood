@@ -1,0 +1,315 @@
+namespace limbri
+
+@std.Json(deny_unknown_fields)
+@derive(std.Json)
+struct ArrangeStep {kind:str,items:Vec<u64>,target:u64=0,title:str=""}
+
+priv fn arrange_title_error(raw:str) -> str {
+    let title=raw.trim()
+    if title=="" {return "empty"}
+    for c in raw.chars() {
+        if c==10 || c==13 || c==8232 || c==8233 {return "invalid"}
+    }
+    for c in title.chars() {
+        if c<32 || (c>=127 && c<=159) || c==8232 || c==8233 {return "invalid"}
+    }
+    if title.len>300 {return "long"}
+    ""
+}
+
+priv fn arrange_title(raw:str) -> Option<str> {
+    if arrange_title_error(raw)!="" {return .None}
+    .Some(raw.trim())
+}
+
+fn arrange_group_parent(ctx:AIContext,step:ArrangeStep) -> u64 {
+    if step.kind!="group" || step.target!=0 || step.items.len()<2 {return 0}
+    let seen:Set<u64> = Set.new()
+    let parent=0u64
+    for num in step.items {
+        if num<2 || num>ctx.rows.len() || seen.contains(num) {return 0}
+        let _=seen.insert(num)
+        let row=ctx.rows[num-1]
+        if row.number!=num || row.parent==0 || row.parent>ctx.rows.len() {return 0}
+        if parent==0 {parent=row.parent}
+        else if row.parent!=parent {return 0}
+    }
+    parent
+}
+
+fn ai_group_name_error(ctx:AIContext,steps:Vec<ArrangeStep>,index:u64,value:str) -> str {
+    if ctx.rows.is_empty() || (!ctx.ids.is_empty() && ctx.rows.len()!=ctx.ids.len()) {return "invalid"}
+    if index>=steps.len() {return "invalid"}
+    let parent=arrange_group_parent(ctx,steps[index])
+    if parent==0 {return "invalid"}
+    let err=arrange_title_error(value)
+    if err!="" {return move err}
+    let title=value.trim()
+    for row in ctx.rows {
+        if row.parent==parent && row.title.trim()==title {return "duplicate"}
+    }
+    for j in 0..steps.len() {
+        if j==index {continue}
+        let other=steps[j]
+        if other.kind=="group" {
+            if arrange_group_parent(ctx,other)==parent && other.title.trim()==title {return "duplicate"}
+        }else if other.kind=="move" && other.target==parent {
+            for num in other.items {
+                if num>=1 && num<=ctx.rows.len() && ctx.rows[num-1].title.trim()==title {return "duplicate"}
+            }
+        }else if other.kind=="merge" && other.target==parent {
+            for row in ctx.rows {
+                if other.items.contains(row.parent) && row.title.trim()==title {return "duplicate"}
+            }
+        }
+    }
+    ""
+}
+
+priv fn arrange_id(ctx:AIContext,num:u64) -> Option<str> {
+    if num==0 || num>ctx.ids.len() {return .None}
+    let id=ctx.ids[num-1].clone()
+    if id=="" {return .None}
+    .Some(move id)
+}
+
+priv fn arrange_resolve_items(ctx:AIContext,root:Node,scope:Node,nums:Vec<u64>,min_len:u64,forbidden:str) -> Option<Set<str>> {
+    if nums.len()<min_len {return .None}
+    let seen:Set<u64> = Set.new()
+    let ids:Set<str> = Set.new()
+    for num in nums {
+        if num<=1 || seen.contains(num) {return .None}
+        let _=seen.insert(num)
+        let .Some(id)=arrange_id(ctx,num) else {return .None}
+        if id==root.id || id==scope.id || id==forbidden || ids.contains(id) {return .None}
+        if !contains_node(scope,id) {return .None}
+        let _=ids.insert(move id)
+    }
+    .Some(move ids)
+}
+
+priv fn arrange_has_ratings(n:Node) -> bool {
+    for row in n.ratings {
+        for r in row {if r!=0 {return true}}
+    }
+    false
+}
+
+priv fn arrange_referenced(n:Node,id:str) -> bool {
+    for m in n.annotations {
+        if m.members.contains(id) {return true}
+        if m.summary_topic is .Some(sub) && arrange_referenced(sub,id) {return true}
+    }
+    for c in n.children {
+        if arrange_referenced(c,id) {return true}
+    }
+    false
+}
+
+fn arrange_merge_guard(root:Node,item:Node) -> str {
+    if item.details.note!="" {return "note"}
+    if item.details.link!="" {return "link"}
+    if item.details.image is .Some(_) {return "image"}
+    if !item.details.tags.is_empty() {return "tags"}
+    if !item.annotations.is_empty() || arrange_referenced(root,item.id) {return "reference"}
+    if !item.runs.is_empty() || !style_default(item.style) {return "style"}
+    if item.floating is .Some(_) {return "floating"}
+    if !item.tag_colors.is_empty() || item.comparison is .Some(_) || arrange_has_ratings(item) {return "data"}
+    ""
+}
+
+priv fn arrange_mark_contiguous(root:Node,members:Vec<str>) -> bool {
+    if members.is_empty() {return false}
+    let first=location(root,members[0])
+    if first.0=="" {return false}
+    let .Some(parent)=lookup(root,first.0) else {return false}
+    if first.1+members.len()>parent.children.len() {return false}
+    for i in 0..members.len() {
+        if parent.children[first.1+i].id!=members[i] {return false}
+    }
+    true
+}
+
+priv fn arrange_mark_same_parent(root:Node,members:Vec<str>) -> bool {
+    if members.is_empty() {return false}
+    let first=location(root,members[0]).0
+    if first=="" {return false}
+    for i in 1..members.len() {
+        if location(root,members[i]).0!=first {return false}
+    }
+    true
+}
+
+priv fn arrange_annotations_intact(before:Node,after:Node) -> bool {
+    for m in before.annotations {
+        for id in m.members {
+            if lookup(before,id) is .Some(_) && lookup(after,id) is .None {return false}
+        }
+        if m.kind=="boundary" || m.kind=="summary" {
+            if arrange_mark_contiguous(before,m.members) {
+                if !arrange_mark_contiguous(after,m.members) {return false}
+            }else if arrange_mark_same_parent(before,m.members) {
+                if !arrange_mark_same_parent(after,m.members) {return false}
+            }
+        }
+    }
+    true
+}
+
+priv fn arrange_append(mut n:Node,target_id:str,nodes:Vec<Node>) -> bool {
+    if n.id==target_id {
+        for item in nodes {n.children.push(item.clone())}
+        return true
+    }
+    for c in mut n.children {if arrange_append(mut c,target_id,nodes) {return true}}
+    false
+}
+
+priv fn arrange_group_at(mut n:Node,parent_id:str,ids:Set<str>,count:u64,is_root:bool,title:str) -> bool needs { Mac } {
+    if n.id==parent_id {
+        for c in n.children {if c.title.trim()==title {return false}}
+        let grouped:Vec<Node> = []
+        let first=n.children.len()
+        for i in 0..n.children.len() {
+            if ids.contains(n.children[i].id) {
+                if first==n.children.len() {first=i}
+                grouped.push(n.children[i].clone())
+            }
+        }
+        if grouped.len()!=count {return false}
+        let cat=node(title)
+        if is_root {
+            cat.branch_side=grouped[0].branch_side.clone()
+            cat.branch_color=grouped[0].branch_color
+        }
+        cat.children=move grouped
+        let kept:Vec<Node> = []
+        for i in 0..n.children.len() {
+            if i==first {kept.push(cat.clone())}
+            if !ids.contains(n.children[i].id) {kept.push(n.children[i].clone())}
+        }
+        n.children=move kept
+        return true
+    }
+    for c in mut n.children {if arrange_group_at(mut c,parent_id,ids,count,false,title) {return true}}
+    false
+}
+
+fn arrange_member_block(item:Node,parent_depth:u64) -> str {
+    if item.floating is .Some(_) {return "floating"}
+    if parent_depth+1+max_subtree_depth(item)>60 {return "depth"}
+    ""
+}
+
+priv fn arrange_group(root:Node,ctx:AIContext,scope:Node,step:ArrangeStep) -> Option<Node> needs { Mac } {
+    if step.target!=0 {return .None}
+    let .Some(title)=arrange_title(step.title) else {return .None}
+    let .Some(ids)=arrange_resolve_items(ctx,root,scope,step.items,2,"") else {return .None}
+    let parent_id=""
+    for num in step.items {
+        let .Some(id)=arrange_id(ctx,num) else {return .None}
+        let p=location(root,id).0
+        if p=="" {return .None}
+        if parent_id=="" {parent_id=move p}
+        else if p!=parent_id {return .None}
+    }
+    let parent_depth=node_depth(root,parent_id,1)
+    if parent_depth==0 || count_sheet_nodes(root)+1>20000 {return .None}
+    for num in step.items {
+        let .Some(id)=arrange_id(ctx,num) else {return .None}
+        let .Some(item)=lookup(root,id) else {return .None}
+        if arrange_member_block(item,parent_depth)!="" {return .None}
+    }
+    let next=root.clone()
+    if !arrange_group_at(mut next,parent_id,ids,step.items.len(),parent_id==root.id,title) {return .None}
+    if !arrange_annotations_intact(root,next) {return .None}
+    .Some(move next)
+}
+
+priv fn arrange_move(root:Node,ctx:AIContext,scope:Node,step:ArrangeStep) -> Option<Node> {
+    if step.title!="" || step.target==0 {return .None}
+    let .Some(target_id)=arrange_id(ctx,step.target) else {return .None}
+    if !contains_node(scope,target_id) {return .None}
+    let target_depth=node_depth(root,target_id,1)
+    if target_depth==0 {return .None}
+    let .Some(ids)=arrange_resolve_items(ctx,root,scope,step.items,1,target_id) else {return .None}
+    let moved:Vec<Node> = []
+    collect_moves(scope,ids,mut moved)
+    if moved.len()!=step.items.len() {return .None}
+    for item in moved {
+        if item.floating is .Some(_) || contains_node(item,target_id) {return .None}
+        if location(root,item.id).0==target_id {return .None}
+        if target_depth+max_subtree_depth(item)>60 {return .None}
+    }
+    let next=root.clone()
+    if !remove_selected(mut next,ids) {return .None}
+    if !arrange_append(mut next,target_id,moved) {return .None}
+    if !arrange_annotations_intact(root,next) {return .None}
+    .Some(move next)
+}
+
+priv fn arrange_merge_at(mut n:Node,parent_id:str,target_id:str,ids:Set<str>,count:u64) -> bool {
+    if n.id==parent_id {
+        let extra:Vec<Node> = []
+        let kept:Vec<Node> = []
+        let removed=0u64
+        for c in n.children {
+            if ids.contains(c.id) {
+                removed+=1
+                for child in c.children {extra.push(child.clone())}
+            }else{kept.push(c.clone())}
+        }
+        if removed!=count {return false}
+        let found=for c in mut kept {
+            if c.id==target_id {
+                for child in extra {c.children.push(child.clone())}
+                break true
+            }
+        }else{false}
+        if !found {return false}
+        n.children=move kept
+        return true
+    }
+    for c in mut n.children {if arrange_merge_at(mut c,parent_id,target_id,ids,count) {return true}}
+    false
+}
+
+priv fn arrange_merge(root:Node,ctx:AIContext,scope:Node,step:ArrangeStep) -> Option<Node> {
+    if step.title!="" || step.target==0 {return .None}
+    let .Some(target_id)=arrange_id(ctx,step.target) else {return .None}
+    if target_id==root.id || target_id==scope.id || !contains_node(scope,target_id) {return .None}
+    let parent_id=location(root,target_id).0
+    if parent_id=="" {return .None}
+    let .Some(target_node)=lookup(root,target_id) else {return .None}
+    let target_title=target_node.title.trim()
+    if target_title=="" {return .None}
+    let target_depth=node_depth(root,target_id,1)
+    if target_depth==0 {return .None}
+    let .Some(ids)=arrange_resolve_items(ctx,root,scope,step.items,1,target_id) else {return .None}
+    for num in step.items {
+        let .Some(id)=arrange_id(ctx,num) else {return .None}
+        if location(root,id).0!=parent_id {return .None}
+        let .Some(item)=lookup(root,id) else {return .None}
+        if item.title.trim()!=target_title || arrange_merge_guard(root,item)!="" {return .None}
+        for child in item.children {
+            if target_depth+max_subtree_depth(child)>60 {return .None}
+        }
+    }
+    let next=root.clone()
+    if !arrange_merge_at(mut next,parent_id,target_id,ids,step.items.len()) {return .None}
+    if !arrange_annotations_intact(root,next) {return .None}
+    .Some(move next)
+}
+
+fn arrange_step(root:Node,ctx:AIContext,step:ArrangeStep) -> Option<Node> needs { Mac } {
+    if ctx.ids.is_empty() || ctx.rows.len()!=ctx.ids.len() {return .None}
+    let .Some(scope_id)=arrange_id(ctx,1) else {return .None}
+    if !contains_node(root,scope_id) {return .None}
+    let .Some(scope)=lookup(root,scope_id) else {return .None}
+    match step.kind {
+        "group"=>arrange_group(root,ctx,scope,step),
+        "move"=>arrange_move(root,ctx,scope,step),
+        "merge"=>arrange_merge(root,ctx,scope,step),
+        _=>.None
+    }
+}

@@ -1,0 +1,116 @@
+namespace limbri
+
+// Numbers and one-based step positions survive preview rebuilds. The hit
+// index (also one-based) only lives for the duration of this gesture.
+struct GroupDrag {
+    number:u64=0,source:u64=0,over:u64=0,dest:u64=0,
+    active:bool=false,x:f64=0.0,y:f64=0.0,issue:str=""
+}
+
+fn ai_drag_enabled(a:Assistant) -> bool {
+    if !a.enlarged || a.compare_original || a.members.step!=0 {return false}
+    for i in 0..a.steps.len() {
+        if ai_checked(a.chosen,i) && ai_editable_group(a,i) {return true}
+    }
+    false
+}
+
+priv fn ai_drag_hit(a:Assistant,x:f64,y:f64) -> u64 {
+    for i in 0..a.preview.items.len() {
+        if a.view.cam.project(a.preview.items[i].rect).has(x,y) {return i+1}
+    }
+    0
+}
+
+// Leave blank space, generated folders and topics reserved by other
+// suggestions to the existing pan gesture. Titles need not be unique.
+fn ai_start_group_drag(mut s:App,e:Input) -> bool {
+    if e.mods!=0 || s.editing!="" || !ai_drag_enabled(s.ai) {return false}
+    let hit=ai_drag_hit(s.ai,e.x,e.y)
+    if hit==0 {return false}
+    let id=s.ai.preview.items[hit-1].id
+    let ctx=s.ai.context
+    let number=for i in 0..ctx.ids.len() {if ctx.ids[i]==id {break i+1}}else{0u64}
+    if number<=1 {return false}
+    let parent=ctx.rows[number-1].parent
+    let source=0u64
+    let found=false
+    for i in 0..s.ai.steps.len() {
+        let step=s.ai.steps[i]
+        if !ai_checked(s.ai.chosen,i) || arrange_group_parent(ctx,step)!=parent {continue}
+        found=true
+        if step.items.contains(number) {source=i+1}
+    }
+    if !found {return false}
+    if source==0 {
+        if !ai_independent(ctx,s.ai.steps,ArrangeStep{kind:"group",items:[number]}) {return false}
+        let root=s.now.doc.sheets[s.now.page].root
+        let .Some(child)=lookup(root,id) else {return false}
+        if arrange_member_block(child,node_depth(root,ctx.ids[parent-1],1))!="" {return false}
+    }
+    s.ai.group_drag=GroupDrag{number,source,x:e.x,y:e.y,issue:"away"}
+    true
+}
+
+// Only explicit targets accept a drop. Releasing on empty space never
+// removes a member, including when the pointer leaves the preview.
+priv fn ai_drag_destination(a:Assistant,over:u64) -> Option<u64> {
+    if over==0 {return .None}
+    let d=a.group_drag
+    let parent=a.context.rows[d.number-1].parent
+    if d.source!=0 && a.preview.items[over-1].id==a.context.ids[parent-1] {return .Some(0)}
+    for i in 0..a.steps.len() {
+        if i+1==d.source || a.steps[i].kind!="group" {continue}
+        if ai_step_target(a,a.preview,i+1)==over-1 {return .Some(i+1)}
+    }
+    .None
+}
+
+fn ai_move_group_drag(mut s:App,e:Input) -> bool needs { Mac } {
+    let dx=e.x-s.ai.group_drag.x
+    let dy=e.y-s.ai.group_drag.y
+    if !s.ai.group_drag.active && dx*dx+dy*dy<16.0 {
+        if e.kind==4 {s.ai.group_drag=GroupDrag{}}
+        return false
+    }
+    let over=if ai_preview_area(s).has(e.x,e.y) {ai_drag_hit(s.ai,e.x,e.y)}else{0u64}
+    let changed=over!=s.ai.group_drag.over
+    s.ai.group_drag.active=true
+    s.ai.group_drag.x=e.x;s.ai.group_drag.y=e.y
+    if e.kind==3 && !changed {return true}
+    s.ai.group_drag.over=over
+    let .Some(dest)=ai_drag_destination(s.ai,over) else {
+        s.ai.group_drag.dest=0
+        s.ai.group_drag.issue="away"
+        if e.kind==4 {s.ai.group_drag=GroupDrag{}}
+        return true
+    }
+    // Recheck on release even when the last mouseDragged was coalesced.
+    let source=s.ai.group_drag.source
+    let number=s.ai.group_drag.number
+    let index=if dest==0 {source-1}else{dest-1}
+    let bits=1u64<<index
+    if source!=0 {bits=bits | (1u64<<(source-1))}
+    let steps=s.ai.steps.clone()
+    let issue=ai_group_drop(mut steps,s.ai.context,s.ai.chosen,number,source,dest,s.ai.organize_kind=="group")
+    if e.kind==3 {
+        // An annotation on the sheet root may protect siblings inside the
+        // requested branch. Check it once on entering a new drop target.
+        if issue=="" && !s.now.doc.sheets[s.now.page].root.annotations.is_empty() &&
+            !ai_safe_group_edits(s,steps,bits) {issue="unsafe"}
+        s.ai.group_drag.dest=dest
+        s.ai.group_drag.issue=move issue
+        return true
+    }
+    s.ai.group_drag=GroupDrag{}
+    if issue!="" {return true}
+    if !ai_valid_target(s) {ai_stale(mut s.ai);return true}
+    if !ai_safe_group_edits(s,steps,bits) {s.ai.group_drag.issue="unsafe";return true}
+    s.ai.steps=move steps
+    if !s.ai.preview_find.active {
+        s.ai.view.step=index+1
+        s.ai.view.tracking=false
+    }
+    ai_update_group(mut s,index)
+    true
+}

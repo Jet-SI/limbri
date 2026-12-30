@@ -17,6 +17,7 @@ fn sidebar(mut s:App) needs { Mac } {
         s.hits.push(Hit{key:"resizeLeft",rect:Rect{x:s.left,y:gutter(),w:gutter(),h:s.h-gutter()*2.0}})
         Mac.pane(0,2,left_alpha)
     }else {closing_pane(s.motion,0,left_alpha,s.h,p)}
+    if s.ai.enlarged {Mac.pane(1,0,1.0);return}
     let right_alpha=pane_alpha(s.motion,false)
     if s.right<=0.0 {closing_pane(s.motion,1,right_alpha,s.h,p);return}
     Mac.pane(1,1,right_alpha)
@@ -272,20 +273,26 @@ fn chrome(mut s:App) needs { Mac } {
 fn paint(mut s:App) needs { Mac } {
     s.hits.clear()
     let presenting= !s.show.topics.is_empty()
+    if s.left<=0.0 || s.focus || presenting || s.home {s.ai.enlarged=false}
     let resizable= !presenting && !s.home && !s.focus && !s.settings && !s.picker.open
-    Mac.gutters(if resizable {s.left}else{0.0},if resizable && s.right>0.0 {inspector_rect(s).x-gutter()}else{0.0},gutter(),s.h)
+    Mac.gutters(if resizable {s.left}else{0.0},if resizable && !s.ai.enlarged && s.right>0.0 {inspector_rect(s).x-gutter()}else{0.0},gutter(),s.h)
     if presenting || s.home || s.focus || s.settings {
         s.motion.left=0;s.motion.right=0;s.motion.fold=0
         Mac.pane(0,0,1.0);Mac.pane(1,0,1.0)
     }
     if !s.home || s.settings {s.home_find=false}
-    if !s.find.active && !s.home_find {let _=Mac.query(0,"",0.0,0.0,0.0)}
-    if presenting || s.home || s.settings || s.focus || s.left<=0.0 || !ai_composing(s.ai) {
+    if !s.ai.enlarged && s.ai.preview_find.active {s.ai.preview_find=PreviewFind{}}
+    if (!s.ai.enlarged || s.settings) && s.ai.group_drag.number!=0 {s.ai.group_drag=GroupDrag{}}
+    if !s.find.active && !s.home_find && (!s.ai.preview_find.active || s.settings) {
+        let _=Mac.query(0,"",0.0,0.0,0.0)
+    }
+    if presenting || s.home || s.settings || s.focus || s.left<=0.0 || !ai_input_visible(s.ai) {
         let _=Mac.composer(0,if s.home {""}else{s.now.doc.id.clone()},0.0,0.0,0.0,0.0)
     }
     if s.settings {settings_view(mut s)}
     else if s.home {home(mut s)}
     else if presenting {draw_slide(mut s)}
+    else if s.ai.enlarged {ai_preview_workspace(mut s)}
     else {
         canvas(mut s,false)
         if !s.focus {chrome(mut s)}

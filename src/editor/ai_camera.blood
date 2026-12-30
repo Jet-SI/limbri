@@ -1,0 +1,52 @@
+namespace limbri
+
+priv fn ai_preview_margin(span:f64,extent:f64) -> f64 {
+    high(0.0,low(32.0,low(high(0.0,span),high(0.0,extent)/2.0)))
+}
+
+priv fn ai_preview_clamp_axis(pos:f64,start:f64,size:f64,z:f64,view_start:f64,view_size:f64) -> f64 {
+    let margin=ai_preview_margin(size*z,view_size)
+    let lo=view_start+margin-(start+size)*z
+    let hi=view_start+view_size-margin-start*z
+    low(hi,high(lo,pos))
+}
+
+fn ai_preview_camera(cam:Camera,bounds:Rect,view:Rect) -> Camera {
+    let fit=center(bounds,view,true)
+    if cam.fitted || !(cam.z>0.0) || cam.x!=cam.x || cam.y!=cam.y || cam.z!=cam.z || norm(cam.z)>=1e30 {
+        return fit
+    }
+    let z=low(3.0,high(fit.z,cam.z))
+    let cx=view.x+view.w/2.0
+    let cy=view.y+view.h/2.0
+    let x=if z==cam.z {cam.x}else{cx+(cam.x-cx)*z/cam.z}
+    let y=if z==cam.z {cam.y}else{cy+(cam.y-cy)*z/cam.z}
+    Camera{
+        x:ai_preview_clamp_axis(x,bounds.x,bounds.w,z,view.x,view.w),
+        y:ai_preview_clamp_axis(y,bounds.y,bounds.h,z,view.y,view.h),
+        z,
+        fitted:false
+    }
+}
+
+fn ai_preview_zoom(cam:Camera,bounds:Rect,view:Rect,x:f64,y:f64,scale:f64) -> Camera {
+    let base=ai_preview_camera(cam,bounds,view)
+    let fit=center(bounds,view,true)
+    if scale!=scale {return base}
+    if scale<=fit.z*1.000001 {return fit}
+    let z=low(3.0,scale)
+    let ax=if x==x && norm(x)<1e30 {x}else{view.x+view.w/2.0}
+    let ay=if y==y && norm(y)<1e30 {y}else{view.y+view.h/2.0}
+    let next=Camera{
+        x:ax+(base.x-ax)*z/base.z,
+        y:ay+(base.y-ay)*z/base.z,
+        z,
+        fitted:false
+    }
+    ai_preview_camera(next,bounds,view)
+}
+
+fn ai_preview_focus(bounds:Rect,view:Rect,topic:Rect) -> Camera {
+    let target=center(topic,view,true)
+    ai_preview_camera(Camera{x:target.x,y:target.y,z:target.z,fitted:false},bounds,view)
+}

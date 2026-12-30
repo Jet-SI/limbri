@@ -212,11 +212,12 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "branch"=>enter_branch(mut s),
         "parentView"=>exit_branch(mut s),
         "jump"=>select_item(mut s,i,Selection{reveal:true}),
-        "discussBranch" | "expandTopic" | "showAssistant"=>{
+        "discussBranch" | "expandTopic" | "rewriteTopic" | "organizeBranch" | "showAssistant"=>{
             if s.focus {action(mut s,"focus",0)}
             if s.left==0.0 {action(mut s,"left",0)}
             if key!="showAssistant" && s.ai.previous=="" {
-                ai_action(mut s,"ai.mode",if key=="discussBranch" {2u64}else{0u64})
+                ai_action(mut s,"ai.mode",if key=="discussBranch" {2u64}else if key=="rewriteTopic" {3u64}else if key=="organizeBranch" {4u64}else{0u64})
+                if key=="discussBranch" && ai_composing(s.ai) {ai_set_scope(mut s.ai,2)}
             }
         },
         "mark"=>{
@@ -272,7 +273,10 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "stats"=>s.stats.open=!s.stats.open,
         "zoomMenu"=>choose_zoom(mut s),
         "present"=>start_slides(mut s),
-        "left" | "right"=>toggle_panel(mut s,key=="left"),
+        "left" | "right"=>{
+            toggle_panel(mut s,key=="left")
+            if key=="left" {s.ai.focus_input=s.left>0.0 && ai_input_visible(s.ai)}
+        },
         "focus"=>{
             let prev=canvas_rect(s)
             s.focus=!s.focus;s.motion.left=0;s.motion.right=0

@@ -193,3 +193,60 @@ test "ai_target_path formats parent breadcrumb for nested topic and plain title 
     let place=ai_target_path(root, "p", "", "")
     assert place.0=="r" && place.1=="发布计划 › 准备"
 }
+
+test "AI history contains at most four complete turns and can narrow the next payload" {
+    let a=Assistant{discuss:true}
+    for i in 0..6u64 {ai_keep_turn(mut a,"Q$i\nA$i")}
+    assert a.turns.len()==4 && a.previous=="Q2\nA2\n\nQ3\nA3\n\nQ4\nA4\n\nQ5\nA5"
+    a.recent_only=true
+    ai_select_history(mut a)
+    assert a.previous=="Q5\nA5" && !ai_payload(a).contains("A4")
+    a.recent_only=false
+    ai_select_history(mut a)
+    assert a.previous.contains("A4") && !a.previous.contains("A1")
+    let long=""
+    for _ in 0..2500u64 {long.push("1234567890")}
+    ai_keep_turn(mut a,long.clone())
+    ai_keep_turn(mut a,move long)
+    assert a.turns.len()==1 && a.previous.len==25000
+}
+
+test "AI partial text only belongs to the pending token and is never part of the request" {
+    let a=Assistant{phase:"pending",token:21,prompt:"Q",discuss:true}
+    ai_delta(mut a,20,"late")
+    assert a.partial==""
+    ai_delta(mut a,21,"unverified")
+    assert !ai_payload(a).contains("unverified") && a.answer=="" && a.proposal is .None && a.chosen==0
+    ai_failure(mut a,"interrupted")
+    ai_delta(mut a,21,"late")
+    assert a.partial=="" && a.phase=="error" && ai_can_retry(a)
+}
+
+test "AI follow-up cancellation restores evicted exchanges and selected suggestions" {
+    let a=Assistant{discuss:true,phase:"review",chosen:3}
+    for i in 0..4u64 {ai_keep_turn(mut a,"turn $i")}
+    let history=a.previous.clone()
+    a.prompt="Q\nA: not an answer";a.answer="A"
+    ai_keep_turn(mut a,"latest")
+    a.prompt="next";ai_phase(mut a,"confirm")
+    assert a.turns.len()==4 && !a.previous.contains("turn 0") && a.previous.contains("latest")
+    assert a.turns[3].question=="Q\nA: not an answer" && a.turns[3].answer=="A"
+    assert ai_cancel_followup(mut a) && ai_reply(a)
+    assert a.chosen==3 && a.turns.len()==4 && a.previous==history && a.deferred.is_empty()
+    assert !ai_cancel_followup(mut a)
+}
+
+test "AI discussion drafts remain available without enabling actions on incomplete results" {
+    let a=Assistant{discuss:true,phase:"confirm"}
+    assert ai_input_visible(a) && !ai_reply(a)
+    ai_phase(mut a,"pending")
+    assert ai_input_visible(a) && !ai_composing(a)
+    a.answer="not validated";a.refs=[1]
+    ai_failure(mut a,"invalid tree")
+    assert ai_input_visible(a) && a.answer=="" && a.refs.is_empty() && ai_can_retry(a)
+    a.answer="valid";ai_phase(mut a,"review")
+    assert ai_input_visible(a) && ai_thread(a) && !ai_composing(a)
+    ai_phase(mut a,"done")
+    assert ai_input_visible(a) && ai_thread(a) && !ai_reply(a)
+    assert !ai_input_visible(Assistant{phase:"review",organize:true})
+}

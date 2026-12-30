@@ -1,0 +1,62 @@
+namespace limbri
+
+test "AI rewrite accepts one title only and never sends private details" {
+    let a=Assistant{rewrite:true,title:"原文",prompt:"精简",target:"local",path:"private",original_runs:[RichRun{start:0,end:1,size:20}]}
+    let payload=ai_payload(a)
+    assert payload==std.json.encode(AIRewriteInput{title:"原文",instruction:"精简"})
+    assert ai_title_result("{\"title\":\" 新标题 \"}") is .Some(t) && t=="新标题"
+    assert ai_title_result("{\"title\":\"\"}") is .None
+    assert ai_title_result("{\"title\":\"a\\nb\"}") is .None
+    assert ai_title_result("{\"title\":\"a\\u2028b\"}") is .None
+    assert ai_title_result("{\"title\":\"a\",\"children\":[]}") is .None
+    assert ai_title_result("{\"title\":\"a\",\"target\":\"external\"}") is .None
+    let long=""
+    for i in 0..100u64 {long.push("枝")}
+    assert ai_title_result(std.json.encode(AIRewriteResult{title:long.clone()})) is .Some(_)
+    assert ai_title_result(std.json.encode(AIRewriteResult{title:"$long!"})) is .None
+}
+
+test "AI unwraps only one complete JSON code block" {
+    let fence="```"
+    let body="{\"title\":\"Plan\"}"
+    assert ai_title_result("${fence}json\n$body\n$fence") is .Some(n) && n=="Plan"
+    assert ai_title_result("$fence\n$body\n$fence") is .Some(_)
+    assert ai_title_result("Text\n$fence\n$body\n$fence") is .None
+    assert ai_title_result("$fence\n$body\n$fence\nText") is .None
+    assert ai_title_result("$fence\n$body\n$fence\n$fence\n$body\n$fence") is .None
+    assert ai_title_result("${fence}yaml\n$body\n$fence") is .None
+}
+
+test "AI rewrite preserves formatting around changed Unicode scalars" {
+    let before="🌱露营清单"
+    let after="🌱露营准备清单"
+    let runs:Vec<RichRun> = [RichRun{start:0,end:2,size:18},RichRun{start:4,end:6,weight:"Heavy"}]
+    let result=ai_title_runs(before,after,runs)
+    assert valid_runs(after,result) && result.len()==2
+    assert result[0].start==0 && result[0].end==2 && result[0].size==18
+    assert result[1].start==6 && result[1].end==8 && result[1].weight=="Heavy"
+    assert std.json.encode(ai_title_runs(after,before,result))==std.json.encode(runs)
+    let changed=ai_title_runs(before,"🌲露营清单",runs)
+    assert valid_runs("🌲露营清单",changed) && changed[0].end==2
+    assert valid_runs("🌱营",ai_title_runs(before,"🌱营",runs))
+}
+
+test "AI scope changes require explicit discussion and no active request" {
+    let a=Assistant{}
+    ai_set_scope(mut a,3)
+    assert !a.sheet_scope && !a.whole
+    a.discuss=true
+    ai_set_scope(mut a,3)
+    assert a.sheet_scope && a.whole
+    ai_set_scope(mut a,0)
+    assert a.sheet_scope
+    a.phase="pending"
+    ai_set_scope(mut a,1)
+    assert a.sheet_scope
+    a.phase="";a.previous="Earlier"
+    ai_set_scope(mut a,2)
+    assert a.sheet_scope
+    a.previous=""
+    ai_set_scope(mut a,2)
+    assert !a.sheet_scope && a.whole
+}

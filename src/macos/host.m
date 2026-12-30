@@ -1,6 +1,7 @@
 // AppKit adapter. The application owns the state, hit testing and display list.
 // Calls run on the main thread. Never hold a pointer into a Blood buffer.
 #import "popover.h"
+#import "ai_stream.h"
 #import <unistd.h>
 #import <sys/stat.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -59,6 +60,7 @@ static NSTextField *tagField, *findField;
 static NSScrollView *composer;
 static NSString *composerScope;
 static NSUInteger draftBytes, draftContentHeight;
+static BOOL draftValid;
 static CGFloat draftMaxHeight;
 static NSUInteger draftHeight(void) {
     NSTextView *input=composer.documentView;
@@ -272,9 +274,12 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
     if(note.object!=composer.documentView || !composer.superview)return;
     NSUInteger before=draftBytes;
     draftBytes=[[(NSTextView *)note.object string] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    BOOL wasValid=draftValid;
+    draftValid=draftBytes>0 && draftBytes<=16000 &&
+        [[(NSTextView *)note.object string] rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet.invertedSet].location!=NSNotFound;
     NSUInteger previous=draftContentHeight;
     draftContentHeight=draftHeight();
-    if((!before)!=(!draftBytes) || (before>16000)!=(draftBytes>16000) || previous!=draftContentHeight)
+    if(wasValid!=draftValid || (!before)!=(!draftBytes) || (before>16000)!=(draftBytes>16000) || previous!=draftContentHeight)
         post((Input){.kind=20});
 }
 - (void)menuAction:(NSMenuItem *)item {
@@ -434,10 +439,13 @@ void lb_poll(Input *out) {
                 if(e.type==NSEventTypeKeyDown && composingDraft()){
                     BOOL marked=[(NSTextView *)composer.documentView hasMarkedText];
                     if(!marked && (e.keyCode==36 || e.keyCode==76) && modifiers(e.modifierFlags)==1){
-                        post((Input){.kind=26});continue;
+                        // Holding the shortcut must not send another question.
+                        if(!e.isARepeat)post((Input){.kind=26});
+                        continue;
                     }
                     if(e.keyCode==53 && !marked){
-                        [window makeFirstResponder:surface];continue;
+                        [window makeFirstResponder:surface];
+                        post((Input){.kind=26,.key=53});continue;
                     }
                     [NSApp sendEvent:e];[NSApp updateWindows];continue;
                 }
@@ -2207,12 +2215,17 @@ uint64_t lb_composer(uint64_t mode,SLICE(scope),double x,double y,double w,doubl
     @autoreleasepool {
         if(!surface || (!mode && !composer))return 0;
         if(mode==6)return draftBytes;
-        // A starter only fills an empty, visible draft. Keep normal IME and undo behavior.
-        if(mode==5){
+        if(mode==7)return draftValid;
+        // Restoring a question never replaces a new draft. A shortcut appends
+        // a new line in the native undo stack, including while text is selected.
+        if(mode==5 || mode==8){
             NSTextView *input=composer.documentView;
-            if(!composer.superview || input.string.length || input.hasMarkedText)return 0;
+            if(!composer.superview || (mode==5 && input.string.length) || input.hasMarkedText)return 0;
             [window makeFirstResponder:input];
-            [input insertText:TXT(scope) replacementRange:NSMakeRange(0,0)];
+            NSString *addition=TXT(scope);
+            if(input.string.length && ![input.string hasSuffix:@"\n"])addition=[@"\n" stringByAppendingString:addition];
+            [input breakUndoCoalescing];
+            [input insertText:addition replacementRange:NSMakeRange(input.string.length,0)];
             return draftBytes;
         }
         NSString *identifier=TXT(scope);
@@ -2222,7 +2235,7 @@ uint64_t lb_composer(uint64_t mode,SLICE(scope),double x,double y,double w,doubl
             [composer removeFromSuperview];
             if(discard){
                 [NSNotificationCenter.defaultCenter removeObserver:surface name:NSTextDidChangeNotification object:composer.documentView];
-                composer=nil;composerScope=nil;draftBytes=0;draftContentHeight=0;
+                composer=nil;composerScope=nil;draftBytes=0;draftContentHeight=0;draftValid=NO;
             }
         }
         if(mode==1){
@@ -2545,6 +2558,16 @@ bool lb_render(SLICE(file),double w,double h) {
             NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx.CGContext flipped:YES];
             CGContextTranslateCTM(ctx.CGContext,0,ceil(h)); CGContextScaleCTM(ctx.CGContext,1,-1);
             drawListReplay(&nextList, ctx.CGContext, NO, NO);
+            // Only diagnostic snapshots include the separate native text view.
+            if(composer.superview && [NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] &&
+               [TXT(file).lastPathComponent containsString:@"-ai-"]){
+                NSBitmapImageRep *input=[composer bitmapImageRepForCachingDisplayInRect:composer.bounds];
+                if(input){
+                    [composer cacheDisplayInRect:composer.bounds toBitmapImageRep:input];
+                    [input drawInRect:composer.frame fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                        fraction:1 respectFlipped:YES hints:nil];
+                }
+            }
             [NSGraphicsContext restoreGraphicsState];
             NSData *png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             if(!fileLen && png) {
@@ -2802,6 +2825,7 @@ static NSMenu *buildInspectorMenu(NSString *itemsStr, NSString *kindStr, uint64_
     return menu;
 }
 
+static NSString *inlineTestValue;
 uint64_t lb_inspector_menu(SLICE(items), SLICE(kind), uint64_t current, double x, double y, double w, double h) {
     @autoreleasepool {
         if(!itemsLen || !surface)return 0;
@@ -2809,6 +2833,13 @@ uint64_t lb_inspector_menu(SLICE(items), SLICE(kind), uint64_t current, double x
         NSMenu *menu=buildInspectorMenu(TXT(items), TXT(kind), current, w, surface, @selector(pickItem:));
         if(!menu)return 0;
         surface.tagValue=0;
+        if([TXT(kind) isEqualToString:@"aiMode"] && [NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){
+            NSString *label=inlineTestValue;
+            inlineTestValue=nil;
+            NSInteger index=label.length ? [menu indexOfItemWithTitle:label] : -1;
+            if(index>=0)[menu performActionForItemAtIndex:index];
+            return (uint64_t)surface.tagValue;
+        }
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y+h+2) inView:surface];
         return (uint64_t)surface.tagValue;
     }
@@ -3066,12 +3097,17 @@ uint64_t lb_number_input(SLICE(initial),SLICE(label),SLICE(unit),int64_t lo,int6
 }
 @end
 
-static NSString *inlineField(NSString *initial,NSString *placeholder,BOOL secure,double x,double y,double w,double h) {
+// In an offscreen smoke run, feed the next inline editor once, then cancel.
+void lb_inline_test(SLICE(value)) {
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"])inlineTestValue=TXT(value);
+}
+static NSString *inlineField(NSString *initial,NSString *placeholder,BOOL secure,double x,double y,double w,double h,NSString *hint) {
     NSWindow *owner=settings ?: window;
     NSView *parent=settings ? settings.contentView : surface;
     if(!settings)finishEdit(YES);
     double pw=MAX(w, 48.0);
-    double ph=MAX(h, 26.0);
+    double extra=hint.length ? 20.0 : 0.0;
+    double ph=MAX(h, 26.0)+extra;
     NSRect viewRect=NSMakeRect(MAX(4,MIN(x,NSWidth(parent.bounds)-pw-4)),
         MAX(4,MIN(y,NSHeight(parent.bounds)-ph-4)),pw,ph);
     NSRect winRect=[parent convertRect:viewRect toView:nil];
@@ -3090,6 +3126,29 @@ static NSString *inlineField(NSString *initial,NSString *placeholder,BOOL secure
         placeholder:placeholder
         rect:screenRect
         appearance:owner.appearance secure:secure];
+    if(hint.length){
+        // Keep the text baseline at the original anchor on a failed attempt.
+        ctrl.field.frame=NSOffsetRect(ctrl.field.frame,0,extra/2);
+        NSTextField *message=[NSTextField labelWithString:hint];
+        message.font=[NSFont systemFontOfSize:11];
+        message.textColor=NSColor.systemRedColor;
+        message.frame=NSMakeRect(6,4,pw-12,16);
+        [ctrl.field.superview addSubview:message];
+        [ctrl.field setAccessibilityHelp:hint];
+    }
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){
+        [ctrl.panel makeFirstResponder:ctrl.field];
+        NSTextView *editor=(NSTextView *)ctrl.field.currentEditor;
+        NSString *value=inlineTestValue;
+        inlineTestValue=nil;
+        if(value && !secure){
+            [editor selectAll:nil];
+            [editor insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
+        }
+        [ctrl control:ctrl.field textView:editor doCommandBySelector:
+            value && !secure ? @selector(insertNewline:) : @selector(cancelOperation:)];
+        return ctrl.finalText;
+    }
     __weak InspectorInputController *weakCtrl=ctrl;
     ctrl.mouseMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown)
         handler:^NSEvent *(NSEvent *event) {
@@ -3120,19 +3179,17 @@ static NSString *inlineField(NSString *initial,NSString *placeholder,BOOL secure
     [ctrl.panel orderOut:nil];
     ctrl.panel.delegate=nil;
 
-    if(NSApp.isActive && ![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){
-        [owner makeKeyAndOrderFront:nil];
-    }
+    if(NSApp.isActive)[owner makeKeyAndOrderFront:nil];
     [owner makeFirstResponder:parent];
     [owner displayIfNeeded];
 
     return ctrl.committed ? ctrl.finalText : nil;
 }
 
-uint64_t lb_inspector_input(SLICE(initial),SLICE(placeholder),double x,double y,double w,double h) {
+uint64_t lb_inspector_input(SLICE(initial),SLICE(placeholder),SLICE(hint),double x,double y,double w,double h) {
     @autoreleasepool {
         if(!window || !surface)return 0;
-        NSString *value=inlineField(TXT(initial),TXT(placeholder),NO,x,y,w,h);
+        NSString *value=inlineField(TXT(initial),TXT(placeholder),NO,x,y,w,h,TXT(hint));
         return value ? stringResult(value)+1 : 0;
     }
 }
@@ -3385,7 +3442,7 @@ static NSDictionary *credential(NSString *endpoint) {
 uint64_t lb_key(SLICE(endpoint),double x,double y,double w,double h) {
     @autoreleasepool {
         if(!settings)return 0;
-        NSString *value=inlineField(@"",localized(@"输入 API Key",@"Enter API Key"),YES,x,y,w,h);
+        NSString *value=inlineField(@"",localized(@"输入 API Key",@"Enter API Key"),YES,x,y,w,h,nil);
         if(!value)return 0;
         NSDictionary *query=credential(TXT(endpoint));
         if(!value.length) {
@@ -3408,34 +3465,17 @@ uint64_t lb_key(SLICE(endpoint),double x,double y,double w,double h) {
         return SecItemAdd((__bridge CFDictionaryRef)item,NULL)==errSecSuccess ? 1 : 2;
     }
 }
-@interface Response:NSObject<NSURLSessionDataDelegate>
-@property NSMutableData *data;
-@property BOOL success;
-@property uint64_t token;
-@end
 static NSURLSession *client;
 static NSData *response;
+static NSString *aiProgressText;
+static uint64_t aiProgressToken;
 static uint64_t requestToken;
-@implementation Response
-- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)r newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))complete {complete(nil);}
-- (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)r completionHandler:(void (^)(NSURLSessionResponseDisposition))complete {
-    self.success=[(NSHTTPURLResponse *)r statusCode]==200;
-    complete(self.success?NSURLSessionResponseAllow:NSURLSessionResponseCancel);
-}
-- (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)chunk {
-    if(self.data.length+chunk.length>65536){self.success=NO;[task cancel];}else [self.data appendData:chunk];
-}
-- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    if(self.token!=requestToken)return;
-    response=self.success&&!error?self.data:nil;
-    [s finishTasksAndInvalidate];client=nil;
-    post((Input){.kind=12,.key=self.token});
+static void wakeMainLoop(void) {
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
-@end
 uint64_t lb_request(SLICE(endpoint),SLICE(body)) {
     @autoreleasepool {
-        requestToken++;[client invalidateAndCancel];client=nil;response=nil;
+        requestToken++;[client invalidateAndCancel];client=nil;response=nil;aiProgressText=nil;aiProgressToken=0;
         if(!endpointLen)return 0;
         // Offline smoke tests can inspect the actual outgoing JSON. Never
         // read Keychain or contact a configured service during those tests.
@@ -3455,19 +3495,43 @@ uint64_t lb_request(SLICE(endpoint),SLICE(body)) {
         NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
         req.HTTPMethod=@"POST";req.HTTPBody=[NSData dataWithBytes:body length:bodyLen];
         [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:@"text/event-stream, application/json" forHTTPHeaderField:@"Accept"];
         if(secret.length){
             NSString *key=[[NSString alloc]initWithData:secret encoding:NSUTF8StringEncoding];
             if(!key || [key rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound)return 0;
             [req setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
         }
-        Response *delegate=[Response new];delegate.data=[NSMutableData data];delegate.token=requestToken;
+        const uint64_t token=requestToken;
+        LBAIResponse *delegate=[LBAIResponse new];
+        delegate.current=^BOOL{ return token==requestToken; };
+        delegate.firstData=^{
+            post((Input){.kind=27,.key=token,.count=1});wakeMainLoop();
+        };
+        delegate.progress=^(NSString *text){
+            aiProgressText=text;aiProgressToken=token;
+            post((Input){.kind=27,.key=token});wakeMainLoop();
+        };
+        delegate.finish=^(NSData *data,NSUInteger code){
+            response=data;client=nil;
+            if(!data){aiProgressText=nil;aiProgressToken=0;}
+            post((Input){.kind=12,.key=token,.count=code});wakeMainLoop();
+        };
         NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        cfg.timeoutIntervalForResource=30;cfg.HTTPCookieStorage=nil;cfg.URLCredentialStorage=nil;
+        // Reasoning can delay the first visible token even on an active stream.
+        req.timeoutInterval=90;
+        cfg.timeoutIntervalForResource=180;
+        cfg.HTTPCookieStorage=nil;cfg.URLCredentialStorage=nil;
         client=[NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
         [[client dataTaskWithRequest:req] resume];return requestToken;
     }
 }
-uint64_t lb_response(void) {result=response;response=nil;return result.length;}
+uint64_t lb_ai_progress(uint64_t token) {
+    @autoreleasepool {
+        if(!token || token!=requestToken || token!=aiProgressToken || !aiProgressText.length)return 0;
+        return stringResult(aiProgressText);
+    }
+}
+uint64_t lb_response(void) {result=response;response=nil;aiProgressText=nil;aiProgressToken=0;return result.length;}
 // One writer per recovery slot. Serialize background snapshots and flush on leave.
 #import <sys/file.h>
 static dispatch_queue_t writer;
@@ -3657,6 +3721,19 @@ bool lb_editor_test(SLICE(file),double cx,double cy) {
     [surface cacheDisplayInRect:region toBitmapImageRep:rep];
     return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
         writeToFile:TXT(file) options:NSDataWritingWithoutOverwriting error:nil];
+}
+// Exercise the actual key routing and first responder in the offline UI suite.
+bool lb_composer_key_test(uint64_t key) {
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !composingDraft())return false;
+    if(key!=36 && key!=53)return false;
+    NSString *chars=key==53?@"\x1b":@"\r";
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:key==53?0:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:window.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
+        isARepeat:NO keyCode:(unsigned short)key];
+    if(!event)return false;
+    [NSApp postEvent:event atStart:YES];
+    return true;
 }
 bool lb_composer_test(SLICE(text)) {
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !composer.superview)return false;

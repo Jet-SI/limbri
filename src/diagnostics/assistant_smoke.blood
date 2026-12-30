@@ -7,7 +7,7 @@ fn simulated_answer(result:Suggestion) -> str {
 }
 
 fn check_composer_layout(s:App) needs { Mac } {
-    let ctx_arg=if s.ai.previous!="" {2u64}else if s.ai.new_map {0u64}else{1u64}
+    let ctx_arg=if ai_reply(s.ai) || s.ai.previous!="" {2u64}else if s.ai.new_map {0u64}else{1u64}
     let chip=control_rect(s,"ai.context",ctx_arg)
     let model=control_rect(s,"ai.connect",0)
     assert chip.x>=12.0 && chip.x+chip.w<=s.left-12.0
@@ -16,23 +16,29 @@ fn check_composer_layout(s:App) needs { Mac } {
         assert locate.x==20.0 && locate.w>=24.0 && locate.x+locate.w<=chip.x && chip.w==24.0
     }
     assert model.x>=12.0 && model.x+model.w<=s.left-52.0 && model.y+model.h<=s.h-12.0
-    if !s.ai.new_map && s.ai.previous=="" {
+    if !s.ai.new_map && !s.ai.rewrite && !s.ai.organize && !ai_reply(s.ai) && s.ai.previous=="" {
         let scope=control_rect(s,"ai.scope",0)
         assert scope.h==32.0 && chip.h==32.0 && scope.x+scope.w<=s.left-12.0
         if s.left<232.0 {assert scope.y==chip.y+chip.h && scope.x==20.0}
         else {assert scope.y==chip.y && scope.x>=chip.x+chip.w}
     }
-    if s.ai.previous=="" {
-        let ask=control_rect(s,"ai.mode",2)
-        let grow=control_rect(s,"ai.mode",0)
-        let create=control_rect(s,"ai.mode",1)
-        // Mode selection lives inside the bottom composer, leaving generous input height above.
-        assert ask.h==32.0 && ask.y>=chip.y+chip.h+48.0 && ask.y==grow.y && grow.y==create.y
-        assert ask.x+ask.w<=grow.x+0.5 && grow.x+grow.w<=create.x+0.5 && create.x+create.w<=s.left-12.0
-        assert !create.crosses(model)
-    }else{
-        assert model.y>=chip.y+chip.h+48.0
+    let toggle=control_rect(s,"ai.modes",0)
+    assert toggle.y==model.y && toggle.x+toggle.w<=model.x
+    assert model.y>=chip.y+chip.h+48.0
+    if field_bounds(s,"ai.prepare",0).w>0.0 {
+        let preview=control_rect(s,"ai.prepare",0)
+        let send=control_rect(s,"ai.send",0)
+        // Minimum width fits four adjacent 32 pt targets with no overlap.
+        assert model.w>=32.0 && model.x+model.w<=preview.x && preview.x+preview.w<=send.x
+        assert preview.x<send.x && send.x+send.w<=s.left-12.0
     }
+}
+
+fn choose_ai_mode(mut s:App,mode:u64) needs { Mac } {
+    let labels:Vec<str> = [tr("扩展分支","Grow branches"),tr("新建导图","New map"),tr("讨论","Ask"),
+        tr("改写标题","Rewrite title"),tr("整理分支","Organize branches")]
+    Mac.inline_test(labels[mode])
+    click_control(mut s,"ai.modes",0,0)
 }
 
 fn assistant_smoke(mut s:App,output:str) needs { Mac } {
@@ -45,6 +51,18 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     let prompt=tr("帮我把这个想法分成几个可以行动的方向。","Suggest practical ways to explore this idea.")
     Mac.begin();paint(mut s)
     assert Mac.render("$output-ai-welcome.png",s.w,s.h)
+    assert s.ai.discuss && !s.ai.whole
+    let light=s.clone()
+    light.dark=false
+    Mac.begin();paint(mut light)
+    assert Mac.render("$output-ai-welcome-light.png",light.w,light.h)
+    Mac.begin();paint(mut s);Mac.end()
+    check_composer_layout(s)
+    click_control(mut s,"ai.modes",0,0)
+    check_composer_layout(s)
+    assert s.ai.discuss
+    choose_ai_mode(mut s,0)
+    assert !s.ai.discuss
     check_composer_layout(s)
     let gear=control_rect(s,"aiSettings",0)
     // Verify responsive welcome and merged bottom composer at 168 pt (dark) and 360 pt (light).
@@ -54,6 +72,9 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut narrow_welcome)
     assert Mac.render("$output-ai-welcome-narrow.png",narrow_welcome.w,narrow_welcome.h)
     check_composer_layout(narrow_welcome)
+    click_control(mut narrow_welcome,"ai.modes",0,0)
+    check_composer_layout(narrow_welcome)
+    click_control(mut narrow_welcome,"ai.modes",0,0)
     assert control_rect(narrow_welcome,"ai.showTarget",0).w>=Mac.measure(target.title,12.0,false)+8.0
     narrow_welcome.cam.x-=1200.0
     click_control(mut narrow_welcome,"ai.showTarget",0,0)
@@ -71,6 +92,8 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     constrain_panels(mut wide_welcome);refresh(mut wide_welcome,true)
     Mac.begin();paint(mut wide_welcome);Mac.end()
     check_composer_layout(wide_welcome)
+    click_control(mut wide_welcome,"ai.modes",0,0)
+    check_composer_layout(wide_welcome)
 
     Mac.begin();paint(mut s);Mac.end()
     let initial_chip=control_rect(s,"ai.context",1)
@@ -84,7 +107,7 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     assert s.ai.new_map
     Mac.begin();paint(mut s);Mac.end()
     check_composer_layout(s)
-    click_control(mut s,"ai.mode",0,0)
+    choose_ai_mode(mut s,0)
     assert !s.ai.new_map && Mac.composer_test(prompt)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"ai.prepare",0,0)
@@ -96,7 +119,7 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     assert Mac.render("$output-ai-confirm.png",s.w,s.h)
     click_control(mut s,"ai.edit",0,0)
     assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==prompt
-    let _=event(mut s,Input{kind:26,w:s.w,h:s.h})
+    click_control(mut s,"ai.prepare",0,0)
     let redirected=s.clone()
     redirected.prefs.endpoint="https://example.invalid/"
     send_ai(mut redirected)
@@ -106,14 +129,21 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     click_control(mut s,"ai.send",0,0)
     let cancelled=s.ai.token
     assert cancelled>0 && s.ai.phase=="pending"
+    ai_delta(mut s.ai,cancelled,tr("准备\n收集素材","Prepare\nCollect materials"))
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-stream.png",s.w,s.h)
+    assert s.ai.proposal is .None && field_bounds(s,"ai.apply",0).w==0.0 && !dirty(s)
     click_control(mut s,"ai.edit",0,0)
-    assert s.ai.token==0 && s.ai.phase==""
-    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.token==0 && s.ai.phase=="" && s.ai.partial==""
+    check_composer_layout(s)
     click_control(mut s,"ai.send",0,0)
+    assert s.ai.phase=="pending"
     let token=s.ai.token
     assert token!=0 && token!=cancelled
     let request=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
-    assert request.messages.len()==2 && request.model=="Demo"
+    assert request.stream && request.messages.len()==2 && request.model=="Demo"
+    ai_delta(mut s.ai,cancelled,"late")
+    assert s.ai.partial==""
     assert request.messages[1].content=="${target.title}\n$prompt"
     let result=Suggestion{title:"Plan",children:[
         Suggestion{title:tr("观察生活","Observe"),children:[Suggestion{title:tr("随身记录","Keep a journal")},Suggestion{title:tr("每周回顾","Weekly review")}]},
@@ -123,19 +153,63 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     let reply=simulated_answer(result)
     // Choosing another node while waiting must not redirect the write.
     s.now.selected=[s.now.doc.sheets[0].root.children[1].id.clone()]
-    receive_ai(mut s,cancelled,reply)
+    receive_ai(mut s,cancelled,0,reply)
     assert s.ai.phase=="pending" && s.ai.token==token
-    receive_ai(mut s,token,reply)
+    receive_ai(mut s,token,0,reply)
     assert s.ai.phase=="review" && s.ai.chosen==13 && s.ai.token==0
     assert std.json.encode(s.now.doc)==before
     Mac.begin();paint(mut s)
     assert Mac.render("$output-ai-review.png",s.w,s.h)
     assert control_rect(s,"aiSettings",0).y==gear.y && control_rect(s,"aiSettings",0).x==gear.x
+    let camera=s.cam
+    let original=selected(s)
+    click_control(mut s,"ai.preview",0,0)
+    assert s.ai.enlarged && s.ai.preview.items.len()==7 && s.ai.preview.items[0].title==target.title
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-preview.png",s.w,s.h)
+    click_control(mut s,"ai.branch",1,0)
+    assert s.ai.chosen==15
+    click_control(mut s,"ai.pick",1,0)
+    assert s.ai.chosen==13
+    click_control(mut s,"ai.find",0,0)
+    preview_query(mut s,tr("回顾","weekly"))
+    assert s.ai.preview_find.matches.ids.len()==1 && s.ai.chosen==13
+    click_control(mut s,"ai.endFind",0,0)
+    assert s.ai.enlarged && !s.ai.preview_find.active
+    let view=ai_preview_area(s)
+    let x=view.x+16.0
+    let y=view.y+16.0
+    let fit=s.ai.view.cam
+    click_control(mut s,"ai.zoomIn",0,0)
+    assert s.ai.view.cam.z>fit.z
+    click_control(mut s,"ai.zoomOut",0,0)
+    assert s.ai.view.cam.fitted
+    point(mut s,2,x,y,0);point(mut s,3,x+36.0,y+20.0,0);point(mut s,4,x+36.0,y+20.0,0)
+    assert s.ai.view.cam.x==fit.x+36.0 && s.ai.view.cam.y==fit.y+20.0 && s.ai.view.pan==0
+    point(mut s,10,x,y,0);point(mut s,22,x+72.0,y+32.0,0);point(mut s,23,x+72.0,y+32.0,0)
+    assert s.ai.view.cam.x==fit.x+108.0 && s.ai.view.cam.y==fit.y+52.0
+    click_control(mut s,"ai.fit",0,0)
+    let _=event(mut s,Input{kind:5,x:x,y:y,mods:1,dy:60.0,w:s.w,h:s.h})
+    assert s.ai.view.cam.z>fit.z
+    Mac.begin();paint(mut s);Mac.end()
+    for h in s.hits {
+        if h.key!="ai.branch" {continue}
+        assert view.has(h.rect.x,h.rect.y) && view.has(h.rect.x+h.rect.w,h.rect.y+h.rect.h)
+    }
+    click_control(mut s,"ai.actual",0,0)
+    assert s.ai.view.cam.z==1.0 && s.ai.chosen==13
+    let _=event(mut s,Input{kind:6,key:51,w:s.w,h:s.h})
+    let _=event(mut s,Input{kind:5,x:s.w/2.0,y:s.h/2.0,dy:96.0,w:s.w,h:s.h})
+    assert s.ai.enlarged && !dirty(s)
+    let _=event(mut s,Input{kind:6,key:53,w:s.w,h:s.h})
+    assert !s.ai.enlarged && selected(s)==original && s.cam.x==camera.x && s.cam.y==camera.y && s.cam.z==camera.z
+    assert std.json.encode(s.now.doc)==before && s.past.is_empty()
+    Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"ai.pick",2,0)
     assert s.ai.chosen==9
     let retry=s.clone()
     click_control(mut retry,"ai.retry",0,0)
-    assert retry.ai.phase=="confirm" && retry.ai.token==0 && retry.ai.target==target.id
+    assert retry.ai.phase=="pending" && retry.ai.token!=0 && retry.ai.target==target.id
     assert retry.ai.prompt==prompt && retry.ai.proposal is .None
     let stale=s.clone()
     let _=change(mut stale.now.doc.sheets[0].root,stale.ai.target,.Title("Renamed"))
@@ -177,14 +251,14 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     assert std.json.encode(s.now.doc)==before && !dirty(s)
     assert s.ai.phase==""
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"ai.mode",1,0)
+    choose_ai_mode(mut s,1)
     assert Mac.composer_test("only this text")
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"ai.prepare",0,0)
     click_control(mut s,"ai.send",0,0)
+    assert s.ai.phase=="pending" && s.ai.token!=0
     let create=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
     assert create.messages[1].content=="only this text"
-    receive_ai(mut s,s.ai.token,"{}")
+    receive_ai(mut s,s.ai.token,0,"{}")
     assert s.ai.phase=="error" && !dirty(s)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"ai.edit",0,0)
@@ -193,7 +267,7 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
     click_control(mut s,"ai.send",0,0)
     let large=Suggestion{title:"Plan"}
     for i in 0..30u64 {large.children.push(Suggestion{title:"$i · A long branch that wraps onto several lines"})}
-    receive_ai(mut s,s.ai.token,simulated_answer(large))
+    receive_ai(mut s,s.ai.token,0,simulated_answer(large))
     Mac.begin();paint(mut s);Mac.end()
     let button=control_rect(s,"ai.apply",0)
     assert s.ai.limit>0.0
@@ -214,6 +288,14 @@ fn assistant_smoke(mut s:App,output:str) needs { Mac } {
 
 fn simulated_discussion(reply:BranchReply) -> str {
     std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:std.json.encode(reply)}}]})
+}
+
+priv fn composer_shortcut(mut s:App,key:u64) needs { Mac } {
+    assert Mac.composer_key_test(key)
+    let e=Input{}
+    while e.kind!=26 {Mac.poll(mut e)}
+    let _=event(mut s,e)
+    Mac.begin();paint(mut s);Mac.end()
 }
 
 fn discussion_smoke(mut s:App,output:str) needs { Mac } {
@@ -240,31 +322,76 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut ask_dark)
     assert Mac.render("$output-ai-ask-dark.png",ask_dark.w,ask_dark.h)
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"ai.scope",0,0)
+    ai_set_scope(mut s.ai,1)
     assert !s.ai.whole
     click_control(mut s,"ai.quick",2,0)
     let starter=ai_starter(s.ai,2)
+    assert Mac.composer_test("  \n ")
+    Mac.begin();paint(mut s);Mac.end()
+    assert !ai_draft_ready(s) && field_bounds(s,"ai.prepare",0).w==0.0 && field_bounds(s,"ai.send",0).w==0.0
+    composer_shortcut(mut s,36)
+    assert s.ai.phase=="" && s.ai.token==0
+    assert Mac.composer_test("周末 🌱")
+    click_control(mut s,"ai.quick",2,0)
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="周末 🌱\n$starter"
+    assert Mac.composer_test(starter)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-ready.png",s.w,s.h)
+    check_composer_layout(s)
     assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==starter
     click_control(mut s,"ai.prepare",0,0)
     assert s.ai.context.rows.len()==1 && !ai_payload(s.ai).contains(target.children[0].title)
     let short=s.clone()
+    assert Mac.composer_test("Revised")
     click_control(mut short,"ai.send",0,0)
-    receive_ai(mut short,short.ai.token,simulated_discussion(BranchReply{answer:"Only the title",refs:[1]}))
+    assert short.ai.prompt=="Revised" && short.ai.error==""
+    assert short.ai.token!=0 && short.ai.phase=="pending"
+    let long=""
+    for _ in 0..40u64 {long.push("Line of text\n")}
+    ai_delta(mut short.ai,short.ai.token,long.clone())
+    Mac.begin();paint(mut short);Mac.end()
+    assert short.ai.offset==short.ai.limit && short.ai.limit>128.0
+    scroll(mut short,Input{x:24.0,y:128.0,dy:104.0})
+    let reading=short.ai.offset
+    long.push("More\n")
+    ai_delta(mut short.ai,short.ai.token,move long)
+    assert short.ai.layout.stream_changed
+    Mac.begin();paint(mut short);Mac.end()
+    let rebuilt=ai_layout(short.ai,short.ai.layout.width)
+    assert !short.ai.layout.stream_changed && rebuilt.rows.len()==short.ai.layout.rows.len()
+    assert rebuilt.height==short.ai.layout.height && rebuilt.stream_y==short.ai.layout.stream_y
+    assert short.ai.offset==reading && short.ai.offset<short.ai.limit
+    let complete=simulated_discussion(BranchReply{answer:short.ai.partial.clone(),refs:[1]})
+    let paused=short.clone()
+    receive_ai(mut paused,paused.ai.token,0,complete)
+    Mac.begin();paint(mut paused);Mac.end()
+    assert ai_reply(paused.ai) && paused.ai.offset==reading && paused.ai.offset<paused.ai.limit
+    click_control(mut short,"ai.latest",0,0)
+    assert short.ai.offset==short.ai.limit
+    let following=short.clone()
+    receive_ai(mut following,following.ai.token,0,complete)
+    Mac.begin();paint(mut following);Mac.end()
+    assert ai_reply(following.ai) && following.ai.offset==following.ai.limit && following.ai.limit>0.0
+    assert field_bounds(short,"ai.latest",0).w==0.0
+    click_control(mut short,"ai.edit",0,0)
+    assert short.ai.phase=="" && short.ai.token==0 && !dirty(short)
+    assert take_text(Mac.composer(2,short.now.doc.id,0.0,0.0,0.0,0.0))=="Revised"
+    click_control(mut short,"ai.send",0,0)
+    assert short.ai.phase=="pending" && short.ai.token!=0
+    receive_ai(mut short,short.ai.token,0,simulated_discussion(BranchReply{answer:"Only the title",refs:[1]}))
     Mac.begin();paint(mut short);Mac.end()
     assert short.ai.phase=="review" && field_bounds(short,"ai.apply",0).w==0.0
-    click_control(mut short,"ai.follow",0,0)
-    assert short.ai.previous!="" && !short.ai.whole
-    Mac.begin();paint(mut short);Mac.end()
+    assert !ai_has_draft(short) && !short.ai.whole
     check_composer_layout(short)
     click_control(mut short,"ai.showTarget",0,0)
-    assert short.ai.previous!="" && selected(short)==target.id
+    assert ai_reply(short.ai) && selected(short)==target.id
     click_control(mut short,"ai.context",2,0)
     assert short.ai.previous=="" && !short.ai.whole && short.ai.discuss
     // The native draft is shared by the test windows. Restore the original input.
     click_control(mut s,"ai.edit",0,0)
     assert Mac.composer_test(starter)
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"ai.scope",0,0)
+    ai_set_scope(mut s.ai,2)
     click_control(mut s,"ai.prepare",0,0)
     assert s.ai.phase=="confirm" && s.ai.context.rows.len()==3 && s.ai.context.folded==2 && s.ai.token==0
     Mac.begin();paint(mut s)
@@ -281,21 +408,42 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     let reply=simulated_discussion(BranchReply{answer:answer.clone(),refs:[2],suggestions:[Suggestion{title:proposal.clone()}]})
     let stale=s.clone()
     stale.now.doc.sheets[0].root.children[0].children[1].title="Updated"
-    receive_ai(mut stale,stale.ai.token,reply)
+    receive_ai(mut stale,stale.ai.token,0,reply)
     assert stale.ai.phase=="error" && !ai_can_retry(stale.ai) && !dirty(stale)
     let switched=s.clone()
     switched.now.page=1
-    receive_ai(mut switched,switched.ai.token,reply)
+    receive_ai(mut switched,switched.ai.token,0,reply)
     assert switched.ai.phase=="error" && !dirty(switched)
     let moved=s.clone()
     let moved_node=moved.now.doc.sheets[0].root.children.try_remove(0) ?? {assert false;return}
     moved.now.doc.sheets[0].root.children[0].title=moved.now.doc.sheets[0].root.title.clone()
     moved.now.doc.sheets[0].root.children[0].children.push(move moved_node)
-    receive_ai(mut moved,moved.ai.token,reply)
+    receive_ai(mut moved,moved.ai.token,0,reply)
     assert moved.ai.phase=="error" && !dirty(moved)
     s.now.selected=[s.now.doc.sheets[0].root.children[1].id.clone()]
-    receive_ai(mut s,s.ai.token,reply)
+    receive_ai(mut s,s.ai.token,0,reply)
     assert s.ai.phase=="review" && s.ai.chosen==0 && std.json.encode(s.now.doc)==before
+    let again=s.clone()
+    Mac.begin();paint(mut again);Mac.end()
+    click_control(mut again,"ai.preview",0,0)
+    assert again.ai.enlarged
+    click_control(mut again,"ai.pick",0,0)
+    let _=event(mut again,Input{kind:6,key:53,w:again.w,h:again.h})
+    Mac.begin();paint(mut again);Mac.end()
+    assert !again.ai.enlarged && again.ai.chosen==1 && !dirty(again)
+    click_control(mut again,"ai.retry",0,0)
+    assert again.ai.phase=="pending" && again.ai.token!=0 && !dirty(again)
+    let regenerating=again.ai.token
+    click_control(mut again,"ai.edit",0,0)
+    receive_ai(mut again,regenerating,0,reply)
+    assert ai_reply(again.ai) && again.ai.answer==answer && again.ai.chosen==1 && !ai_has_draft(again)
+    assert again.ai.token==0 && !again.ai.preview.items.is_empty()
+    click_control(mut again,"ai.retry",0,0)
+    assert Mac.composer_test("Another question")
+    click_control(mut again,"ai.edit",0,0)
+    assert ai_reply(again.ai) && again.ai.prompt==starter && again.ai.chosen==1
+    assert take_text(Mac.composer(2,again.now.doc.id,0.0,0.0,0.0,0.0))=="Another question"
+    let _=Mac.composer(0,"",0.0,0.0,0.0,0.0)
     Mac.begin();paint(mut s)
     assert Mac.render("$output-ai-answer.png",s.w,s.h)
     assert field_bounds(s,"ai.apply",0).w==0.0
@@ -325,20 +473,93 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
 
     // Looking at a citation must not retarget the follow-up or include the note.
     Mac.begin();paint(mut s);Mac.end()
-    click_control(mut s,"ai.follow",0,0)
-    assert s.ai.previous.contains(starter) && s.ai.previous.contains(answer) && s.ai.previous.contains(proposal)
+    assert ai_reply(s.ai) && s.ai.previous==""
+    check_composer_layout(s)
     assert s.ai.target==target.id && Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0
-    assert Mac.composer_test("Which day?")
+    let followup=tr("哪天回顾比较合适？","Which day works best?")
+    assert Mac.composer_test(followup)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"ai.prepare",0,0)
     assert s.ai.phase=="confirm" && s.ai.target==target.id
-    click_control(mut s,"ai.send",0,0)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-followup.png",s.w,s.h)
+    let changed=s.clone()
+    assert Mac.composer_test("edited question")
+    click_control(mut changed,"ai.send",0,0)
+    assert changed.ai.phase=="pending" && changed.ai.token!=0 && changed.ai.error==""
+    assert changed.ai.prompt=="edited question" && ai_payload(changed.ai).contains("edited question")
+    click_control(mut changed,"ai.edit",0,0)
+    assert Mac.composer_test(followup)
+    assert s.ai.previous.contains(starter) && s.ai.previous.contains(answer) && s.ai.previous.contains(proposal)
+    assert s.ai.turns.len()==1 && !s.ai.details && s.ai.token==0
+    click_control(mut s,"ai.details",0,0)
+    assert s.ai.details && s.ai.token==0
+    click_control(mut s,"ai.edit",0,0)
+    assert ai_reply(s.ai) && s.ai.turns.is_empty() && s.ai.answer==answer && s.ai.previous==""
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==followup
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.phase=="confirm" && s.ai.turns.len()==1 && s.ai.token==0
+    composer_shortcut(mut s,53)
+    assert ai_reply(s.ai) && s.ai.turns.is_empty() && s.ai.token==0
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==followup
+    composer_shortcut(mut s,36)
+    assert s.ai.phase=="pending" && s.ai.token!=0 && !s.ai.details
+    assert field_bounds(s,"ai.details",0).w==0.0
+    let active=s.ai.token
+    composer_shortcut(mut s,36)
+    assert s.ai.token==active && s.ai.phase=="pending"
     let next=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
     let question=std.json.decode<BranchQuestion>(next.messages[1].content) ?? {assert false;return}
-    assert question.previous==s.ai.previous && question.question=="Which day?" && question.topics.len()==3
-    let friday=simulated_discussion(BranchReply{answer:"Friday",refs:[1],suggestions:[Suggestion{title:"Friday"},Suggestion{title:"Monday"}]})
-    receive_ai(mut s,s.ai.token,friday)
+    assert question.previous==s.ai.previous && question.question==followup && question.topics.len()==3
+    // Retry sends the same frozen context exactly once, without applying partial data.
+    let pending=s.ai.token
+    ai_delta(mut s.ai,pending,"incomplete")
+    let _=event(mut s,Input{kind:12,key:pending,count:1,w:s.w,h:s.h})
+    assert s.ai.phase=="error" && s.ai.partial=="" && s.ai.error==ai_request_error(1)
+    assert s.ai.token==0 && s.ai.proposal is .None && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-timeout.png",s.w,s.h)
+    click_control(mut s,"ai.retry",0,0)
+    assert s.ai.phase=="pending" && s.ai.previous==question.previous
+    assert s.ai.prompt==question.question && ai_payload(s.ai)==next.messages[1].content
+    assert s.ai.token!=0 && s.ai.token!=pending
+    let _=event(mut s,Input{kind:12,key:pending,count:429,w:s.w,h:s.h})
+    assert s.ai.phase=="pending" && s.ai.error==""
+    assert take_text(Mac.response())==std.json.encode(next)
+    let day=tr("周五回顾","Friday review")
+    let friday=simulated_discussion(BranchReply{answer:tr("周五回顾本周素材，周一再选出值得展开的想法。","Review the material on Friday and pick ideas to develop on Monday."),refs:[1],suggestions:[Suggestion{title:day.clone()},Suggestion{title:tr("周一筛选","Monday selection")}]})
+    assert Mac.composer_test("Next draft")
+    receive_ai(mut s,s.ai.token,0,friday)
     assert s.ai.chosen==0 && s.ai.phase=="review"
+    Mac.begin();paint(mut s);Mac.end()
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="Next draft"
+    check_composer_layout(s)
+    let fresh=s.clone()
+    click_control(mut fresh,"ai.clear",0,0)
+    assert fresh.ai.turns.is_empty() && fresh.ai.previous=="" && fresh.ai.discuss && !fresh.ai.whole
+    assert take_text(Mac.composer(2,fresh.now.doc.id,0.0,0.0,0.0,0.0))=="Next draft"
+    action(mut fresh,"left",0)
+    Mac.begin();paint(mut fresh);Mac.end()
+    assert fresh.left==0.0 && ai_has_draft(fresh)
+    action(mut fresh,"left",0)
+    Mac.begin();paint(mut fresh);Mac.end()
+    composer_shortcut(mut fresh,36)
+    assert fresh.ai.prompt=="Next draft" && fresh.ai.previous=="" && fresh.ai.target==selected(fresh)
+    assert fresh.ai.context.rows.len()==1 && fresh.ai.token!=0 && fresh.ai.phase=="pending"
+    click_control(mut fresh,"ai.edit",0,0)
+    Mac.begin();paint(mut s);Mac.end()
+    let switched=s.clone()
+    choose_ai_mode(mut switched,3)
+    assert switched.ai.rewrite && switched.ai.previous=="" && switched.ai.turns.is_empty()
+    assert take_text(Mac.composer(2,switched.now.doc.id,0.0,0.0,0.0,0.0))=="Next draft"
+    assert s.ai.layout.bubbles.len()==2 && field_bounds(s,"ai.retry",0).w==0.0
+    assert Mac.composer_test("")
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-thread.png",s.w,s.h)
+    let light=s.clone()
+    light.dark=false
+    Mac.begin();paint(mut light)
+    assert Mac.render("$output-ai-thread-light.png",light.w,light.h)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"ai.pick",0,0)
     let small=s.clone()
@@ -346,18 +567,48 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     constrain_panels(mut small)
     Mac.begin();paint(mut small)
     assert Mac.render("$output-ai-small.png",small.w,small.h)
-    assert control_rect(small,"ai.apply",0).y+32.0<=small.h
-    click_control(mut small,"ai.follow",0,0)
-    assert small.ai.previous.contains("Which day?") && !small.ai.previous.contains(starter)
+    assert small.ai.offset==small.ai.limit && small.ai.limit>0.0
+    scroll(mut small,Input{x:24.0,y:128.0,dy:64.0})
+    Mac.begin();paint(mut small);Mac.end()
+    let jump=control_rect(small,"ai.latest",0)
+    assert !jump.crosses(control_rect(small,"ai.connect",0)) && !jump.crosses(control_rect(small,"left",0))
+    click_control(mut small,"ai.latest",0,0)
+    assert small.ai.offset==small.ai.limit && field_bounds(small,"ai.latest",0).w==0.0
+    assert control_rect(small,"ai.apply",0).y+32.0<=control_rect(small,"ai.context",2).y
+    assert Mac.composer_test("Next?")
+    Mac.begin();paint(mut small);Mac.end()
+    check_composer_layout(small)
+    Mac.begin();paint(mut small)
+    assert Mac.render("$output-ai-ready-narrow.png",small.w,small.h)
+    click_control(mut small,"ai.prepare",0,0)
+    assert small.ai.previous.contains(followup) && small.ai.previous.contains(starter)
+    assert small.ai.turns.len()==2 && !small.ai.previous.contains("Local note")
+    click_control(mut small,"ai.history",0,0)
+    assert small.ai.previous.contains(followup) && !small.ai.previous.contains(starter)
+    assert small.ai.phase=="confirm" && small.ai.token==0 && !ai_payload(small.ai).contains(starter)
+    click_control(mut small,"ai.edit",0,0)
+    assert ai_reply(small.ai) && small.ai.chosen==1 && small.ai.preview.items.len()>0
+    assert Mac.composer_test("")
+    Mac.begin();paint(mut small);Mac.end()
+    click_control(mut small,"ai.clear",0,0)
+    assert small.ai.turns.is_empty() && small.ai.previous==""
     click_control(mut s,"ai.apply",0,0)
     assert s.ai.phase=="done" && s.past.len()==1 && s.ai.previous==""
     assert s.now.doc.sheets[0].root.children[0].children.len()==3
-    assert s.now.doc.sheets[0].root.children[0].children[2].title=="Friday"
+    assert s.now.doc.sheets[0].root.children[0].children[2].title==day
     assert s.now.doc.sheets[0].root.children[1].children.len()==2
-    assert !encode_map(s.now.doc).contains("Which day?")
+    assert !encode_map(s.now.doc).contains(followup)
     ai_roundtrip(s,"$output-ai-branch.limbri")
     click_control(mut s,"ai.locate",0,0)
     assert selected(s)==s.now.doc.sheets[0].root.children[0].children[2].id
+    // An applied suggestion is a receipt, never an actionable preview on Back.
+    assert ai_thread(s.ai) && ai_valid_target(s) && Mac.composer_test("More?")
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.phase=="confirm" && s.ai.target==target.id && s.ai.context.rows.len()==4
+    assert s.ai.previous.contains(followup) && s.ai.token==0
+    click_control(mut s,"ai.edit",0,0)
+    assert s.ai.phase=="done" && s.past.len()==1 && field_bounds(s,"ai.apply",0).w==0.0
     history(mut s,false)
     assert std.json.encode(s.now.doc)==before && !dirty(s) && s.ai.phase==""
     reset_ai(mut s,true)

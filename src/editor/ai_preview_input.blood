@@ -1,0 +1,176 @@
+namespace limbri
+
+// Only the draft owns these coordinates. A zero step means free navigation.
+// A step refers to the checklist, never to a transient layout index.
+struct PreviewView {
+    cam:Camera=Camera{fitted:true},step:u64=0,tracking:bool=false,
+    pan:u64=0,x:f64=0.0,y:f64=0.0
+}
+
+fn ai_preview_panel(s:App) -> Rect {
+    let g=gutter()
+    Rect{x:s.left+g,y:g,w:s.w-s.left-2.0*g,h:s.h-2.0*g}
+}
+fn ai_preview_area(s:App) -> Rect {
+    let r=ai_preview_panel(s)
+    let extra=if s.ai.preview_find.active {68.0f64}else{0.0f64}
+    Rect{x:r.x+16.0,y:r.y+56.0+extra,w:r.w-32.0,h:r.h-112.0-extra}
+}
+fn ai_preview_bounds(a:Assistant) -> Rect {
+    if a.compare_original {a.original.bounds}else{a.preview.bounds}
+}
+
+// Groups get a fresh ID whenever the checklist changes. Resolve them through
+// their first member. A merged source only exists in the original layout.
+fn ai_step_target(a:Assistant,graph:Layout,n:u64) -> u64 {
+    if n==0 || n>a.steps.len() || !ai_checked(a.chosen,n-1) {return graph.items.len()}
+    let step=a.steps[n-1]
+    let number=if !a.compare_original && step.kind=="merge" {step.target}else{ai_preview_members(a,n-1)[0]}
+    let i=index_of(graph,a.context.ids[number-1])
+    if !a.compare_original && step.kind=="group" && i<graph.items.len() {return graph.items[i].parent}
+    i
+}
+
+fn ai_preview_target(a:Assistant,graph:Layout) -> u64 {
+    if !a.preview_find.matches.ids.is_empty() {return index_of(graph,ai_match_id(a.preview_find.matches))}
+    ai_step_target(a,graph,a.view.step)
+}
+
+fn ai_preview_compare(mut a:Assistant,before:bool) needs { Mac } {
+    if a.compare_original==before {return}
+    a.compare_original=before
+    a.view.tracking=a.view.step!=0
+    ai_find_refresh(mut a,false)
+}
+
+fn ai_preview_jump(mut s:App,index:u64) needs { Mac } {
+    if !s.ai.organize || s.ai.phase!="review" || index>=s.ai.steps.len() || !ai_checked(s.ai.chosen,index) {return}
+    if !s.ai.enlarged {ai_action(mut s,"ai.preview",0)}
+    if !s.ai.enlarged {return}
+    ai_find_close(mut s.ai)
+    s.ai.view=PreviewView{step:index+1,tracking:true}
+    ai_show_step(mut s.ai,index)
+}
+
+fn ai_show_step(mut a:Assistant,index:u64) {
+    // Reveal the corresponding checklist entry without moving the sidebar
+    // when the whole entry is already visible.
+    if a.limit<=0.0 {return}
+    let height=a.layout.height-a.limit
+    let first=a.layout.height
+    let last=0.0f64
+    for line in a.layout.rows {
+        if line.branch==index {first=low(first,line.y);last=line.y+20.0}
+    }
+    if last<=first {return}
+    if first<a.offset || last>a.offset+height {
+        a.offset=low(a.limit,high(0.0,first-16.0))
+    }
+}
+
+fn ai_preview_cycle(mut s:App,back:bool) needs { Mac } {
+    let at=s.ai.view.step
+    ai_find_close(mut s.ai)
+    let count=s.ai.steps.len()
+    if back && at==0 {at=count+1}
+    for _ in 0..count {
+        if back {at=if at<=1 {count}else{at-1}}
+        else {at=if at>=count {1u64}else{at+1}}
+        if ai_checked(s.ai.chosen,at-1) {ai_preview_jump(mut s,at-1);return}
+    }
+}
+
+fn ai_preview_control(mut s:App,key:str) needs { Mac } {
+    if !s.ai.enlarged {return}
+    if key=="ai.prevEdit" || key=="ai.nextEdit" {ai_preview_cycle(mut s,key=="ai.prevEdit");return}
+    let r=ai_preview_area(s)
+    let b=ai_preview_bounds(s.ai)
+    if key=="ai.fit" {s.ai.view=PreviewView{cam:center(b,r,true)};return}
+    let cam=ai_preview_camera(s.ai.view.cam,b,r)
+    let scale=if key=="ai.zoomIn" {cam.z*1.25}else if key=="ai.zoomOut" {cam.z/1.25}else{1.0}
+    s.ai.view.cam=ai_preview_zoom(cam,b,r,r.x+r.w/2.0,r.y+r.h/2.0,scale)
+    s.ai.view.tracking=false
+}
+
+// A missing result leaves sidebar actions, window commands and hover to the
+// usual dispatcher. All gestures over the draft stay out of the live map.
+fn ai_preview_input(mut s:App,e:Input) -> Option<bool> needs { Mac } {
+    let cancelled=s.ai.group_drag.active || s.ai.group_drag.issue=="unsafe"
+    if s.ai.group_drag.number!=0 {
+        if e.kind==3 || e.kind==4 {return .Some(ai_move_group_drag(mut s,e))}
+        if e.kind==11 {return .Some(false)}
+        s.ai.group_drag=GroupDrag{}
+        // Escape releases the topic first, keeping Find and the draft open.
+        if (e.kind==6 && e.key==53) || e.kind==5 {return .Some(true)}
+    }
+    if s.ai.group_drag.issue!="" && e.kind!=11 {s.ai.group_drag=GroupDrag{}}
+    if e.kind==19 && s.ai.preview_find.active {
+        s.ai.preview_find.query=take_text(Mac.query(2,"",0.0,0.0,0.0))
+        ai_find_refresh(mut s.ai,true)
+        return .Some(true)
+    }
+    if e.kind==6 {
+        if e.key==3 && e.mods==1 {ai_find_open(mut s.ai);return .Some(true)}
+        if s.ai.preview_find.active {
+            if e.key==53 {ai_find_close(mut s.ai);return .Some(true)}
+            if e.key==36 || e.key==76 || (e.key==5 && (e.mods&1)!=0) {
+                ai_find_next(mut s.ai,(e.mods&2)!=0)
+                return .Some(true)
+            }
+        }
+        if e.key==53 {s.ai.enlarged=false;return .Some(true)}
+        if (e.mods&1)!=0 && (e.key==12 || e.key==13 || e.key==43 || e.key==23) {
+            s.ai.enlarged=false;return .None
+        }
+        let key=if (e.mods&1)!=0 {
+            match e.key {
+                24|69=>"ai.zoomIn",27|78=>"ai.zoomOut",29=>if (e.mods&2)!=0 {"ai.fit"}else{"ai.actual"},_=>""
+            }
+        }else if e.mods==0 && s.ai.organize && s.ai.chosen!=0 {
+            match e.key {123=>"ai.prevEdit",124=>"ai.nextEdit",_=>""}
+        }else{""}
+        if key=="" {return .Some(cancelled)}
+        ai_preview_control(mut s,key)
+        return .Some(true)
+    }
+    if e.kind==14 || e.kind==25 {return .Some(cancelled)}
+    if e.kind==17 || e.kind==1 {s.ai.view.pan=0}
+    let r=ai_preview_area(s)
+    if e.kind==2 || e.kind==10 {
+        s.ai.view.pan=0
+        if e.kind==2 && hit_test(s,e.x,e.y) is .Some(h) && h.key!="tray" {return .None}
+        if r.has(e.x,e.y) {
+            if e.kind==2 && ai_start_group_drag(mut s,e) {return .Some(cancelled)}
+            s.ai.view.pan=e.kind;s.ai.view.x=e.x;s.ai.view.y=e.y
+            return .Some(cancelled)
+        }
+        if e.kind==10 {return .Some(cancelled)}
+        return .None
+    }
+    let cam=s.ai.view.cam
+    let b=ai_preview_bounds(s.ai)
+    if e.kind==5 && e.x>=s.left {
+        if !r.has(e.x,e.y) {return .Some(false)}
+        if (e.mods&1)!=0 {
+            let scale=cam.z+e.dy*0.008*low(1.0,cam.z*2.0)
+            s.ai.view.cam=ai_preview_zoom(cam,b,r,e.x,e.y,scale)
+            s.ai.view.tracking=false
+            return .Some(true)
+        }
+        cam.x+=e.dx;cam.y+=e.dy
+    }else if e.kind==3 || e.kind==4 || e.kind==22 || e.kind==23 {
+        let button=if e.kind==3 || e.kind==4 {2u64}else{10u64}
+        if s.ai.view.pan!=button {
+            if button==10 {return .Some(false)}
+            return .None
+        }
+        if e.kind==4 || e.kind==23 {s.ai.view.pan=0}
+        if e.x==s.ai.view.x && e.y==s.ai.view.y {return .Some(false)}
+        cam.x+=e.x-s.ai.view.x;cam.y+=e.y-s.ai.view.y
+        s.ai.view.x=e.x;s.ai.view.y=e.y
+    }else{return .None}
+    cam.fitted=false
+    s.ai.view.cam=ai_preview_camera(cam,b,r)
+    s.ai.view.tracking=false
+    .Some(true)
+}

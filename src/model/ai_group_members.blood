@@ -1,0 +1,58 @@
+namespace limbri
+
+priv fn ai_group_context_ok(ctx:AIContext) -> bool {
+    let n=ctx.rows.len()
+    if n==0 || (!ctx.ids.is_empty() && ctx.ids.len()!=n) {return false}
+    if ctx.rows[0].number!=1 || ctx.rows[0].parent!=0 {return false}
+    // Branch numbers are assigned in preorder. A parent must already
+    // exist, which also rules out cycles before walking the ancestors.
+    for k in 1..n {
+        let row=ctx.rows[k]
+        if row.number!=k+1 || row.parent==0 || row.parent>=row.number {return false}
+    }
+    true
+}
+
+priv fn ai_other_steps(ctx:AIContext,steps:Vec<ArrangeStep>,index:u64) -> Vec<ArrangeStep> {
+    let n=ctx.rows.len()
+    let out:Vec<ArrangeStep> = []
+    for j in 0..steps.len() {
+        if j==index {continue}
+        let s=steps[j]
+        let clean:Vec<u64> = []
+        for num in s.items {
+            if num>=1 && num<=n {clean.push(num)}
+        }
+        let target=if s.target<=n {s.target}else{0u64}
+        if clean.is_empty() && target==0 {continue}
+        out.push(ArrangeStep{kind:s.kind.clone(),items:move clean,target})
+    }
+    move out
+}
+
+fn ai_group_candidates(ctx:AIContext,steps:Vec<ArrangeStep>,index:u64) -> Vec<u64> {
+    if !ai_group_context_ok(ctx) || index>=steps.len() {return []}
+    let parent=arrange_group_parent(ctx,steps[index])
+    if parent==0 {return []}
+    let others=ai_other_steps(ctx,steps,index)
+    let out:Vec<u64> = []
+    for row in ctx.rows {
+        if row.parent!=parent {continue}
+        let probe=ArrangeStep{kind:"group",items:[row.number]}
+        if ai_independent(ctx,others,probe) {out.push(row.number)}
+    }
+    move out
+}
+
+fn ai_group_items_error(ctx:AIContext,steps:Vec<ArrangeStep>,index:u64,items:Vec<u64>,quick:bool) -> str {
+    let eligible=ai_group_candidates(ctx,steps,index)
+    if eligible.is_empty() {return "invalid"}
+    let seen:Set<u64> = Set.new()
+    for num in items {
+        if !eligible.contains(num) || seen.contains(num) {return "invalid"}
+        let _=seen.insert(num)
+    }
+    if items.len()<2 {return "few"}
+    if quick && ai_covers_siblings(ctx,items) {return "catchAll"}
+    ""
+}

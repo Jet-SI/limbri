@@ -1,0 +1,217 @@
+namespace limbri
+
+// Resolve fresh screen positions after each edit. Both the generated IDs
+// and the geometry can change, even for groups that were not edited.
+priv fn drag_topic(s:App,number:u64) -> Rect {
+    let graph=if s.ai.compare_original {s.ai.original}else{s.ai.preview}
+    let i=index_of(graph,s.ai.context.ids[number-1])
+    assert i<graph.items.len()
+    s.ai.view.cam.project(graph.items[i].rect)
+}
+
+priv fn drag_group(s:App,step:u64) -> Rect {
+    if step==0 {return drag_topic(s,1)}
+    let i=ai_step_target(s.ai,s.ai.preview,step)
+    assert i<s.ai.preview.items.len()
+    s.ai.view.cam.project(s.ai.preview.items[i].rect)
+}
+
+priv fn drag_point(mut s:App,phase:u64,r:Rect) needs { Mac } {
+    let x=r.x+r.w/2.0
+    let y=r.y+r.h/2.0
+    assert ai_preview_area(s).has(x,y)
+    point(mut s,phase,x,y,0)
+}
+
+priv fn drag_to(mut s:App,number:u64,step:u64) needs { Mac } {
+    let from=drag_topic(s,number)
+    let to=drag_group(s,step)
+    drag_point(mut s,2,from)
+    assert s.ai.group_drag.number==number && !s.ai.group_drag.active
+    drag_point(mut s,3,to)
+    assert s.ai.group_drag.active && s.ai.group_drag.dest==step
+}
+
+priv fn assert_drag_member(s:App,number:u64,step:u64) {
+    let graph=s.ai.preview
+    let i=index_of(graph,s.ai.context.ids[number-1])
+    let parent=if step==0 {0u64}else{ai_step_target(s.ai,graph,step)}
+    assert i<graph.items.len() && graph.items[i].parent==parent
+    let title=s.ai.context.rows[number-1].title
+    let seen=0u64
+    for row in s.ai.layout.rows {
+        if row.text=="$number. $title" {seen+=1;assert row.branch+1==step}
+    }
+    assert seen==if step==0 {0u64}else{1u64}
+}
+
+priv fn ai_drag_guards(mut s:App,output:str) needs { Mac } {
+    let prior=std.json.encode(s.ai.steps)
+    let past=s.past.len()
+    let from=drag_topic(s,4)
+    let to=drag_group(s,2)
+    drag_point(mut s,2,from)
+    let tiny=from
+    tiny.x+=2.0
+    drag_point(mut s,3,tiny)
+    assert !s.ai.group_drag.active
+    drag_point(mut s,4,tiny)
+    drag_to(mut s,4,2)
+    let _=event(mut s,Input{kind:17,w:s.w,h:s.h})
+    drag_point(mut s,4,to)
+    assert s.ai.group_drag.number==0 && std.json.encode(s.ai.steps)==prior
+
+    // Right drag still pans on a member. Original, unchecked and picker
+    // states never start a competing edit.
+    let cam=s.ai.view.cam
+    drag_point(mut s,10,from)
+    drag_point(mut s,22,tiny)
+    drag_point(mut s,23,tiny)
+    assert s.ai.group_drag.number==0 && s.ai.view.cam.x!=cam.x
+    click_control(mut s,"ai.fit",0,0)
+    click_control(mut s,"ai.compare",0,0)
+    let original=drag_topic(s,4)
+    drag_point(mut s,2,original)
+    assert s.ai.group_drag.number==0 && s.ai.view.pan==2
+    drag_point(mut s,4,original)
+    click_control(mut s,"ai.compare",1,0)
+    click_control(mut s,"ai.pick",0,0)
+    let locked=drag_topic(s,4)
+    drag_point(mut s,2,locked)
+    assert s.ai.group_drag.number==0
+    drag_point(mut s,4,locked)
+    click_control(mut s,"ai.pick",0,0)
+    click_control(mut s,"ai.members",0,0)
+    drag_point(mut s,2,from)
+    assert s.ai.members.step==1 && s.ai.group_drag.number==0
+    drag_point(mut s,4,from)
+    preview_key(mut s,53,0)
+    assert s.ai.chosen==3 && std.json.encode(s.ai.steps)==prior
+
+    let marked=s.clone()
+    marked.now.doc.sheets[0].root.annotations=[Mark{kind:"boundary",members:[
+        marked.ai.context.ids[2].clone(),marked.ai.context.ids[3].clone()],label:""}]
+    let annotated=std.json.encode(marked.now.doc)
+    drag_to(mut marked,4,2)
+    assert marked.ai.group_drag.issue=="unsafe"
+    drag_point(mut marked,4,to)
+    assert std.json.encode(marked.now.doc)==annotated && std.json.encode(marked.ai.steps)==prior
+    assert marked.past.len()==past
+
+    let narrow=s.clone()
+    narrow.w=840.0;narrow.h=500.0;narrow.left=168.0;narrow.dark=false
+    Mac.begin();paint(mut narrow);Mac.end()
+    let topic=drag_topic(narrow,4)
+    let group=drag_group(narrow,2)
+    let _=event(mut narrow,Input{kind:2,w:narrow.w,h:narrow.h,x:topic.x+4.0,y:topic.y+4.0})
+    let _=event(mut narrow,Input{kind:3,w:narrow.w,h:narrow.h,x:group.x+4.0,y:group.y+4.0})
+    assert narrow.ai.group_drag.active && narrow.ai.group_drag.dest==2
+    Mac.begin();paint(mut narrow)
+    assert Mac.render("$output-ai-drag-narrow.png",narrow.w,narrow.h)
+    let _=event(mut narrow,Input{kind:1,w:s.w,h:s.h})
+    assert narrow.ai.group_drag.number==0 && std.json.encode(narrow.ai.steps)==prior
+
+    drag_to(mut s,4,2)
+    s.now.doc.sheets[0].root.children[2].title="Changed"
+    let changed=std.json.encode(s.now.doc)
+    drag_point(mut s,4,to)
+    assert s.ai.phase=="error" && !s.ai.enlarged && s.past.len()==past
+    assert std.json.encode(s.now.doc)==changed
+}
+
+fn ai_drag_smoke(mut s:App,output:str) needs { Mac } {
+    let root=node(tr("露营装备","Camping gear"))
+    let lamp=node(tr("头灯","Headlamp"))
+    lamp.children=[node(tr("备用电池","Spare batteries"))]
+    lamp.details.note="Private"
+    lamp.collapsed=true
+    root.children=[node(tr("帐篷","Tent")),node(tr("睡袋","Sleeping bag")),move lamp,
+        node(tr("手电","Flashlight")),node(tr("营灯","Lantern")),node(tr("防潮垫","Sleeping pad")),node(tr("水壶","Water bottle"))]
+    let .Some(context)=ai_branch_context(root) else {assert false;return}
+    s.ai=Assistant{organize:true,organize_kind:"group",whole:true,context:move context,
+        doc:s.now.doc.id.clone(),page:s.now.doc.sheets[0].id.clone(),target:root.id.clone(),
+        title:root.title.clone(),path:root.title.clone(),prompt:tr("按用途整理露营装备","Group the gear by purpose")}
+    s.now.selected=[root.id.clone()]
+    s.now.doc.sheets[0].root=move root
+    refresh(mut s,true)
+    let before=std.json.encode(s.now.doc)
+    let past=s.past.len()
+    let lights=tr("照明","Lighting")
+    ai_review_plan(mut s,[ArrangeStep{kind:"group",items:[2,3,4],title:tr("住宿","Shelter")},
+        ArrangeStep{kind:"group",items:[6,7],title:lights.clone()}])
+    ai_action(mut s,"ai.allSteps",0)
+    ai_action(mut s,"ai.preview",0)
+    Mac.begin();paint(mut s);Mac.end()
+    let guards=s.clone()
+    ai_drag_guards(mut guards,output)
+    Mac.begin();paint(mut s);Mac.end()
+    let prior=std.json.encode(s.ai.steps)
+    let to=drag_group(s,2)
+    drag_to(mut s,4,2)
+    assert s.ai.group_drag.issue=="" && std.json.encode(s.ai.steps)==prior
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-drag.png",s.w,s.h)
+    preview_key(mut s,53,0)
+    drag_point(mut s,4,to)
+    assert s.ai.enlarged && s.ai.group_drag.number==0 && std.json.encode(s.ai.steps)==prior
+    drag_to(mut s,4,2)
+    point(mut s,4,s.left-8.0,80.0,0)
+    assert std.json.encode(s.ai.steps)==prior && s.ai.chosen==3
+
+    // Search follows the original topic across regenerated groups.
+    preview_key(mut s,3,1)
+    preview_query(mut s,tr("头灯","Headlamp"))
+    assert s.ai.view.step==1
+    click_control(mut s,"ai.fit",0,0)
+    drag_to(mut s,4,2)
+    preview_key(mut s,53,0)
+    assert !s.ai.group_drag.active && s.ai.preview_find.active && std.json.encode(s.ai.steps)==prior
+    drag_to(mut s,4,2)
+    let drop=drag_group(s,2)
+    drag_point(mut s,4,drop)
+    assert s.ai.view.step==2 && s.ai.preview_find.path.contains(lights)
+    assert_drag_member(s,4,2)
+    click_control(mut s,"ai.compare",0,0)
+    assert s.ai.compare_original && !s.ai.preview_find.path.contains(lights)
+    click_control(mut s,"ai.compare",1,0)
+    assert s.ai.preview_find.path.contains(lights)
+    preview_key(mut s,53,0)
+    click_control(mut s,"ai.fit",0,0)
+    drag_to(mut s,2,2)
+    assert s.ai.group_drag.issue=="few"
+    let invalid=drag_group(s,2)
+    drag_point(mut s,4,invalid)
+    assert_drag_member(s,2,1)
+
+    // Join, release onto the original parent, then add once more. A drop
+    // must use the actual release position, even with no intervening move.
+    drag_to(mut s,8,1)
+    let group=drag_group(s,1)
+    drag_point(mut s,4,group)
+    assert_drag_member(s,8,1)
+    drag_to(mut s,8,0)
+    let parent=drag_group(s,0)
+    drag_point(mut s,4,parent)
+    assert_drag_member(s,8,0)
+    let pad=drag_topic(s,8)
+    let dest=drag_group(s,1)
+    drag_point(mut s,2,pad)
+    drag_point(mut s,4,dest)
+    assert_drag_member(s,8,1)
+    assert s.ai.chosen==3 && s.past.len()==past && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-drag-result.png",s.w,s.h)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.past.len()==past+1
+    let applied=s.now.doc.sheets[0].root
+    assert applied.children[0].children[2].id==s.ai.context.ids[7]
+    assert applied.children[1].title==lights && applied.children[1].children[0].id==s.ai.context.ids[3]
+    let moved=applied.children[1].children[0]
+    assert moved.collapsed && moved.details.note=="Private" && moved.children[0].id==s.ai.context.ids[4]
+    ai_roundtrip(s,"$output-ai-drag.limbri")
+    let after=std.json.encode(s.now.doc)
+    preview_key(mut s,6,1)
+    assert s.past.len()==past && std.json.encode(s.now.doc)==before
+    preview_key(mut s,6,3)
+    assert s.past.len()==past+1 && std.json.encode(s.now.doc)==after
+}

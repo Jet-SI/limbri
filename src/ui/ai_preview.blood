@@ -1,0 +1,235 @@
+namespace limbri
+
+// Drawing clips do not affect hit testing. Keep even partially visible
+// checkmarks out of the sidebar, comparison tabs and preview controls.
+priv fn ai_preview_hit(mut s:App,view:Rect,box:Rect,branch:u64,hint:str) {
+    let x=high(view.x,box.x)
+    let y=high(view.y,box.y)
+    let w=low(view.x+view.w,box.x+box.w)-x
+    let h=low(view.y+view.h,box.y+box.h)-y
+    if w>0.0 && h>0.0 {s.hits.push(Hit{key:"ai.branch",arg:branch,rect:Rect{x,y,w,h},hint:hint.clone()})}
+}
+
+// The model's tree gets its own layout. Use the same branch ordinal for both
+// sides of the preview and the checklist, regardless of traversal order.
+priv fn ai_graph(mut s:App,r:Rect,large:bool) needs { Mac } {
+    let before=large && s.ai.organize && s.ai.compare_original
+    let graph=if before {s.ai.original}else{s.ai.preview}
+    if graph.items.is_empty() {return}
+    let target=if large {ai_preview_target(s.ai,graph)}else{graph.items.len()}
+    let cam=if !large {center(graph.bounds,r,true)}
+        else if s.ai.view.tracking && target<graph.items.len() {ai_preview_focus(graph.bounds,r,graph.items[target].rect)}
+        else {ai_preview_camera(s.ai.view.cam,graph.bounds,r)}
+    if large {s.ai.view.cam=cam;Mac.clip(r.x,r.y,r.w,r.h)}
+    let z=cam.z
+    let c=Canvas{}
+    let ink=map_ink(c,s.dark)
+    let p=colors(s.dark)
+    for it in graph.items {
+        if it.depth==0 {continue}
+        let chosen=s.ai.organize || ai_checked(s.ai.chosen,it.branch)
+        let from=cam.project(graph.items[it.parent].rect)
+        let to=cam.project(it.rect)
+        let line=if !before && s.ai.affected.contains(it.id) {p.accent}else{topic_colors(it,ink).line}
+        wire(from,to,it.vertical,it.side,c,if chosen {line}else{blend(ink.paper,line,46)},high(1.0,2.0*z))
+    }
+    for it in graph.items {
+        let box=cam.project(it.rect)
+        if !r.crosses(box.grow(20.0)) {continue}
+        let active=target<graph.items.len() && graph.items[target].id==it.id
+        let chosen=s.ai.organize || it.depth==0 || ai_checked(s.ai.chosen,it.branch)
+        let tone=topic_colors(it,ink)
+        let changed=!before && s.ai.affected.contains(it.id)
+        let fill=if active {p.accent}else if changed {blend(ink.paper,p.accent,18)}else if chosen {tone.fill}else{blend(ink.paper,tone.line,9)}
+        let text=if active {p.bg}else if changed {p.accent}else if chosen {tone.text}else{p.dim}
+        if it.depth<2 || changed || active {solid(box,topic_radius(it,c.skeleton,z),fill)}
+        if !large && it.size*z<4.0 {
+            // Tiny text turns into short strokes in the sidebar thumbnail.
+            Mac.box(box.x+box.w*0.18,box.y+box.h/2.0-1.0,box.w*0.64,2.0,1.0,text,0.0)
+        }else{
+            let h=(it.size+6.0)*z
+            let y=box.y+(box.h-h*it.lines.len().to_f64())/2.0
+            for line in it.lines {
+                label(Rect{x:box.x,y,w:box.w,h},line,it.size*z,text,it.bold)
+                y+=h
+            }
+        }
+        if large && it.depth!=0 && !s.ai.organize {
+            let hint=if chosen {tr("取消选择此分支","Deselect branch")}else{tr("选择此分支","Select branch")}
+            ai_preview_hit(mut s,r,box,it.branch,hint)
+            if it.depth==1 {
+                let icon=if chosen {"symbol:checkmark.circle.fill"}else{"symbol:circle"}
+                let size=low(16.0,box.h)
+                let x=if it.side>0.0 {box.x-size-4.0}else{box.x+box.w+4.0}
+                let check=Rect{x,y:box.y+(box.h-size)/2.0,w:size,h:size}
+                solid(check,size/2.0,ink.paper)
+                Mac.image(icon,check.x,check.y,size,size,if chosen {p.accent}else{p.dim},false)
+                ai_preview_hit(mut s,r,check,it.branch,hint)
+            }
+        }
+    }
+}
+
+fn ai_thumbnail(mut s:App,p:Ink,box:Rect,top:f64,bottom:f64) needs { Mac } {
+    let a=high(top,box.y)
+    let b=low(bottom,box.y+box.h)
+    if b<=a {return}
+    solid(box,12.0,map_ink(Canvas{},s.dark).paper)
+    let chart=box.grow(-8.0)
+    if s.ai.organize {
+        let state=if s.ai.chosen==0 {tr("原结构 · 勾选建议预览","Original · Select edits")}else{tr("整理后 · 预览","Proposed structure")}
+        Mac.caption(state,box.x+12.0,box.y+4.0,box.w-40.0,24.0,11.0,p.dim,false,false)
+        chart.y+=20.0;chart.h-=20.0
+    }
+    ai_graph(mut s,chart,false)
+    let icon=if s.ai.enlarged {"symbol:arrow.down.right.and.arrow.up.left"}else{"symbol:arrow.up.left.and.arrow.down.right"}
+    Mac.image(icon,box.x+box.w-24.0,box.y+8.0,16.0,16.0,if s.hover=="ai.preview:0" {p.accent}else{p.dim},false)
+    let hint=if s.ai.enlarged {tr("返回原图","Back to map")}else{tr("放大预览","Enlarge preview")}
+    s.hits.push(Hit{key:"ai.preview",rect:Rect{x:box.x,y:a,w:box.w,h:b-a},hint:move hint})
+}
+
+// Use the same native field as Find. The preview owns the query and the
+// match list, so a draft search can never change the live sheet selection.
+priv fn ai_find_bar(mut s:App,p:Ink,r:Rect) needs { Mac } {
+    let w=low(424.0,r.w-32.0)
+    let x=r.x+(r.w-w)/2.0
+    let y=r.y+52.0
+    let end=x+w
+    let f=s.ai.preview_find
+    let n=f.matches.ids.len()
+    solid(Rect{x,y,w,h:40.0},12.0,p.control)
+    Mac.image("icons/kubai/search.svg",x+12.0,y+12.0,16.0,16.0,p.dim,false)
+    let _=Mac.query(1,f.query,x+36.0,y+10.0,w-212.0)
+    let count=if n>0 {"${f.matches.index+1} / $n"}else if f.query.trim()=="" {""}else{tr("未找到","No match")}
+    label(Rect{x:end-172.0,y:y+4.0,w:64.0,h:32.0},count,12.0,p.dim,false)
+    tool(mut s,end-104.0,y+4.0,"ai.prevMatch","symbol:chevron.up",tr("上一个  ⇧↩","Previous  ⇧↩"),n>0)
+    tool(mut s,end-72.0,y+4.0,"ai.nextMatch","symbol:chevron.down",tr("下一个  ↩","Next  ↩"),n>0)
+    tool(mut s,end-36.0,y+4.0,"ai.endFind","symbol:xmark",tr("关闭查找  Esc","Close Find  Esc"),true)
+    if f.path!="" {
+        Mac.caption(f.path,r.x+16.0,y+44.0,r.w-32.0,20.0,12.0,p.dim,false,true)
+    }
+}
+
+// Prefer the space above the destination. At small scales the neighbouring
+// labels may already occupy it, so try below before covering any text.
+priv fn ai_drag_hint_box(a:Assistant,r:Rect,w:f64,anchor:Rect) -> Rect {
+    let center=anchor.x+anchor.w/2.0
+    let x=high(r.x+4.0,low(center-w/2.0,r.x+r.w-w-4.0))
+    let above=anchor.y-44.0
+    let below=anchor.y+anchor.h+12.0
+    for left in [x,x+w/4.0,x-w/4.0] {
+        if left<r.x+4.0 || left+w+4.0>r.x+r.w {continue}
+        for y in [above,below] {
+            if y<r.y+4.0 || y+36.0>r.y+r.h {continue}
+            let box=Rect{x:left,y,w,h:32.0}
+            let clear=for item in a.preview.items {
+                if box.grow(4.0).crosses(a.view.cam.project(item.rect)) {break false}
+            }else{true}
+            if clear {return box}
+        }
+    }
+    let y=if above>=r.y+4.0 {above}else{low(below,r.y+r.h-36.0)}
+    Rect{x,y,w,h:32.0}
+}
+
+// Paint only in the enlarged, clipped graph. The thumbnail and original
+// layout keep their own transforms and never receive drag feedback.
+priv fn ai_drag_feedback(a:Assistant,r:Rect,p:Ink) needs { Mac } {
+    let d=a.group_drag
+    if !d.active {return}
+    let topic=a.context.rows[d.number-1].title
+    let anchor=Rect{x:d.x,y:d.y-24.0,w:0.0,h:48.0}
+    let hint=match d.issue {
+        "few"=>tr("原组至少保留两个主题","Keep two topics in the original group"),
+        "catchAll"=>tr("至少保留一个同级主题","Leave one topic outside the group"),
+        "invalid"=>tr("只能调整同级主题","Only siblings can be grouped"),
+        "unsafe"=>tr("保留外框和概要内的主题","Keep linked topics together"),
+        "away"=>topic.clone(),
+        _=>{
+            let item=a.preview.items[d.over-1]
+            let box=a.view.cam.project(item.rect).grow(4.0)
+            let radius=topic_radius(item,Canvas{}.skeleton,a.view.cam.z)+4.0
+            Mac.box(box.x,box.y,box.w,box.h,radius,p.accent,2.0)
+            anchor=box
+            let title=item.title
+            if d.dest==0 {tr("移回「$title」","Return to $title")}
+            else if Mac.measure(topic,13.0,true)>112.0 {tr("移入「$title」","Move to $title")}
+            else {"$topic → $title"}
+        }
+    }
+    let w=low(low(r.w-8.0,288.0),Mac.measure(hint,13.0,true)+28.0)
+    let box=ai_drag_hint_box(a,r,w,anchor)
+    solid(box,12.0,p.fg)
+    Mac.caption(hint,box.x+12.0,box.y,w-24.0,32.0,13.0,p.bg,true,true)
+}
+
+fn ai_preview_workspace(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    let r=ai_preview_panel(s)
+    Mac.backdrop(s.w,s.h,if s.dark {0x101114}else{0xeceef0})
+    sidebar(mut s)
+    panel(r,map_ink(Canvas{},s.dark).paper,s.dark)
+    s.hits.push(Hit{key:"tray",rect:r})
+    Mac.image("symbol:sparkles",r.x+20.0,r.y+16.0,20.0,20.0,p.accent,false)
+    let heading=if s.ai.organize && s.ai.chosen==0 {tr("原结构","Original structure")}
+        else if s.ai.organize {tr("整理预览","Review edits")}
+        else {tr("导图预览 · 尚未写入","Map preview · Not applied")}
+    let compare=s.ai.organize && s.ai.chosen!=0
+    let width=if Mac.english() {180.0f64}else{156.0f64}
+    if compare {
+        let tabs=Rect{x:r.x+r.w/2.0-width/2.0,y:r.y+12.0,w:width,h:32.0}
+        segments(mut s,tabs,tabs.y,"","ai.compare",[tr("原结构","Original"),tr("整理后","Proposed")],if s.ai.compare_original {0}else{1})
+    }
+    let room=if compare {(r.w-width)/2.0-60.0}else{r.w-136.0}
+    if room>=Mac.measure(heading,13.0,true) {Mac.caption(heading,r.x+48.0,r.y+12.0,room,28.0,13.0,p.fg,true,false)}
+    let finding=s.ai.preview_find.active
+    if finding {ai_find_bar(mut s,p,r)}
+    else {tool(mut s,r.x+r.w-80.0,r.y+12.0,"ai.find","search",tr("查找预览主题  ⌘F","Find in Preview  ⌘F"),true)}
+    let close=if finding {tr("返回原图","Back to map")}else{tr("返回原图  Esc","Back to map  Esc")}
+    tool(mut s,r.x+r.w-44.0,r.y+12.0,"ai.preview","symbol:xmark",close,true)
+    let area=ai_preview_area(s)
+    ai_graph(mut s,area,true)
+    ai_drag_feedback(s.ai,area,p)
+    Mac.clip(0.0,0.0,0.0,0.0)
+    ai_preview_bar(mut s,r,p,compare)
+    if tip_ready(s) {hover_tip(s,p)}
+}
+
+priv fn ai_preview_bar(mut s:App,r:Rect,p:Ink,compare:bool) needs { Mac } {
+    let x=r.x+16.0
+    let y=r.y+r.h-44.0
+    let end=r.x+r.w-176.0
+    if compare {
+        let n=ai_count(s.ai.chosen)
+        let step=s.ai.view.step
+        let i=ai_count(s.ai.chosen & ((1u64<<step)-1))
+        let caption=if step==0 {tr("$n 项改动",if n==1 {"1 edit"}else{"$n edits"})}else{"$i / $n"}
+        tool(mut s,x,y,"ai.prevEdit","symbol:chevron.left",tr("上一项改动  ←","Previous edit  ←"),true)
+        label(Rect{x:x+32.0,y,w:72.0,h:32.0},caption,12.0,p.fg,false)
+        tool(mut s,x+104.0,y,"ai.nextEdit","symbol:chevron.right",tr("下一项改动  →","Next edit  →"),true)
+        if ai_drag_enabled(s.ai) {
+            let d=s.ai.group_drag
+            let hint=if d.issue=="unsafe" {tr("无法安全调整分组","Cannot safely change this group")}
+                else if d.active {tr("Esc 取消拖动","Esc to cancel")}
+                else {tr("拖动主题到分组或原父主题","Drag a topic to a group or its original parent")}
+            let space=end-x-160.0
+            if space>=Mac.measure(hint,12.0,false) {
+                label(Rect{x:x+148.0,y,w:space,h:32.0},hint,12.0,p.dim,false)
+            }
+        }
+    }else{
+        let hint=if s.ai.organize {tr("勾选建议以预览","Select edits to preview")}
+            else {tr("点按主题选择分支","Click a topic to toggle its branch")}
+        if Mac.measure(hint,12.0,false)<=end-x-12.0 {Mac.caption(hint,x+4.0,y,end-x-12.0,32.0,12.0,p.dim,false,false)}
+    }
+    let z=s.ai.view.cam.z
+    let min_zoom=center(ai_preview_bounds(s.ai),ai_preview_area(s),true).z
+    let pct=if z<0.01 {"<1%"}else{"${(z*100.0+0.5).to_u64()}%"}
+    tool(mut s,end,y,"ai.zoomOut","minus",tr("缩小  ⌘−","Zoom Out  ⌘−"),z>min_zoom)
+    let zoom=Rect{x:end+36.0,y,w:48.0,h:32.0}
+    if s.hover=="ai.actual:0" {solid(zoom,12.0,p.selected)}
+    label(zoom,pct,12.0,p.fg,false)
+    s.hits.push(Hit{key:"ai.actual",rect:zoom,hint:tr("实际大小  ⌘0","Actual Size  ⌘0")})
+    tool(mut s,end+88.0,y,"ai.zoomIn","plus",tr("放大  ⌘+","Zoom In  ⌘+"),z<3.0)
+    tool(mut s,end+128.0,y,"ai.fit","focus",tr("适应预览  ⇧⌘0","Fit Preview  ⇧⌘0"),true)
+}

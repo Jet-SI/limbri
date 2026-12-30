@@ -1,0 +1,47 @@
+namespace limbri
+
+struct PreviewMatches {ids:Vec<str> = [],index:u64=0}
+
+fn ai_preview_matches(graph:Layout,query:str,preferred:str) -> PreviewMatches needs { Mac } {
+    let q=query.trim()
+    if q=="" {return PreviewMatches{}}
+    let ids:Vec<str> = []
+    let index=0u64
+    let kept=false
+    for it in graph.items {
+        if Mac.match_text(it.title,q)==0 {continue}
+        if !kept && preferred!="" && it.id==preferred {index=ids.len();kept=true}
+        ids.push(it.id.clone())
+    }
+    PreviewMatches{ids:move ids,index}
+}
+
+fn ai_match_id(matches:PreviewMatches) -> str {
+    if matches.index>=matches.ids.len() {return ""}
+    matches.ids[matches.index].clone()
+}
+
+fn ai_match_next(mut matches:PreviewMatches,back:bool) {
+    let n=matches.ids.len()
+    if n==0 {matches.index=0;return}
+    if matches.index>=n {
+        matches.index=if back {n-1}else{0u64}
+        return
+    }
+    let step=if back {n-1}else{1u64}
+    matches.index=(matches.index+step)%n
+}
+
+fn ai_match_path(graph:Layout,id:str) -> str {
+    let i=index_of(graph,id)
+    if i>=graph.items.len() {return ""}
+    let p=graph.items[i].parent
+    if p==i || p>=graph.items.len() {return ""}
+    let parent=note_excerpt(graph.items[p].title)
+    let gp=graph.items[p].parent
+    if gp==p || gp==i || gp>=graph.items.len() {return move parent}
+    let grand=note_excerpt(graph.items[gp].title)
+    if grand=="" {return move parent}
+    if parent=="" {return move grand}
+    "$grand › $parent"
+}

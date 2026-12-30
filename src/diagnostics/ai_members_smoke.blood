@@ -1,0 +1,161 @@
+namespace limbri
+
+// The camping fixture mixes a group, a move and a merge. Topic 11 has a
+// private note, so it may move with its subtree but must never lose data.
+fn ai_members_smoke(mut s:App,output:str) needs { Mac } {
+    let before=std.json.encode(s.now.doc)
+    let prior=std.json.encode(s.ai.steps)
+    let past=s.past.len()
+    let many=s.clone()
+    ai_many_members_smoke(mut many,output)
+    Mac.begin();paint(mut s);Mac.end()
+    let old_offset=s.ai.offset
+    assert field_bounds(s,"ai.members",1).w==0.0 && field_bounds(s,"ai.members",2).w==0.0
+    click_control(mut s,"ai.members",0,0)
+    assert s.ai.members.step==1 && s.ai.members.rows.len()==7
+    assert field_bounds(s,"ai.apply",0).w==0.0 && field_bounds(s,"ai.retry",0).w==0.0
+    for n in [4u64,6u64,7u64,9u64] {
+        assert field_bounds(s,"ai.member",n).w==0.0 && field_bounds(s,"disabled",n).w>0.0
+        ai_action(mut s,"ai.member",n)
+    }
+    assert s.ai.members.items.len()==2 && field_bounds(s,"ai.member",5).w==0.0
+    click_control(mut s,"ai.member",2,0)
+    assert s.ai.members.issue=="few" && field_bounds(s,"ai.doneMembers",0).w==0.0
+    ai_action(mut s,"ai.apply",0)
+    assert std.json.encode(s.now.doc)==before && s.ai.phase=="review"
+    preview_key(mut s,53,0)
+    assert s.ai.enlarged && s.ai.members.step==0 && s.ai.offset==old_offset
+    assert std.json.encode(s.ai.steps)==prior && s.ai.chosen==7
+    let search=s.clone()
+    click_control(mut search,"ai.find",0,0)
+    preview_query(mut search,s.ai.context.rows[1].title)
+    assert search.ai.view.step==1
+    click_control(mut search,"ai.members",0,0)
+    click_control(mut search,"ai.member",11,0)
+    click_control(mut search,"ai.member",2,0)
+    assert search.ai.view.step==0 && search.ai.preview_find.matches.ids.len()==1
+    click_control(mut search,"ai.cancelMembers",0,0)
+    assert search.ai.view.step==1 && search.ai.preview_find.active
+    assert std.json.encode(search.ai.steps)==prior && search.ai.chosen==7
+    click_control(mut search,"ai.endFind",0,0)
+    Mac.begin();paint(mut s);Mac.end()
+
+    // A boundary outside the request may still protect two siblings.
+    let marked=s.clone()
+    marked.now.doc.sheets[0].root.annotations=[Mark{kind:"boundary",members:[s.ai.context.ids[1].clone(),s.ai.context.ids[2].clone()],label:""}]
+    let annotated=std.json.encode(marked.now.doc)
+    click_control(mut marked,"ai.members",0,0)
+    click_control(mut marked,"ai.member",2,0)
+    click_control(mut marked,"ai.member",11,0)
+    click_control(mut marked,"ai.doneMembers",0,0)
+    assert marked.ai.members.issue=="unsafe" && std.json.encode(marked.ai.steps)==prior
+    assert std.json.encode(marked.now.doc)==annotated && marked.past.len()==past
+    click_control(mut marked,"ai.cancelMembers",0,0)
+    assert marked.ai.members.step==0
+
+    let quick=s.clone()
+    quick.ai.organize_kind="group"
+    ai_review_plan(mut quick,[s.ai.steps[0].clone()])
+    Mac.begin();paint(mut quick);Mac.end()
+    click_control(mut quick,"ai.members",0,0)
+    for n in [4u64,6u64,7u64,9u64,11u64] {click_control(mut quick,"ai.member",n,0)}
+    assert quick.ai.members.issue=="catchAll" && field_bounds(quick,"ai.doneMembers",0).w==0.0
+    click_control(mut quick,"ai.member",3,0)
+    click_control(mut quick,"ai.doneMembers",0,0)
+    assert quick.ai.chosen==0 && quick.ai.steps[0].items.len()==6 && quick.ai.preview.items.len()==11
+    click_control(mut quick,"ai.pick",0,0)
+    assert quick.ai.preview.items.len()==12 && quick.ai.chosen==1
+    click_control(mut quick,"ai.members",0,0)
+    quick.now.doc.sheets[0].root.children[0].children[1].title="Changed"
+    let changed=std.json.encode(quick.now.doc)
+    click_control(mut quick,"ai.doneMembers",0,0)
+    assert quick.ai.phase=="error" && quick.ai.members.step==0 && std.json.encode(quick.now.doc)==changed
+
+    Mac.begin();paint(mut s);Mac.end()
+    let name=tr("过夜准备","Overnight")
+    Mac.inline_test(name)
+    click_control(mut s,"ai.renameGroup",0,0)
+    click_control(mut s,"ai.jumpEdit",0,0)
+    click_control(mut s,"ai.members",0,0)
+    click_control(mut s,"ai.member",2,0)
+    click_control(mut s,"ai.member",11,0)
+    assert s.ai.members.issue=="" && std.json.encode(s.now.doc)==before
+    assert_preview_group(s,name)
+    assert s.ai.steps[0].items[0]==2
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-members.png",s.w,s.h)
+    click_control(mut s,"ai.doneMembers",0,0)
+    assert s.ai.members.step==0 && s.ai.steps[0].items[0]==3 && s.ai.steps[0].items[1]==11
+    assert s.ai.chosen==7 && s.ai.view.step==1 && s.ai.steps[0].title==name
+    assert_preview_group(s,name)
+    click_control(mut s,"ai.compare",0,0)
+    let original=ai_preview_target(s.ai,s.ai.original)
+    assert s.ai.original.items[original].id==s.ai.context.ids[2]
+    click_control(mut s,"ai.changes",0,0)
+    assert_preview_group(s,name)
+    assert s.past.len()==past && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-members-preview.png",s.w,s.h)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.past.len()==past+1
+    let branch=s.now.doc.sheets[0].root.children[0]
+    assert branch.children[0].details.tags[0]=="Personal" && branch.children[1].title==name
+    assert branch.children[1].children[0].id==s.ai.context.ids[2]
+    assert branch.children[1].children[1].details.note=="Never shared"
+    assert branch.children[2].children.len()==2 && branch.children[3].children.len()==2
+    ai_roundtrip(s,"$output-ai-members.limbri")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==before
+}
+
+// A group at the end of a full context opens on its first member. A topic
+// released from it becomes available to a second suggestion on the same page.
+priv fn ai_many_members_smoke(mut s:App,output:str) needs { Mac } {
+    let root=node(tr("项目","Project"))
+    for i in 1..160u64 {root.children.push(node(tr("事项 $i","Item $i")))}
+    root.children[0].floating=.Some(FloatPos{x:80.0,y:120.0})
+    let .Some(context)=ai_branch_context(root) else {assert false;return}
+    s.ai=Assistant{organize:true,organize_kind:"group",whole:true,context:move context,
+        doc:s.now.doc.id.clone(),page:s.now.doc.sheets[0].id.clone(),target:root.id.clone(),
+        title:root.title.clone(),path:root.title.clone(),prompt:tr("分组","Group")}
+    s.now.selected=[root.id.clone()]
+    s.now.doc.sheets[0].root=move root
+    let before=std.json.encode(s.now.doc)
+    ai_review_plan(mut s,[ArrangeStep{kind:"group",items:[158,159,160],title:tr("已完成","Completed")},
+        ArrangeStep{kind:"group",items:[3,4],title:tr("待办","To do")}])
+    ai_action(mut s,"ai.allSteps",0)
+    ai_action(mut s,"ai.preview",0)
+    s.w=840.0;s.h=500.0;s.left=168.0;s.dark=false
+    ai_action(mut s,"ai.members",0)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.members.offset>0.0 && field_bounds(s,"ai.member",158).w>0.0
+    assert field_bounds(s,"ai.member",3).w==0.0
+    ai_action(mut s,"ai.member",159)
+    preview_key(mut s,36,0)
+    assert s.ai.members.step==0 && s.ai.steps[0].items.len()==2
+    ai_action(mut s,"ai.members",1)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.members.rows[0].blocked=="floating" && field_bounds(s,"ai.member",2).w==0.0
+    let offset=s.ai.offset
+    scroll(mut s,Input{x:24.0,y:220.0,dy:-8000.0})
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.offset==offset && s.ai.members.offset==s.ai.members.limit
+    assert field_bounds(s,"ai.member",158).w==0.0 && field_bounds(s,"ai.member",160).w==0.0
+    let hit=control_rect(s,"ai.member",159)
+    down(mut s,Input{kind:2,x:hit.x+16.0,y:hit.y+16.0})
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-members-narrow.png",s.w,s.h)
+    assert field_bounds(s,"ai.doneMembers",0).h==32.0
+    click_control(mut s,"ai.doneMembers",0,0)
+    assert s.ai.members.step==0 && s.ai.steps[1].items[2]==159 && s.ai.chosen==3
+    assert std.json.encode(s.now.doc)==before
+}
+
+priv fn assert_preview_group(s:App,name:str) {
+    let graph=s.ai.preview
+    let group=ai_preview_target(s.ai,graph)
+    assert group<graph.items.len() && graph.items[group].title==name
+    assert graph.items[index_of(graph,s.ai.context.ids[1])].parent!=group
+    assert graph.items[index_of(graph,s.ai.context.ids[2])].parent==group
+    assert graph.items[index_of(graph,s.ai.context.ids[10])].parent==group
+}

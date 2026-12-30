@@ -1,0 +1,338 @@
+namespace limbri
+
+fn simulated_plan(steps:Vec<ArrangeStep>) -> str {
+    let data=std.json.encode(ArrangeReply{steps:steps.clone()})
+    std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:move data}}]})
+}
+
+fn ai_organize_smoke(mut s:App,output:str) needs { Mac } {
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    s.motion.reduced=true
+    let scope=node(tr("露营装备","Camping gear"))
+    let lights=node(tr("照明","Lighting"))
+    lights.children=[node(tr("头灯","Headlamp"))]
+    lights.collapsed=true
+    let first=node(tr("餐具","Cutlery"))
+    first.children=[node(tr("筷子","Chopsticks"))]
+    let duplicate=node(first.title)
+    duplicate.children=[node(tr("勺子","Spoon"))]
+    let protected=node(first.title)
+    protected.details.note="Never shared"
+    scope.children=[node(tr("帐篷","Tent")),node(tr("睡袋","Sleeping bag")),lights.clone(),
+        node(tr("手电","Flashlight")),first.clone(),duplicate.clone(),protected.clone()]
+    scope.children[0].details.tags=["Personal"]
+    let other=node("Outside scope")
+    s.now.doc.sheets[0].root.children=[scope.clone(),other.clone()]
+    s.now.selected=[scope.id.clone()]
+    let before=std.json.encode(s.now.doc)
+    s.left=0.0;refresh(mut s,true)
+    action(mut s,"organizeBranch",0)
+    assert s.left>0.0 && s.ai.whole && s.ai.organize && !s.ai.sheet_scope
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize.png",s.w,s.h)
+    check_composer_layout(s)
+    // Local deduplication needs no configured model, never sends a request
+    // and skips the duplicate with a private note.
+    let large=s.clone()
+    ai_preview_large_smoke(mut large,output)
+    let offline=s.clone()
+    offline.prefs.endpoint="";offline.prefs.model=""
+    click_control(mut offline,"ai.duplicates",0,0)
+    assert offline.ai.local_merge && offline.ai.phase=="review" && offline.ai.token==0
+    assert !ai_can_retry(offline.ai) && offline.ai.steps.len()==1 && offline.ai.skipped.len()==1
+    assert offline.ai.skipped[0].reason=="note" && offline.ai.skipped[0].number==11
+    assert offline.ai.chosen==0 && std.json.encode(offline.now.doc)==before
+    Mac.begin();paint(mut offline)
+    assert Mac.render("$output-ai-organize-local.png",offline.w,offline.h)
+    assert field_bounds(offline,"ai.retry",0).w==0.0 && field_bounds(offline,"ai.send",0).w==0.0
+    click_control(mut offline,"ai.skipped",0,0)
+    assert offline.ai.show_skipped
+    for line in offline.ai.layout.rows {assert !line.text.contains("Never shared")}
+    click_control(mut offline,"ai.pick",0,0)
+    click_control(mut offline,"ai.apply",0,0)
+    assert offline.ai.phase=="done" && offline.now.doc.sheets[0].root.children[0].children.len()==6
+    assert offline.now.doc.sheets[0].root.children[0].children[5].details.note=="Never shared"
+    history(mut offline,false)
+    assert std.json.encode(offline.now.doc)==before
+    Mac.begin();paint(mut s);Mac.end()
+    choose_ai_mode(mut s,2)
+    assert s.ai.discuss && !s.ai.organize
+    choose_ai_mode(mut s,4)
+    assert s.ai.organize && !s.ai.discuss && s.ai.whole
+    click_control(mut s,"ai.quick",1,0)
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.organize_kind=="group" && !ai_request_body(s.ai).contains("merge")
+    let restricted=s.clone()
+    ai_review_plan(mut restricted,[ArrangeStep{kind:"move",items:[6],target:4}])
+    assert restricted.ai.steps.is_empty() && restricted.ai.skipped[0].reason=="mode"
+    let all=ArrangeStep{kind:"group",items:[2,3,4,6,7,9,11],title:"Everything"}
+    ai_review_plan(mut restricted,[all.clone()])
+    assert restricted.ai.steps.is_empty() && restricted.ai.skipped[0].reason=="catchAll"
+    restricted.ai.organize_kind=""
+    ai_review_plan(mut restricted,[move all])
+    assert restricted.ai.steps.len()==1 && std.json.encode(restricted.now.doc)==before
+    click_control(mut s,"ai.edit",0,0)
+    assert Mac.composer_test(tr("整理装备清单","Organize this list"))
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.send",0,0)
+    assert s.ai.phase=="pending" && s.ai.target==scope.id && s.ai.context.folded==1 && s.ai.context.rows.len()==11
+    assert s.ai.organize_kind=="" && ai_request_body(s.ai).contains("merge")
+    let _=event(mut s,Input{kind:27,key:s.ai.token+1,count:1})
+    assert !s.ai.receiving
+    let _=event(mut s,Input{kind:27,key:s.ai.token,count:1})
+    assert s.ai.receiving && s.ai.phase=="pending" && s.ai.partial=="" && s.ai.steps.is_empty()
+    let sent=take_text(Mac.response())
+    assert sent.contains(lights.children[0].title) && !sent.contains(scope.id) && !sent.contains("Outside scope")
+    assert !sent.contains("Never shared") && !sent.contains("Personal")
+    let group=ArrangeStep{kind:"group",items:[2,3],title:tr("住宿","Shelter")}
+    let shift=ArrangeStep{kind:"move",items:[6],target:4}
+    let merge=ArrangeStep{kind:"merge",items:[9],target:7}
+    // Moving the flashlight out first would appear to allow a same-named
+    // group. That group cannot be offered as an independent checkbox.
+    let dependent=s.clone()
+    receive_ai(mut dependent,dependent.ai.token,0,simulated_plan([shift.clone(),
+        ArrangeStep{kind:"group",items:[2,3],title:scope.children[3].title.clone()}]))
+    assert dependent.ai.steps.len()==1 && dependent.ai.steps[0].kind=="move" && dependent.ai.skipped.len()==1
+    let reply=simulated_plan([group.clone(),move shift,move merge,
+        ArrangeStep{kind:"merge",items:[11],target:7},ArrangeStep{kind:"move",items:[2],target:4},
+        ArrangeStep{kind:"drop",items:[99]}])
+    let empty=s.clone()
+    receive_ai(mut empty,empty.ai.token,0,simulated_plan([]))
+    Mac.begin();paint(mut empty);Mac.end()
+    assert empty.ai.phase=="review" && field_bounds(empty,"ai.apply",0).w==0.0
+    let changed=s.clone()
+    changed.now.doc.sheets[0].root.children[0].children[1].title="Renamed"
+    receive_ai(mut changed,changed.ai.token,0,reply)
+    assert changed.ai.phase=="error" && !changed.ai.retryable
+    receive_ai(mut s,s.ai.token,0,reply)
+    assert s.ai.phase=="review" && !s.ai.receiving && s.ai.chosen==0 && s.ai.steps.len()==3 && s.ai.skipped.len()==3
+    assert s.ai.skipped[0].reason=="note" && s.ai.skipped[1].reason=="conflict" && s.ai.skipped[2].reason=="invalid"
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-review.png",s.w,s.h)
+    assert field_bounds(s,"ai.apply",0).w==0.0 && s.ai.preview.items.len()==11
+    click_control(mut s,"ai.skipped",0,0)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-reasons.png",s.w,s.h)
+    click_control(mut s,"ai.skipped",0,0)
+    click_control(mut s,"ai.allSteps",0,0)
+    assert s.ai.chosen==7 && s.ai.affected.contains(first.id) && s.ai.affected.contains(scope.children[3].id)
+    click_control(mut s,"ai.allSteps",0,0)
+    assert s.ai.chosen==0 && s.ai.affected.is_empty() && s.ai.preview.items.len()==11
+    click_control(mut s,"ai.pick",0,0)
+    assert s.ai.preview.items.len()==12
+    click_control(mut s,"ai.preview",0,0)
+    assert s.ai.enlarged
+    click_control(mut s,"ai.pick",1,0)
+    click_control(mut s,"ai.pick",2,0)
+    assert s.ai.chosen==7 && s.ai.preview.items.len()==11 && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-preview.png",s.w,s.h)
+    let dragging=s.clone()
+    ai_drag_smoke(mut dragging,output)
+    Mac.begin();paint(mut s);Mac.end()
+    let members=s.clone()
+    ai_members_smoke(mut members,output)
+    let renamed=s.clone()
+    ai_rename_smoke(mut renamed,output)
+    let searching=s.clone()
+    ai_find_plan_smoke(mut searching,group.title)
+    // Follow each edit through both layouts, including regenerated group IDs.
+    let follow=s.clone()
+    click_control(mut follow,"ai.nextEdit",0,0)
+    assert follow.ai.view.step==1
+    assert_preview_center(follow,group.title)
+    click_control(mut follow,"ai.compare",0,0)
+    assert_preview_center(follow,scope.children[0].title)
+    click_control(mut follow,"ai.changes",0,0)
+    click_control(mut follow,"ai.pick",1,0)
+    assert_preview_center(follow,group.title)
+    click_control(mut follow,"ai.nextEdit",0,0)
+    assert follow.ai.view.step==3 && follow.ai.chosen==5
+    assert follow.ai.preview.items[ai_preview_target(follow.ai,follow.ai.preview)].id==first.id
+    click_control(mut follow,"ai.compare",0,0)
+    assert follow.ai.original.items[ai_preview_target(follow.ai,follow.ai.original)].id==duplicate.id
+    click_control(mut follow,"ai.prevEdit",0,0)
+    assert follow.ai.view.step==1 && follow.ai.compare_original
+    click_control(mut follow,"ai.pick",0,0)
+    assert !follow.ai.compare_original && follow.ai.view.step==0 && follow.ai.view.cam.fitted
+    click_control(mut follow,"ai.pick",1,0)
+    click_control(mut follow,"ai.jumpEdit",1,0)
+    assert_preview_center(follow,scope.children[3].title)
+    click_control(mut follow,"ai.allSteps",0,0)
+    click_control(mut follow,"ai.allSteps",0,0)
+    assert follow.ai.view.step==0 && follow.ai.chosen==0 && field_bounds(follow,"ai.nextEdit",0).w==0.0
+    assert std.json.encode(follow.now.doc)==before
+    click_control(mut s,"ai.compare",0,0)
+    assert s.ai.compare_original && s.ai.chosen==7 && field_bounds(s,"ai.apply",0).w==0.0
+    let narrow=s.clone()
+    narrow.w=840.0;narrow.h=500.0;narrow.left=168.0;narrow.dark=false
+    Mac.begin();paint(mut narrow)
+    assert Mac.render("$output-ai-organize-narrow.png",narrow.w,narrow.h)
+    click_control(mut narrow,"ai.compare",1,0)
+    assert !narrow.ai.compare_original && narrow.ai.chosen==7
+    click_control(mut narrow,"ai.compare",0,0)
+    let _=event(mut narrow,Input{kind:6,key:53})
+    assert !narrow.ai.enlarged && narrow.ai.chosen==7 && std.json.encode(narrow.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-original.png",s.w,s.h)
+    click_control(mut s,"ai.changes",0,0)
+    assert !s.ai.compare_original && std.json.encode(s.now.doc)==before
+    click_control(mut s,"ai.compare",0,0)
+    click_control(mut s,"ai.compare",1,0)
+    assert !s.ai.compare_original && s.ai.chosen==7
+    let blocked=s.clone()
+    blocked.now.doc.sheets[0].root.children[0].children[5].details.note="Edited while reviewing"
+    let edited=std.json.encode(blocked.now.doc)
+    ai_action(mut blocked,"ai.apply",0)
+    assert blocked.ai.phase=="error" && std.json.encode(blocked.now.doc)==edited
+    click_control(mut s,"ai.pick",0,0)
+    assert s.ai.chosen==6 && s.ai.preview.items.len()==10
+    click_control(mut s,"ai.pick",0,0)
+    s.now.selected=[duplicate.id.clone()]
+    s.now.doc.sheets[0].root.children[1].details.note="Unrelated note"
+    let saved=std.json.encode(s.now.doc)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && !s.ai.enlarged && selected(s)==first.id
+    let result=s.now.doc.sheets[0].root.children[0].clone()
+    assert result.children[0].title==group.title && result.children[0].children[0].details.tags[0]=="Personal"
+    assert result.children[1].id==lights.id && result.children[1].children[1].id==scope.children[3].id
+    assert result.children[2].children.len()==2 && result.children[2].children[1].id==duplicate.children[0].id
+    assert result.children[3].details.note=="Never shared" && s.now.doc.sheets[0].root.children[1].details.note=="Unrelated note"
+    ai_roundtrip(s,"$output-ai-organize.limbri")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==saved && selected(s)==duplicate.id
+    reset_ai(mut s,true)
+}
+
+priv fn ai_rename_smoke(mut s:App,output:str) needs { Mac } {
+    let doc=std.json.encode(s.now.doc)
+    let past=s.past.len()
+    let original=s.ai.steps[0].title.clone()
+    let name=tr("夜间休息","Overnight gear")
+    assert field_bounds(s,"ai.renameGroup",1).w==0.0 && field_bounds(s,"ai.renameGroup",2).w==0.0
+    let pencil=control_rect(s,"ai.renameGroup",0)
+    assert pencil.x+pencil.w<=control_rect(s,"ai.jumpEdit",0).x
+    assert control_rect(s,"ai.pick",0).x+control_rect(s,"ai.pick",0).w<=pencil.x
+    // Esc, then a duplicate followed by Esc. Neither can mutate the draft.
+    click_control(mut s,"ai.renameGroup",0,0)
+    Mac.inline_test(s.ai.context.rows[1].title)
+    click_control(mut s,"ai.renameGroup",0,0)
+    assert s.ai.chosen==7 && s.ai.steps[0].title==original
+    click_control(mut s,"ai.pick",0,0)
+    Mac.inline_test("  $name  ")
+    click_control(mut s,"ai.renameGroup",0,0)
+    assert s.ai.chosen==6 && s.ai.steps[0].title==name && s.ai.preview.items.len()==10
+    click_control(mut s,"ai.pick",0,0)
+    click_control(mut s,"ai.jumpEdit",0,0)
+    assert_preview_center(s,name)
+    click_control(mut s,"ai.find",0,0)
+    preview_query(mut s,name)
+    assert s.ai.preview_find.matches.ids.len()==1
+    let final_name=tr("夜间休息与保暖","Overnight gear and warmth")
+    Mac.inline_test(final_name)
+    click_control(mut s,"ai.renameGroup",0,0)
+    assert s.ai.preview_find.query==name && s.ai.preview_find.matches.ids.len()==1
+    assert_preview_center(s,final_name)
+    preview_query(mut s,final_name)
+    click_control(mut s,"ai.compare",0,0)
+    assert s.ai.preview_find.matches.ids.is_empty()
+    Mac.inline_test(name)
+    click_control(mut s,"ai.renameGroup",0,0)
+    assert s.ai.compare_original && s.ai.chosen==7 && field_bounds(s,"ai.apply",0).w==0.0
+    click_control(mut s,"ai.changes",0,0)
+    assert s.ai.preview_find.query==final_name && s.ai.preview_find.matches.ids.is_empty()
+    preview_query(mut s,name)
+    assert_preview_center(s,name)
+    preview_key(mut s,53,0)
+    assert s.ai.enlarged && !s.ai.preview_find.active && s.ai.chosen==7
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-rename.png",s.w,s.h)
+    let narrow=s.clone()
+    narrow.w=840.0;narrow.h=500.0;narrow.left=168.0;narrow.dark=false
+    Mac.begin();paint(mut narrow);Mac.end()
+    Mac.inline_test(final_name)
+    let icon=control_rect(narrow,"ai.renameGroup",0)
+    // Avoid inheriting the full-size smoke window dimensions from Mac.point.
+    for k in [2u64,4u64] {
+        let _=event(mut narrow,Input{kind:k,x:icon.x+16.0,y:icon.y+icon.h/2.0,w:narrow.w,h:narrow.h})
+        Mac.begin();paint(mut narrow);Mac.end()
+    }
+    assert narrow.ai.steps[0].title==final_name && narrow.ai.chosen==7
+    for key in ["ai.renameGroup","ai.jumpEdit"] {
+        let hit=control_rect(narrow,key,0)
+        assert hit.h==32.0 && hit.w==32.0
+        assert hit_test(narrow,hit.x+16.0,hit.y+31.0) is .Some(h) && h.key==key
+    }
+    Mac.begin();paint(mut narrow)
+    assert Mac.render("$output-ai-organize-rename-narrow.png",narrow.w,narrow.h)
+    assert s.past.len()==past && std.json.encode(s.now.doc)==doc
+    let stale=s.clone()
+    stale.now.doc.sheets[0].root.children[0].children[0].title="Changed"
+    let changed=std.json.encode(stale.now.doc)
+    click_control(mut stale,"ai.renameGroup",0,0)
+    assert stale.ai.phase=="error" && std.json.encode(stale.now.doc)==changed
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.past.len()==past+1 && field_bounds(s,"ai.renameGroup",0).w==0.0
+    let result=s.now.doc.sheets[0].root.children[0]
+    assert result.children[0].title==name && result.children[0].children[0].details.tags[0]=="Personal"
+    assert result.children[1].children.len()==2 && result.children[2].children.len()==2
+    ai_roundtrip(s,"$output-ai-renamed.limbri")
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==doc
+}
+
+priv fn assert_preview_center(s:App,title:str) {
+    let graph=if s.ai.compare_original {s.ai.original}else{s.ai.preview}
+    let view=ai_preview_area(s)
+    let item=graph.items[ai_preview_target(s.ai,graph)]
+    let p=s.ai.view.cam.project(item.rect)
+    assert item.title==title && norm(p.x+p.w/2.0-view.x-view.w/2.0)<0.01
+    assert norm(p.y+p.h/2.0-view.y-view.h/2.0)<0.01
+}
+
+// An offline plan with more changes than fit in a short sidebar.
+priv fn ai_preview_large_smoke(mut s:App,output:str) needs { Mac } {
+    let scope=node(tr("露营计划","Camping plan"))
+    for i in 1..11u64 {
+        let day=node(tr("第 $i 天","Day $i"))
+        let meal=node(tr("晚餐","Dinner"))
+        let other=node(meal.title)
+        meal.children=[node(tr("食材","Groceries"))]
+        other.children=[node(tr("炊具","Cookware"))]
+        day.children=[node(tr("徒步路线","Trail")),node(tr("营地","Campsite")),move meal,move other,
+            node(tr("天气","Weather")),node(tr("补给点","Supplies")),node(tr("返程","Return trip"))]
+        scope.children.push(move day)
+    }
+    s.now.selected=[scope.id.clone()]
+    s.now.doc.sheets[0].root.children=[move scope]
+    refresh(mut s,true)
+    let doc=std.json.encode(s.now.doc)
+    let camera=s.cam
+    let previous=selected(s)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.duplicates",0,0)
+    assert s.ai.steps.len()==10 && s.ai.original.items.len()==101
+    click_control(mut s,"ai.allSteps",0,0)
+    click_control(mut s,"ai.jumpEdit",0,0)
+    assert s.ai.enlarged && s.ai.view.cam.z==1.0
+    click_control(mut s,"ai.fit",0,0)
+    assert s.ai.view.cam.z<0.5 && s.ai.view.cam.fitted
+    let _=event(mut s,Input{kind:6,key:123,w:s.w,h:s.h})
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-organize-navigate.png",s.w,s.h)
+    assert s.ai.view.step==10 && s.ai.offset>0.0 && field_bounds(s,"ai.jumpEdit",9).w>0.0
+    assert_preview_center(s,tr("晚餐","Dinner"))
+    ai_find_large_smoke(mut s,output)
+    let _=event(mut s,Input{kind:6,key:124,w:s.w,h:s.h})
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.view.step==1 && field_bounds(s,"ai.jumpEdit",0).w>0.0
+    click_control(mut s,"ai.fit",0,0)
+    let _=event(mut s,Input{kind:6,key:29,mods:1,w:s.w,h:s.h})
+    assert s.ai.view.cam.z==1.0
+    let _=event(mut s,Input{kind:6,key:29,mods:3,w:s.w,h:s.h})
+    assert s.ai.view.cam.fitted && s.ai.view.cam.z<0.5
+    let _=event(mut s,Input{kind:6,key:53,w:s.w,h:s.h})
+    assert !s.ai.enlarged && selected(s)==previous && std.json.encode(s.now.doc)==doc
+    assert s.cam.x==camera.x && s.cam.y==camera.y && s.cam.z==camera.z
+}
