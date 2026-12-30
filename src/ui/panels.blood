@@ -1,6 +1,7 @@
 namespace limbri
 
 // Sidebar widths exclude the gutters. Only the editor uses this frame.
+fn assistant_width() -> f64 {280.0}
 fn inspector_width() -> f64 {268.0}
 fn gutter() -> f64 {8.0}
 fn corners() -> f64 {12.0}
@@ -8,6 +9,24 @@ fn toolbar_center() -> f64 {gutter()+8.0+20.0}
 fn inspector_rect(s:App) -> Rect {
     let g=gutter()
     Rect{x:s.w-s.right-g,y:g,w:s.right,h:s.h-2.0*g}
+}
+// The hit area occupies only the inspector's existing right margin.
+fn inspector_track(s:App) -> Rect {
+    let r=inspector_rect(s)
+    Rect{x:r.x+r.w-12.0,y:r.y+56.0,w:12.0,h:r.h-64.0}
+}
+fn inspector_thumb(s:App) -> Rect {
+    let r=inspector_track(s)
+    if s.inspector_limit<=0.0 {return r}
+    let h=high(32.0,r.h*r.h/(r.h+s.inspector_limit))
+    Rect{x:r.x,y:r.y+(r.h-h)*s.inspector_scroll/s.inspector_limit,w:r.w,h}
+}
+fn move_inspector_thumb(mut s:App,y:f64) {
+    let track=inspector_track(s)
+    let travel=track.h-inspector_thumb(s).h
+    if travel<=0.0 {return}
+    let top=y-s.start_y-track.y
+    s.inspector_scroll=high(0.0,low(1.0,top/travel))*s.inspector_limit
 }
 fn content_width(width:f64,with_inspector:bool) -> f64 {
     width-gutter()*(if with_inspector {3.0}else{2.0})
@@ -22,15 +41,51 @@ fn constrain_panels(mut s:App) {
     if s.left>0.0 {s.left=high(168.0,available-s.right)}
     if s.right>0.0 {s.right=low(s.right,available-s.left)}
 }
+// Only an automatically folded sidebar may come back as the window grows.
+// Keep the user's last widths separate from the transient on-screen widths.
+fn balance_panels(mut s:App) {
+    let budget=content_width(s.w,true)-560.0
+    if s.folded_side=="left" && (s.right==0.0 || s.motion.left_width+s.right<=budget) {
+        s.left=s.motion.left_width;s.folded_side=""
+    }else if s.folded_side=="right" && (s.left==0.0 || s.motion.right_width+s.left<=budget) {
+        s.right=s.motion.right_width;s.folded_side=""
+    }
+    if s.left>0.0 && s.right>0.0 && s.left+s.right>budget {
+        if s.prefer_left {
+            s.motion.right_width=s.right;s.right=0.0;s.folded_side="right"
+        }else{
+            s.motion.left_width=s.left;s.left=0.0;s.folded_side="left"
+        }
+    }
+    constrain_panels(mut s)
+}
+fn toggle_panel(mut s:App,left:bool) {
+    let old=canvas_rect(s)
+    let l=s.left;let r=s.right
+    if left {
+        if l>0.0 {s.motion.left_width=l;s.left=0.0}
+        else {s.left=if s.motion.left_width>0.0 {s.motion.left_width}else{assistant_width()};s.folded_side=""}
+    }else{
+        if r>0.0 {s.motion.right_width=r;s.right=0.0}
+        else {s.right=if s.motion.right_width>0.0 {s.motion.right_width}else{inspector_width()};s.folded_side=""}
+    }
+    s.prefer_left=left
+    balance_panels(mut s)
+    if s.left!=l {s.motion.left=s.motion.now;s.motion.left_open=s.left>0.0}
+    if s.right!=r {s.motion.right=s.motion.now;s.motion.right_open=s.right>0.0}
+    update_viewport(mut s,old)
+}
 fn canvas_rect(s:App) -> Rect {
     if s.focus {return Rect{x:0.0,y:0.0,w:s.w,h:s.h}}
     let g=gutter()
     Rect{x:s.left+g,y:g,w:content_width(s.w,s.right>0.0)-s.left-s.right,h:s.h-2.0*g}
 }
 // Leave the floating controls clear when fitting or revealing a node.
+fn between_toolbars(rect:Rect) -> Rect {
+    Rect{x:rect.x,y:rect.y+64.0,w:rect.w,h:rect.h-128.0}
+}
 fn area(s:App) -> Rect {
-    let r=canvas_rect(s)
-    if !s.focus {r.y+=64.0;r.h-=128.0}
+    let r=if s.focus {canvas_rect(s)}else{between_toolbars(canvas_rect(s))}
     if s.find.active {r.y+=64.0;r.h-=64.0}
     r
 }
@@ -51,6 +106,39 @@ fn shift_camera(mut s:App,old:Rect) {
     s.cam.x+=dx;s.cam.y+=dy
     if s.find.active {s.find.cam.x+=dx;s.find.cam.y+=dy}
 }
+// Fit is a view choice. An explicit zoom (including 100%) or a pan
+// takes precedence over fitting the whole sheet when the viewport changes.
+fn matches_fit(s:App,viewport:Rect) -> bool {
+    if !s.cam.fitted {return false}
+    let prev=center(s.map.bounds,viewport,true)
+    norm(prev.x-s.cam.x)<0.01 && norm(prev.y-s.cam.y)<0.01 && norm(prev.z-s.cam.z)<0.000001
+}
+fn update_viewport(mut s:App,old:Rect) {
+    if s.cam.fitted && !s.home && !s.focus && !s.find.active && s.editing=="" && !s.map.items.is_empty() {
+        if matches_fit(s,between_toolbars(old)) {
+            s.cam=center(s.map.bounds,area(s),true)
+            return
+        }
+        s.cam.fitted=false
+    }
+    shift_camera(mut s,old)
+    protect_selection(mut s,old)
+}
+// Keep a visible topic inside the new viewport with the smallest possible
+// translation. Never pull a deliberately panned-away selection back into view.
+fn protect_selection(mut s:App,old:Rect) {
+    if s.home || s.focus || s.now.selected.is_empty() {return}
+    let i=index_of(s.map,s.now.selected[0])
+    if i>=s.map.items.len() {return}
+    let view=canvas_rect(s)
+    let a=area(s).grow(-16.0)
+    let r=s.cam.project(s.map.items[i].rect)
+    let x=r.x+r.w/2.0;let y=r.y+r.h/2.0
+    if norm(x-view.x-view.w/2.0)>old.w/2.0 || norm(y-view.y-view.h/2.0)>old.h/2.0 {return}
+    let dx=low(r.w,a.w)/2.0;let dy=low(r.h,a.h)/2.0
+    s.cam.x+=high(a.x+dx,low(x,a.x+a.w-dx))-x
+    s.cam.y+=high(a.y+dy,low(y,a.y+a.h-dy))-y
+}
 fn resize_panel(mut s:App,left:bool,width:f64) {
     let old=canvas_rect(s)
     if left {
@@ -60,8 +148,10 @@ fn resize_panel(mut s:App,left:bool,width:f64) {
         let limit=low(360.0,panel_budget(s.w,true)-s.left)
         s.right=if width<100.0 {0.0}else{high(216.0,low(width,limit))}
     }
+    s.prefer_left=left
     constrain_panels(mut s)
     shift_camera(mut s,old)
+    protect_selection(mut s,old)
 }
 fn panel(r:Rect,color:u32,dark:bool) needs { Mac } {
     Mac.plate(r.x,r.y,r.w,r.h,corners(),color,12.0,if dark {0.24}else{0.06})
@@ -72,7 +162,6 @@ fn panel(r:Rect,color:u32,dark:bool) needs { Mac } {
 fn tray(mut s:App,r:Rect) needs { Mac } {
     let p=colors(s.dark)
     let radius=r.h/2.0
-    Mac.plate(r.x,r.y,r.w,r.h,radius,p.card,16.0,if s.dark {0.38}else{0.14})
-    Mac.box(r.x,r.y,r.w,r.h,radius,blend(p.card,p.fg,if s.dark {14}else{8}),0.5)
+    Mac.plate(r.x,r.y,r.w,r.h,radius,p.card,12.0,if s.dark {0.26}else{0.09})
     s.hits.push(Hit{key:"tray",rect:r,radius})
 }

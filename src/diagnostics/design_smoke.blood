@@ -1,6 +1,12 @@
 namespace limbri
 
 fn design_smoke(mut s:App,output:str) needs { Mac } {
+    let responsive=s.clone()
+    responsive_smoke(mut responsive,output)
+    let popup=s.clone()
+    outline_smoke(mut popup,output)
+    let viewer=s.clone()
+    view_controls_smoke(mut viewer,output)
     let review=s.clone()
     compact_ui_smoke(mut review,output)
     // Real AppKit timer, no wall clock assumptions for intermediate frames.
@@ -17,12 +23,20 @@ fn design_smoke(mut s:App,output:str) needs { Mac } {
     assert pane_alpha(s.motion,true)==0.5
     for h in s.hits {assert h.key!="jump" && h.key!="resizeLeft"}
     click_control(mut s,"left",0,0)
-    assert s.left==216.0 && pane_alpha(s.motion,true)==0.0
+    assert s.left==280.0 && pane_alpha(s.motion,true)==0.0
     s.motion.now=1130
     Mac.begin();paint(mut s);Mac.end()
     assert pane_alpha(s.motion,true)==0.5
+    for h in s.hits {assert h.key!="jump" && h.key!="ai"}
+    let left_button=control_rect(s,"ai.connect",0)
+    assert left_button.x+left_button.w<=s.left
+    click_control(mut s,"outline",0,0)
+    assert s.outline_open && s.left==280.0
     let row=control_rect(s,"jump",1)
+    assert row.x>s.left
     assert hit_test(s,row.x+16.0,row.y+16.0) is .Some(h) && h.key=="jump"
+    click_control(mut s,"closeOutline",0,0)
+    assert !s.outline_open
     s.motion.now=1200
     assert frame_delay(s.motion)==0
     click_control(mut s,"fold",1,0)
@@ -61,9 +75,10 @@ fn design_smoke(mut s:App,output:str) needs { Mac } {
     assert drop_at(s,child.x+8.0,child.y+12.0) is .None
     assert drop_at(s,mx,dest.y+2.0) is .None
     assert drop_at(s,mx,dest.y+dest.h-2.0) is .Some(after) && after.slot==2
-    let save=control_rect(s,"save",0)
-    assert drop_at(s,save.x+8.0,save.y+8.0) is .None
+    let menu=control_rect(s,"fileActions",0)
+    assert drop_at(s,menu.x+8.0,menu.y+8.0) is .None
     point(mut s,3,mx,my,0)
+    assert field_bounds(s,"topicNote",0).w==0.0
     assert drop_at(s,mx,my) is .Some(inside) && inside.slot==0
     Mac.begin();paint(mut s)
     assert Mac.render("$output-drag.png",s.w,s.h)
@@ -113,7 +128,7 @@ fn compact_ui_smoke(mut s:App,output:str) needs { Mac } {
     click_control(mut s,"recent",3,0)
     assert !s.home && s.path==file && s.map.items.len()==13
 
-    s.left=184.0;s.right=216.0;s.ai=false;s.dark=false
+    s.left=184.0;s.right=216.0;s.dark=false
     s.motion=Motion{reduced:true}
     refresh(mut s,true)
     let cam=s.cam
@@ -124,17 +139,18 @@ fn compact_ui_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"left",0,0)
     assert s.left==184.0 && s.cam.x==cam.x && s.cam.y==cam.y
-    s.left=168.0;s.ai=true
+    s.left=168.0
     scroll(mut s,Input{x:48.0,y:200.0,dy: -100.0})
     assert s.outline_scroll==0.0
-    s.ai=false;s.path="/tmp/项目-2026-12-30-v1.limbri"
+    s.path="/tmp/项目-2026-12-30-v1.limbri"
     s.now.doc.sheets[0].canvas.background="#181620"
     s.now.doc.sheets[0].root.style.line_color="#BB0099"
-    s.now.doc.sheets[0].root.children[0].children[0].title="周二记录 · Design review 03"
+    s.now.doc.sheets[0].root.children[0].children[0].title="周二记录 · Design review 03 · Next steps"
     refresh(mut s,true)
     let c=s.now.doc.sheets[0].canvas
     assert filename_ink(c,false)==0xffffff && filename_ink(c,true)==0xffffff
     assert outline_color(s.map,map_ink(c,false),s.map.items[1],false)==0xbb0099
+    keyboard(mut s,18,1)
     Mac.begin();paint(mut s);check_trays(s)
     assert Mac.render("$output-contrast.png",s.w,s.h)
     let row=control_rect(s,"jump",2)
@@ -143,4 +159,252 @@ fn compact_ui_smoke(mut s:App,output:str) needs { Mac } {
         start_hover(mut s,h)
         assert s.hint==s.map.items[2].title
     }else{assert false}
+}
+
+fn outline_smoke(mut s:App,output:str) needs { Mac } {
+    s.motion.reduced=true
+    s.left=216.0;s.right=268.0
+    constrain_panels(mut s);refresh(mut s,true)
+    let cam=s.cam
+    let left=s.left
+    s.minimap=true
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"outline",0,0)
+    let r=outline_rect(s)
+    assert !mini_visible(s) && s.outline_open && s.left==left
+    assert s.cam.x==cam.x && s.cam.y==cam.y && s.cam.z==cam.z
+    assert r.x>left && r.x+r.w<inspector_rect(s).x
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-outline-ai.png",s.w,s.h)
+    let topic=s.cam.project(s.map.items[1].rect)
+    s.cam.x+=r.x+24.0-topic.x;s.cam.y+=r.y+64.0-topic.y
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"jump",1,0)
+    assert selected(s)==s.map.items[1].id && s.cam.z==cam.z && s.outline_open
+    assert !r.crosses(s.cam.project(s.map.items[1].rect))
+    click_control(mut s,"jump",2,1)
+    assert s.now.selected.len()==2
+    let moved=s.cam
+    scroll(mut s,Input{x:r.x+16.0,y:r.y+80.0,dy: -500.0})
+    assert s.outline_scroll==outline_limit(s) && s.outline_scroll>0.0
+    assert s.cam.x==moved.x && s.cam.y==moved.y
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"jump",12,0)
+    assert selected(s)==s.map.items[12].id
+    let _=event(mut s,Input{kind:6,key:53,w:s.w,h:s.h})
+    assert !s.outline_open && mini_visible(s) && selected(s)==s.map.items[12].id
+    keyboard(mut s,23,1)
+    assert s.left==0.0
+    keyboard(mut s,18,1)
+    assert s.outline_open && s.left==0.0
+    select_item(mut s,0,Selection{reveal:true})
+    assert s.outline_scroll==0.0
+    s.dark=true
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-outline-dark.png",s.w,s.h)
+    let _=event(mut s,Input{kind:2,x:canvas_rect(s).x+16.0,y:180.0,w:s.w,h:s.h})
+    assert !s.outline_open && s.drag=="" && selected(s)==s.map.items[0].id
+    assert !dirty(s) && s.past.is_empty()
+}
+
+fn view_controls_smoke(mut s:App,output:str) needs { Mac } {
+    let n=node("中心主题")
+    for i in 1..5u64 {n.children.push(node("分支主题 $i"))}
+    n.collapsed=true
+    let totals=TitleCounts{}
+    tally_topics(n,mut totals)
+    assert count_sheet_nodes(n)==5 && totals.words==24 && totals.characters==28
+    let more=TitleCounts{}
+    Mac.tally("Hello 23 🧑‍💻",mut more)
+    assert more.words==2 && more.characters==10
+    let before=std.json.encode(s.now.doc)
+    let count=s.past.len()
+    let original=selected(s)
+    let metric=topic_number(Style{},s.map.items[2],1,false)
+    assert metric=="13.5" && topic_number(Style{},s.map.items[0],1,false)=="19"
+    assert topic_number(Style{width:130},s.map.items[0],1,true)=="130"
+    assert topic_number(Style{size:9999},s.map.items[0],2,false)==""
+    s.right=268.0;s.left=216.0
+    for width in [1200.0f64,1024.0f64,840.0f64] {
+        s.w=width;s.h=if width>840.0 {640.0}else{500.0}
+        constrain_panels(mut s);refresh(mut s,true)
+        Mac.begin();paint(mut s);check_trays(s);Mac.end()
+        assert s.stats.topics==13 && !s.stats.ready
+        for k in ["stats","zoomMenu","outline","focus","present"] {
+            let r=control_rect(s,k,0)
+            assert hit_test(s,r.x+r.w/2.0,r.y+16.0) is .Some(h) && h.key==k
+        }
+    }
+    keyboard(mut s,18,1)
+    s.dark=false
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-outline.png",s.w,s.h)
+    assert outline_rect(s).x>canvas_rect(s).x && outline_rect(s).y>80.0
+    assert !outline_rect(s).crosses(s.cam.project(s.map.items[0].rect))
+    keyboard(mut s,18,1)
+    assert !s.outline_open
+    Mac.begin();paint(mut s);Mac.end()
+    let mini=s.minimap
+    s.minimap=true
+    let .Some(stats)=inspector_hit(s,"stats",0) else {assert false;return}
+    start_hover(mut s,stats)
+    s.motion.now=s.motion.tip_due
+    assert stats_visible(s) && !mini_visible(s)
+    clear_hover(mut s)
+    assert !stats_visible(s) && mini_visible(s)
+    s.minimap=mini
+    click_control(mut s,"stats",0,0)
+    assert s.stats.open && s.stats.ready && s.stats.totals.words>0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-stats.png",s.w,s.h)
+    let _=event(mut s,Input{kind:6,key:53,w:s.w,h:s.h})
+    assert !s.stats.open
+    Mac.begin();paint(mut s);Mac.end()
+    let camera=s.cam
+    click_control(mut s,"focus",0,0)
+    assert s.focus
+    keyboard(mut s,53,0)
+    assert !s.focus && s.cam.x==camera.x && s.cam.z==camera.z
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"present",0,0)
+    assert s.show.topics.len()==5 && s.show.page==0
+    for h in s.hits {assert h.key!="node" && h.key!="sheet" && h.key!="fold"}
+    click_control(mut s,"showNext",0,0)
+    assert s.show.page==1 && s.map.items.len()==3
+    let _=event(mut s,Input{kind:6,key:51,w:s.w,h:s.h})
+    let _=event(mut s,Input{kind:6,key:7,mods:1,w:s.w,h:s.h})
+    assert s.show.page==1
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-present.png",s.w,s.h)
+    let _=event(mut s,Input{kind:6,key:123,w:s.w,h:s.h})
+    assert s.show.page==0 && s.map.items.len()==13
+    let _=event(mut s,Input{kind:14,key:49,w:s.w,h:s.h})
+    assert s.show.page==1
+    let _=event(mut s,Input{kind:6,key:53,w:s.w,h:s.h})
+    assert s.show.topics.is_empty() && s.map.items.len()==13
+    keyboard(mut s,35,3)
+    assert s.show.topics.len()==5
+    for i in 0..5u64 {
+        assert s.show.page==i
+        let _=event(mut s,Input{kind:6,key:124,w:s.w,h:s.h})
+    }
+    assert s.show.topics.is_empty() && s.map.items.len()==13
+    assert s.cam.x==camera.x && s.cam.y==camera.y && s.cam.z==camera.z
+    assert selected(s)==original && std.json.encode(s.now.doc)==before && s.past.len()==count
+}
+
+// Drive the native click path at the preferred size, then send explicit
+// resize events so the host display cannot silently change our test size.
+fn toolbar_hover_smoke(mut s:App) needs { Mac } {
+    let child=control_rect(s,"child",0)
+    let plus=control_rect(s,"plus",0)
+    let share=control_rect(s,"share",0)
+    s.motion.now=1000
+    let _=event(mut s,Input{kind:11,x:child.x+16.0,y:child.y+16.0,w:s.w,h:s.h})
+    assert s.motion.tip_due==1360 && !tip_ready(s)
+    s.motion.now=1100
+    let _=event(mut s,Input{kind:11,x:plus.x+16.0,y:plus.y+16.0,w:s.w,h:s.h})
+    assert s.motion.tip_due==1460 && !tip_ready(s)
+    s.motion.now=1460
+    Mac.begin();paint(mut s);Mac.end()
+    assert tip_ready(s)
+    clear_hover(mut s)
+    s.motion.now=1540
+    let _=event(mut s,Input{kind:11,x:child.x+16.0,y:child.y+16.0,w:s.w,h:s.h})
+    assert tip_ready(s)
+    Mac.begin();paint(mut s);Mac.end()
+    let _=event(mut s,Input{kind:11,x:share.x+16.0,y:share.y+16.0,w:s.w,h:s.h})
+    assert !tip_ready(s)
+    s.motion.now=1941
+    let _=event(mut s,Input{kind:11,x:plus.x+16.0,y:plus.y+16.0,w:s.w,h:s.h})
+    assert !tip_ready(s) && s.motion.tip_due==2301
+}
+fn inspector_scroll_smoke(mut s:App) needs { Mac } {
+    let track=control_rect(s,"inspectorScroll",0)
+    let tab=control_rect(s,"panel",0)
+    let x=track.x+6.0
+    let y=track.y+12.0
+    let original=s.cam
+    point(mut s,2,x,y,0)
+    assert s.drag=="inspectorScroll" && s.inspector_scroll==0.0
+    point(mut s,3,x-60.0,track.y+track.h,0)
+    assert s.inspector_scroll==s.inspector_limit && s.inspector_limit>0.0
+    assert control_rect(s,"panel",0).y==tab.y
+    point(mut s,4,x-60.0,track.y+track.h,0)
+    assert s.drag=="" && s.cam.x==original.x && s.cam.y==original.y
+    point(mut s,2,x,y,0);point(mut s,4,x,y,0)
+    assert s.inspector_scroll<s.inspector_limit
+    let thumb=inspector_thumb(s)
+    point(mut s,2,x,thumb.y+8.0,0);point(mut s,4,x,track.y,0)
+    assert s.inspector_scroll==0.0 && s.drag==""
+}
+fn responsive_smoke(mut s:App,output:str) needs { Mac } {
+    let before=encode_map(s.now.doc)
+    s.motion.reduced=true
+    assert s.w==1200.0 && s.h==760.0 && s.left==280.0 && s.right==0.0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"right",0,0)
+    assert canvas_rect(s).w==628.0 && s.folded_side==""
+    let framed=s.cam.project(s.map.bounds)
+    assert framed.x>=area(s).x && framed.x+framed.w<=area(s).x+area(s).w
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-ux-dual.png",s.w,s.h)
+    let hints=s.clone()
+    toolbar_hover_smoke(mut hints)
+    inspector_scroll_smoke(mut s)
+    for h in s.hits {assert h.key!="save" && h.key!="versions" && h.key!="tags"}
+    click_control(mut s,"node",1,0)
+    let btn=control_rect(s,"topicNote",0)
+    assert hit_test(s,btn.x+16.0,btn.y+16.0) is .Some(h) && h.key=="topicNote"
+    assert !btn.crosses(control_rect(s,"node",1))
+    for key in ["expandTopic","rename","topicLink","tags"] {
+        let b=control_rect(s,key,0)
+        assert hit_test(s,b.x+16.0,b.y+16.0) is .Some(h) && h.key==key
+    }
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ux-topic.png",s.w,s.h)
+    click_control(mut s,"panel",1,0)
+    assert s.quick_topic=="" && !s.advanced_open
+    for h in s.hits {assert h.key!="freeLayout" && h.key!="topicNote"}
+    reveal_inspector(mut s,"foldGroup",11)
+    click_control(mut s,"foldGroup",11,0)
+    assert s.advanced_open && field_bounds(s,"freeLayout",0).w>0.0
+    click_control(mut s,"foldGroup",11,0)
+    assert !s.advanced_open
+    click_control(mut s,"panel",0,0)
+    action(mut s,"actual",0)
+    let z=s.cam.z
+    assert !s.cam.fitted && z==1.0
+    let original=selected(s)
+    let _=event(mut s,Input{kind:1,w:1024.0,h:640.0})
+    assert s.left==0.0 && s.right==268.0 && s.folded_side=="left"
+    assert canvas_rect(s).w==732.0
+    let a=area(s)
+    let node=s.cam.project(s.map.items[1].rect)
+    s.cam.x+=a.x+8.0-node.x
+    let _=event(mut s,Input{kind:1,w:840.0,h:500.0})
+    let b=area(s)
+    let placed=s.cam.project(s.map.items[1].rect)
+    assert placed.x>=b.x && placed.x+placed.w<=b.x+b.w
+    action(mut s,"left",0)
+    assert s.left==280.0 && s.right==0.0 && s.folded_side=="right"
+    action(mut s,"left",0)
+    assert s.left==0.0 && s.right==268.0 && s.folded_side==""
+    action(mut s,"left",0)
+    let _=event(mut s,Input{kind:1,w:1200.0,h:760.0,dark:1})
+    assert s.left==280.0 && s.right==268.0 && s.folded_side==""
+    assert s.cam.z==z && selected(s)==original
+    s.cam=center(s.map.bounds,area(s),true)
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-ux-dark.png",s.w,s.h)
+    action(mut s,"right",0)
+    let _=event(mut s,Input{kind:1,w:840.0,h:500.0})
+    assert s.right==0.0 && s.folded_side==""
+    s.cam=center(s.map.bounds,area(s),true)
+    Mac.begin();paint(mut s);check_trays(s)
+    assert Mac.render("$output-ux-narrow.png",s.w,s.h)
+    let _=event(mut s,Input{kind:1,w:1200.0,h:760.0})
+    assert s.right==0.0 && s.left==280.0
+    assert encode_map(s.now.doc)==before && !dirty(s)
 }

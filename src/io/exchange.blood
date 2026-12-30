@@ -60,11 +60,13 @@ fn from_lines(rows:Vec<Line>) -> Option<Doc> needs { Mac } {
     .Some(document(move root))
 }
 fn import_file(mut s:App) needs { Mac } {
-    let f=take_text(Mac.choose(false,"xmind|md|opml",""))
+    let f=take_text(Mac.choose_import())
     if f=="" {return}
+    let name=take_text(Mac.letter_case(path_name(f),0,0,1))
+    let archive=!name.ends_with(".md") && !name.ends_with(".opml")
     let report=""
-    let imported=if f.ends_with(".xmind") {xmind_report(f,mut report)}
-    else if f.ends_with(".opml") {from_lines(std.json.decode<Vec<Line>>(take_text(Mac.xml(take_text(Mac.read(f))))) ?? [])}
+    let imported=if archive {map_archive_report(f,mut report)}
+    else if name.ends_with(".opml") {from_lines(std.json.decode<Vec<Line>>(take_text(Mac.xml(take_text(Mac.read(f))))) ?? [])}
     else {from_lines(markdown(take_text(Mac.read(f))))}
     let .Some(d)=imported else {alert(tr("格式无效或文件超出限制","Unsupported format or file too large."));return}
     if !valid(d) {alert(tr("无法导入","Could not import the map."));return}
@@ -73,7 +75,7 @@ fn import_file(mut s:App) needs { Mac } {
         gather(sh.root,mut ids)
         report.push(tr("${sh.title} · ${ids.len()} 个主题 · ${sh.root.annotations.len()} 个标注\n","${sh.title} · Topics ${ids.len()} · Annotations ${sh.root.annotations.len()}\n"))
     }}
-    if f.ends_with(".xmind") {report.push(tr("评论、原样式和部分资源可能被忽略。","Comments, styling and some assets may be skipped."))}
+    if archive {report.push(tr("评论、原样式和部分资源可能被忽略。","Comments, styling and some assets may be skipped."))}
     if Mac.ask(tr("导入 ${d.sheets.len()} 张画布","Import sheets (${d.sheets.len()})"),report,tr("导入|取消","Import|Cancel"))!=0 || !leave(mut s) {return}
     open_doc(mut s,d.clone(),"","")
     s.now.rev=1;s.serial=1;remember(s)

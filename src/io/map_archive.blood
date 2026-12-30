@@ -3,24 +3,24 @@ namespace limbri
 @derive(std.Json)
 struct Relationship { end1Id:str="",end2Id:str="",title:str="" }
 @derive(std.Json)
-struct XmPage {title:str="",rootTopic:XmTopic,relationships:Vec<Relationship> = []}
+struct ArchivePage {title:str="",rootTopic:ArchiveTopic,relationships:Vec<Relationship> = []}
 @derive(std.Json)
-struct XmText {content:str=""}
+struct ArchiveText {content:str=""}
 @derive(std.Json)
-struct XmNote {plain:XmText=XmText{}}
+struct ArchiveNote {plain:ArchiveText=ArchiveText{}}
 @derive(std.Json)
-struct XmImage {src:str=""}
+struct ArchiveImage {src:str=""}
 @derive(std.Json)
-struct XmRange {range:str="",title:str="",topicId:str=""}
+struct ArchiveRange {range:str="",title:str="",topicId:str=""}
 @derive(std.Json)
-struct XmTopic {
+struct ArchiveTopic {
     id:str="",title:str="",branch:str="",href:str="",labels:Vec<str> = [],
-    structureClass:str="",notes:XmNote=XmNote{},image:XmImage=XmImage{},
-    boundaries:Vec<XmRange> = [],summaries:Vec<XmRange> = [],
+    structureClass:str="",notes:ArchiveNote=ArchiveNote{},image:ArchiveImage=ArchiveImage{},
+    boundaries:Vec<ArchiveRange> = [],summaries:Vec<ArchiveRange> = [],
     @std.Json(raw:true) children:str="{}"
 }
 @derive(std.Json)
-struct XmChildren {detached:Vec<IgnoredTopic> = [],attached:Vec<XmTopic> = [], summary:Vec<XmTopic> = []}
+struct ArchiveChildren {detached:Vec<IgnoredTopic> = [],attached:Vec<ArchiveTopic> = [], summary:Vec<ArchiveTopic> = []}
 @derive(std.Json)
 struct IgnoredTopic {title:str=""}
 struct Conversion {
@@ -47,7 +47,22 @@ fn safe_label(t:str) -> str {
     }
     move text
 }
-fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac } {
+// Resource references may be plain paths or use a local archive scheme.
+fn archive_resource(src:str) -> str {
+    let i=std.text.find(src,":") ?? src.len
+    let start=0u64
+    if i<src.len {
+        let scheme=src[0..i].clone()
+        if scheme!="xap" && !scheme.ends_with("mind") {return ""}
+        if scheme.contains("/") || scheme.contains("\\") {return ""}
+        start=i+1
+    }
+    while start<src.len && src.byte(start)==47 {start+=1}
+    let key=src[start..src.len].clone()
+    if !key.starts_with("resources/") || key.contains("..") || key.contains("\\") {return ""}
+    move key
+}
+fn archive_node(t:ArchiveTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac } {
     ctx.count+=1
     if depth>60 || ctx.count>20000 {return .None}
     let n=node(if t.title.trim()=="" {tr("未命名主题","Untitled Topic")}else{t.title.clone()})
@@ -58,19 +73,18 @@ fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac }
     if t.href.starts_with("https://") || t.href.starts_with("http://") {n.details.link=t.href.clone()}
     if t.image.src!="" {ctx.skipped_images+=1}
     if t.image.src!="" && ctx.size<32000000 && ctx.images<128 {
-        let key=t.image.src.replace("xap:","").replace("xmind:","")
-        while key.starts_with("/") {key=key[1..key.len].clone()}
-        if key.starts_with("resources/") && !key.contains("..") && !key.contains("\\") {
+        let key=archive_resource(t.image.src)
+        if key!="" {
             ctx.images+=1
             let data=take_text(Mac.zip(ctx.path,key,true))
             if data!="" {ctx.skipped_images-=1;ctx.size+=data.len;n.details.image=.Some(move data)}
         }
     }
-    let group=std.json.decode<XmChildren>(t.children) ?? return .None
+    let group=std.json.decode<ArchiveChildren>(t.children) ?? return .None
     ctx.floating+=group.detached.len()
     ctx.skipped_marks+=t.boundaries.len()+t.summaries.len()
     for c in group.attached {
-        let .Some(child)=xm_node(c,depth+1,mut ctx) else {return .None}
+        let .Some(child)=archive_node(c,depth+1,mut ctx) else {return .None}
         n.children.push(child.clone())
     }
     for b in t.boundaries {
@@ -82,7 +96,7 @@ fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac }
         if ids.is_empty() {continue}
         for sub in group.summary {
             if sub.id!=b.topicId {continue}
-            let .Some(child)=xm_node(sub,depth+1,mut ctx) else {return .None}
+            let .Some(child)=archive_node(sub,depth+1,mut ctx) else {return .None}
             ctx.skipped_marks-=1
             ctx.marks.push(Mark{kind:"summary",members:ids.clone(),label:safe_label(child.title),summary_topic:.Some(child.clone())})
             break
@@ -90,22 +104,22 @@ fn xm_node(t:XmTopic,depth:u64,mut ctx:Conversion) -> Option<Node> needs { Mac }
     }
     .Some(move n)
 }
-fn xmind(file:str) -> Option<Doc> needs { Mac } {
+fn read_map_archive(file:str) -> Option<Doc> needs { Mac } {
     let report=""
-    xmind_report(file,mut report)
+    map_archive_report(file,mut report)
 }
-fn xmind_report(file:str,mut report:str) -> Option<Doc> needs { Mac } {
+fn map_archive_report(file:str,mut report:str) -> Option<Doc> needs { Mac } {
     let manifest=take_text(Mac.zip(file,"manifest.json",false))
     if manifest.contains("encryption") || take_text(Mac.zip(file,"manifest.xml",false)).contains("encryption") {return .None}
     let text=take_text(Mac.zip(file,"content.json",false))
-    let pages=std.json.decode<Vec<XmPage>>(text) ?? return .None
+    let pages=std.json.decode<Vec<ArchivePage>>(text) ?? return .None
     let d=Doc{id:uid(),schema_version:1,sheets:[]}
     let ctx=Conversion{path:file.clone()}
     for page in pages {
         ctx.ids=Map.new()
         ctx.floating=0;ctx.skipped_marks=page.relationships.len();ctx.skipped_images=0
         let old_count=ctx.count
-        let .Some(n)=xm_node(page.rootTopic,1,mut ctx) else {return .None}
+        let .Some(n)=archive_node(page.rootTopic,1,mut ctx) else {return .None}
         let sh=sheet(if page.title=="" {tr("画布 ${d.sheets.len()+1}","Sheet ${d.sheets.len()+1}")}else{page.title.clone()},n.clone())
         for rel in page.relationships {
             let a=ctx.ids.get(rel.end1Id) ?? continue

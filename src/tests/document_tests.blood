@@ -28,9 +28,9 @@ test "a relationship preview starts at the topic edge" {
 }
 test "version one, legacy upgrade and unknown data refusal" {
     provide { Mac } {
-        let legacy=r#"{"title":"枝间","collapsed":false,"children":[{"title":"第一章","collapsed":true,"children":[]}]}"#
+        let legacy=r#"{"title":"枝序","collapsed":false,"children":[{"title":"第一章","collapsed":true,"children":[]}]}"#
         let d=decode(legacy) ?? document(node("failed"))
-        assert d.sheets[0].root.title=="枝间"
+        assert d.sheets[0].root.title=="枝序"
         assert d.sheets[0].root.children[0].collapsed
         let data=std.json.encode(d)
         assert decode(data) is .Some(_)
@@ -134,15 +134,26 @@ test "zoom anchored at cursor and folded descendants hidden" {
     }
 }
 
-test "Markdown, OPML and XMind model conversion preserve child order" {
+test "archive images resolve only inside the resources folder" {
+    assert archive_resource("resources/a.png")=="resources/a.png"
+    assert archive_resource("xap:/resources/a.png")=="resources/a.png"
+    assert archive_resource("mind://resources/图.svg")=="resources/图.svg"
+    assert archive_resource("https://resources/a.png")==""
+    assert archive_resource("file:///resources/a.png")==""
+    assert archive_resource("xap:resources/../a.png")==""
+    assert archive_resource("xap:resources/dir\\a.png")==""
+    assert archive_resource("xap:")==""
+}
+
+test "Markdown, OPML and map archive conversion preserve child order" {
     provide { Mac } {
         let xml=r#"<opml version="2.0"><body><outline text="根"><outline text="a"/><outline text="b"/></outline></body></opml>"#
         let rows=std.json.decode<Vec<Line>>(take_text(Mac.xml(xml)))?
         assert rows.len()==3
         assert rows[1].depth==2 && rows[2].title=="b"
         assert Mac.xml("<!DOCTYPE opml><opml/>")==0
-        let x=std.json.decode<XmTopic>(r#"{"title":"根","children":{"attached":[{"title":"a"},{"title":"b"}]}}"#)?
-        let ctx=Conversion{path:""};let n=xm_node(x,1,mut ctx) ?? node("invalid")
+        let x=std.json.decode<ArchiveTopic>(r#"{"title":"根","children":{"attached":[{"title":"a"},{"title":"b"}]}}"#)?
+        let ctx=Conversion{path:""};let n=archive_node(x,1,mut ctx) ?? node("invalid")
         assert n.children.len()==2
         assert n.children[1].title=="b"
     }

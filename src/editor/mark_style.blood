@@ -106,7 +106,8 @@ fn mark_action(mut s:App,key:str,i:u64) needs { Mac } {
         },
         "markSize"=>{
             let current=mark_label_size(m,st)
-            let .Some(n)=format_number(s,key,tr("字号","Font size"),current,8,72) else {return}
+            let shown=if current>0 {"$current"}else if m.summary_topic is .Some(_) {"15"}else{"13"}
+            let .Some(n)=format_number(mut s,key,tr("字号","Font Size"),shown,8,72) else {return}
             st.label_size=if n==0 {.None}else{.Some(n)}
             sync_label=true
         },

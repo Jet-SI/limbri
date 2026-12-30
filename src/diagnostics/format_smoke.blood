@@ -19,6 +19,12 @@ fn format_smoke(mut s:App,output:str) needs { Mac } {
     refresh(mut s,true)
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"node",1,0)
+    assert field_bounds(s,"pick.borderPattern",0).w==0.0 && field_bounds(s,"border",0).w==0.0
+    let border=s.clone()
+    pick_control(mut border,"pick.border_width",2)
+    assert field_bounds(border,"pick.borderPattern",0).w>0.0 && field_bounds(border,"border",0).w>0.0
+    pick_control(mut border,"pick.border_width",0)
+    assert selected_style(border).border_width==0 && field_bounds(border,"pick.borderPattern",0).w==0.0
     click_control(mut s,"foldGroup",0,0)
     for h in s.hits {assert h.key!="pick.fill"}
     assert s.past.is_empty()
@@ -42,6 +48,8 @@ fn format_smoke(mut s:App,output:str) needs { Mac } {
     write_topic(mut s,"fill","#265C5480")
     write_topic(mut s,"border","#52AF95")
     assert selected_style(s).border_width==1
+    // Setting a color enables the border. The next frame adds its line controls.
+    Mac.begin();paint(mut s);Mac.end()
     pick_control(mut s,"pick.borderPattern",2)
     pick_control(mut s,"pick.border_width",2)
     pick_control(mut s,"pick.linePattern",2)

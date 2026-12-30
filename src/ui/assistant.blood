@@ -1,0 +1,464 @@
+namespace limbri
+
+// Wrap once per sidebar width, not on every pointer or scroll event.
+struct AssistantLine {
+    text:str,y:f64,x:f64,size:f64=13.0,bold:bool=false,muted:bool=false,
+    branch:u64=40,first:bool=false,reference:u64=0
+}
+struct AssistantLayout {
+    width:f64=0.0,english:bool=false,rows:Vec<AssistantLine> = [],
+    height:f64=0.0,bubble:f64=0.0,answer:f64=0.0
+}
+priv fn ai_lines(mut l:AssistantLayout,move value:str,inset:f64,size:f64,bold:bool,muted:bool,branch:u64) needs { Mac } {
+    let lines=take_text(Mac.wrap(value,size,bold,l.width-inset-12.0)).split("\n")
+    for i in 0..lines.len() {
+        l.rows.push(AssistantLine{text:lines[i].clone(),x:inset,y:l.height,size,bold,muted,branch,first:i==0})
+        l.height+=20.0
+    }
+}
+
+fn ai_layout(a:Assistant,width:f64) -> AssistantLayout needs { Mac } {
+    let l=AssistantLayout{width,english:Mac.english(),height:8.0}
+    if a.phase=="" && a.previous!="" {
+        ai_lines(mut l,tr("引用上一轮","Previous exchange"),4.0,12.0,true,false,40)
+        l.height+=8.0
+        ai_lines(mut l,a.previous.clone(),4.0,13.0,false,false,40)
+        return move l
+    }
+    ai_lines(mut l,a.prompt.clone(),24.0,13.0,false,false,40)
+    l.bubble=l.height+8.0
+    l.height=l.bubble+16.0
+    l.answer=l.height
+    if a.phase=="confirm" {
+        ai_lines(mut l,tr("发送至","Send to"),4.0,12.0,true,false,40)
+        l.height+=4.0
+        ai_lines(mut l,a.endpoint.clone(),4.0,12.0,false,true,40)
+        ai_lines(mut l,a.model.clone(),4.0,12.0,false,true,40)
+        l.height+=16.0
+        if a.previous!="" {
+            ai_lines(mut l,tr("引用上一轮","Previous exchange"),4.0,12.0,true,false,40)
+            l.height+=4.0
+            ai_lines(mut l,a.previous.clone(),4.0,13.0,false,false,40)
+            l.height+=16.0
+        }
+        if a.whole {
+            let count=a.context.rows.len()
+            let hidden=a.context.folded
+            ai_lines(mut l,tr("发送 $count 个主题标题","Sending $count topic titles"),4.0,12.0,true,false,40)
+            if hidden>0 {ai_lines(mut l,tr("含 $hidden 个折叠项","Includes $hidden hidden topics"),4.0,12.0,false,true,40)}
+            let depths:Vec<u64> = [0]
+            for row in a.context.rows {
+                l.height+=4.0
+                let depth=if row.parent==0 {0u64}else{depths[row.parent]+1}
+                depths.push(depth)
+                let inset=4.0+low(4.0,depth.to_f64())*12.0
+                let prefix=if depth>4 {"${row.number} ← ${row.parent}"}else{"${row.number}."}
+                ai_lines(mut l,"$prefix  ${row.title}",inset,13.0,row.parent==0,false,40)
+            }
+        }else if !a.new_map {
+            ai_lines(mut l,tr("附带主题标题","Include topic title"),4.0,12.0,true,false,40)
+            l.height+=4.0
+            ai_lines(mut l,a.title.clone(),4.0,13.0,false,false,40)
+        }else{ai_lines(mut l,tr("仅发送输入的文字","Only your text is sent."),4.0,12.0,false,true,40)}
+    }else{
+        let heading=if a.phase=="pending" {tr("正在生成…","Generating…")}
+            else if a.phase=="error" {tr("未完成","Couldn’t finish")}
+            else if a.phase=="note" {tr("追加到备注","Append to note")}
+            else if a.phase=="done" && a.proposal is .None {tr("已追加备注","Note updated")}
+            else if a.phase=="done" {tr("已插入 ${ai_count(a.chosen)} 个分支","Added ${ai_count(a.chosen)} branches")}
+            else if a.discuss {tr("回答","Answer")}
+            else {tr("导图预览","Map preview")}
+        ai_lines(mut l,move heading,28.0,13.0,true,false,40)
+        l.height+=8.0
+        if a.phase=="error" {
+            ai_lines(mut l,a.error.clone(),4.0,13.0,false,false,40)
+        }else if a.phase=="pending" {
+            ai_lines(mut l,if a.new_map {tr("新导图","New map")}else{a.title.clone()},4.0,13.0,false,true,40)
+        }else if a.phase=="note" || (a.phase=="done" && a.proposal is .None) {
+            if a.error!="" {
+                ai_lines(mut l,a.error.clone(),4.0,12.0,true,false,40)
+                l.height+=8.0
+            }
+            ai_lines(mut l,a.path.clone(),4.0,13.0,true,false,40)
+            l.height+=8.0
+            if a.old_note!="" {
+                ai_lines(mut l,a.old_note.clone(),4.0,13.0,false,true,40)
+                l.height+=16.0
+            }
+            ai_lines(mut l,a.answer.clone(),4.0,13.0,false,false,40)
+        }else if a.proposal is .Some(n) {
+            if a.discuss && a.phase=="review" {
+                ai_lines(mut l,a.answer.clone(),4.0,13.0,false,false,40)
+                if !a.refs.is_empty() {l.height+=12.0}
+                for number in a.refs {
+                    let row=a.context.rows[number-1]
+                    l.rows.push(AssistantLine{text:"$number.  ${row.title}",x:28.0,y:l.height,size:12.0,reference:number})
+                    l.height+=32.0
+                }
+                if n.children.is_empty() {return move l}
+                l.height+=16.0
+                ai_lines(mut l,tr("可添加的分支","Suggested branches"),4.0,12.0,true,false,40)
+            }
+            ai_lines(mut l,if a.new_map && a.phase!="done" {n.title.clone()}else{a.path.clone()},4.0,13.0,!a.discuss,a.discuss,40)
+            l.height+=4.0
+            for i in 0..n.children.len() {
+                if a.phase=="done" && !ai_checked(a.chosen,i) {continue}
+                let c=n.children[i]
+                l.height+=8.0
+                ai_lines(mut l,c.title.clone(),28.0,13.0,false,false,i)
+                for child in c.children {
+                    l.height+=4.0
+                    ai_lines(mut l,child.title.clone(),40.0,12.0,false,true,i)
+                    for leaf in child.children {
+                        ai_lines(mut l,leaf.title.clone(),52.0,12.0,false,true,i)
+                    }
+                }
+                l.height+=4.0
+            }
+        }
+    }
+    l.height+=12.0
+    move l
+}
+
+fn ai_conversation(mut s:App,p:Ink,r:Rect) needs { Mac } {
+    if s.ai.layout.width!=r.w || s.ai.layout.english!=Mac.english() {
+        let fresh=s.ai.layout.width==0.0
+        s.ai.layout=ai_layout(s.ai,r.w)
+        if fresh && s.ai.phase!="confirm" {s.ai.offset=high(0.0,s.ai.layout.answer-80.0)}
+    }
+    let l=s.ai.layout
+    // Keep the recipient or the target in view when the transcript scrolls.
+    let pin=l.height>r.h && (s.ai.phase=="confirm" || s.ai.phase=="review" || s.ai.phase=="note")
+    let viewport=if pin {r.h-28.0}else{r.h}
+    if pin {
+        let dest=if s.ai.phase=="confirm" {s.ai.endpoint.clone()}else if s.ai.new_map {tr("新导图","New map")}else{s.ai.path.clone()}
+        let glyph=if s.ai.phase=="confirm" {"symbol:arrow.up.right"}else if s.ai.new_map {"icons/kubai/layers-plus.svg"}else{"icons/kubai/diagram-flow-horizontal.svg"}
+        Mac.image(glyph,r.x+4.0,r.y+viewport+10.0,16.0,16.0,p.dim,false)
+        Mac.caption(dest,r.x+28.0,r.y+viewport+8.0,r.w-32.0,20.0,12.0,p.dim,false,false)
+        s.hits.push(Hit{key:"disabled",arg:44,rect:Rect{x:r.x,y:r.y+viewport+4.0,w:r.w,h:24.0},hint:move dest})
+    }
+    s.ai.limit=high(0.0,l.height-viewport)
+    s.ai.offset=low(s.ai.offset,s.ai.limit)
+    let y=r.y-s.ai.offset
+    Mac.clip(0.0,r.y,s.left,viewport)
+    if y+l.bubble>r.y {Mac.box(r.x+12.0,y,r.w-12.0,l.bubble,12.0,p.plate,0.0)}
+    if s.ai.phase!="confirm" && s.ai.phase!="" {
+        let icon=if s.ai.phase=="done" {"checkmark.circle.fill"}else if s.ai.phase=="error" {"exclamationmark.circle"}else{"sparkles"}
+        Mac.image("symbol:$icon",r.x+4.0,y+l.answer,20.0,20.0,p.fg,false)
+    }
+    for line in l.rows {
+        let top=y+line.y
+        if top+32.0<=r.y {continue}
+        if top-8.0>=r.y+viewport {break}
+        let c=if line.muted {p.dim}else{p.fg}
+        if line.reference!=0 {
+            let number=line.reference
+            if s.hover=="ai.ref:$number" {solid(Rect{x:r.x,y:top,w:r.w,h:32.0},8.0,p.control)}
+            Mac.image("symbol:scope",r.x+4.0,top+8.0,16.0,16.0,p.accent,false)
+            Mac.caption(line.text,r.x+28.0,top,r.w-32.0,32.0,12.0,p.accent,false,false)
+            let start=high(r.y,top)
+            let end=low(r.y+viewport,top+32.0)
+            if end>start {s.hits.push(Hit{key:"ai.ref",arg:number,rect:Rect{x:r.x,y:start,w:r.w,h:end-start},hint:line.text.clone()})}
+            continue
+        }
+        if line.branch<40 {
+            let checked=ai_checked(s.ai.chosen,line.branch)
+            if !checked {c=p.dim}
+            if s.ai.phase=="review" || (s.ai.phase=="done" && s.ai.page==s.now.doc.sheets[s.now.page].id) {
+                let a=high(r.y,top-6.0)
+                let b=low(r.y+viewport,top+26.0)
+                let key=if s.ai.phase=="review" {"ai.pick"}else{"ai.locate"}
+                let hint=if key=="ai.locate" {tr("定位新增分支","Show added branch")}else{""}
+                if b>a {s.hits.push(Hit{key:key.clone(),arg:line.branch,rect:Rect{x:r.x,y:a,w:r.w,h:b-a},hint:move hint})}
+                if s.hover=="$key:${line.branch}" {c=p.accent}
+            }
+            if line.first && line.x==28.0 {
+                let icon=if s.ai.phase=="done" {"checkmark"}else if checked {"checkmark.square.fill"}else{"square"}
+                Mac.image("symbol:$icon",r.x+2.0,top,20.0,20.0,if checked {p.accent}else{p.dim},false)
+            }else if line.first {Mac.box(r.x+line.x-10.0,top+8.0,4.0,4.0,2.0,p.dim,0.0)}
+        }
+        Mac.text(line.text,r.x+line.x,top,r.w-line.x-8.0,20.0,line.size,c,line.bold,false)
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+    if s.ai.limit>0.0 {
+        let h=high(32.0,viewport*viewport/l.height)
+        Mac.box(s.left-5.0,r.y+(viewport-h)*s.ai.offset/s.ai.limit,3.0,h,1.5,p.dim|0x59000000,0.0)
+    }
+}
+
+fn ai_button(mut s:App,p:Ink,r:Rect,key:str,value:str,enabled:bool) needs { Mac } {
+    let over=enabled && s.hover=="$key:0"
+    solid(r,10.0,if !enabled {p.selected}else if over {blend(p.fg,p.bg,16)}else{p.fg})
+    label(r,value,13.0,if enabled {p.bg}else{p.dim},true)
+    if enabled {s.hits.push(Hit{key:key.clone(),rect:r})}
+}
+
+// Anchor actions below the scrollable transcript, including in a 168 pt sidebar.
+fn ai_decision(mut s:App,p:Ink,box:Rect) needs { Mac } {
+    let y=box.y+box.h-32.0
+    if s.ai.phase=="pending" || s.ai.phase=="error" {
+        let stop=s.ai.phase=="pending"
+        ai_button(mut s,p,Rect{x:box.x,y,w:box.w,h:32.0},"ai.edit",
+            if stop {tr("停止生成","Stop")}else{tr("返回编辑","Edit prompt")},true)
+        return
+    }
+    let send=s.ai.phase=="confirm"
+    let note=s.ai.phase=="note"
+    let reply=s.ai.discuss && s.ai.phase=="review"
+    let count=ai_count(s.ai.chosen)
+    let follow=reply && s.ai.proposal is .Some(tree) && tree.children.is_empty()
+    if reply {
+        tool(mut s,box.x,y-40.0,"ai.copy","symbol:doc.on.doc",tr("复制回答","Copy answer"),true)
+        tool(mut s,box.x+36.0,y-40.0,"ai.note","symbol:note.text.badge.plus",tr("追加到备注…","Append to note…"),true)
+        if !follow {button(mut s,"ai.follow",0,Rect{x:box.x+box.w-64.0,y:y-40.0,w:64.0,h:32.0},tr("追问","Ask more"),false)}
+    }
+    let enabled=send || note || follow || count>0 || (s.ai.new_map && s.ai.proposal is .Some(n) && n.children.is_empty())
+    let title=if send {tr("确认发送","Send")}else if note {tr("追加备注","Append")}else if follow {tr("追问","Ask more")}else if s.ai.new_map {tr("创建导图","Create map")}
+        else if count==0 {tr("插入分支","Add branches")}
+        else if box.w<172.0 {tr("插入 · $count","Add · $count")}else{tr("插入 $count 个分支","Add branches · $count")}
+    let w=if box.w<172.0 {48.0f64}else{56.0f64}
+    button(mut s,"ai.edit",0,Rect{x:box.x,y,w,h:32.0},tr("返回","Back"),false)
+    let key=if send {"ai.send"}else if note {"ai.append"}else if follow {"ai.follow"}else{"ai.apply"}
+    ai_button(mut s,p,Rect{x:box.x+w+4.0,y,w:box.w-w-4.0,h:32.0},key,title,enabled)
+}
+
+priv fn ai_mode_pill(mut s:App,p:Ink,r:Rect) needs { Mac } {
+    let labels:Vec<str> = [tr("讨论","Ask"),tr("扩展","Grow"),tr("新图","New")]
+    let modes:Vec<u64> = [2,0,1]
+    let hints:Vec<str> = [tr("讨论当前主题或分支","Ask about this topic or branch"),tr("扩展当前主题的子分支","Grow subtopics for this topic"),tr("根据文字生成新导图","Create a new map from text")]
+    let active=if s.ai.discuss {2u64}else if s.ai.new_map {1u64}else{0u64}
+    solid(r,8.0,p.control)
+    let sw=(r.w-4.0)/3.0
+    for i in 0..3u64 {
+        let mode=modes[i]
+        let on=active==mode
+        let seg=Rect{x:r.x+2.0+i.to_f64()*sw,y:r.y+2.0,w:sw,h:r.h-4.0}
+        if on {solid(seg,6.0,p.active)}
+        else if s.hover=="ai.mode:$mode" {solid(seg,6.0,p.selected)}
+        label(seg,labels[i],12.0,if on || s.hover=="ai.mode:$mode" {p.fg}else{p.dim},on)
+        s.hits.push(Hit{key:"ai.mode",arg:mode,rect:Rect{x:seg.x,y:r.y-2.0,w:sw,h:32.0},radius:6.0,hint:hints[i].clone()})
+    }
+}
+
+fn ai_composer(mut s:App,p:Ink) -> f64 needs { Mac } {
+    let w=s.left-24.0
+    let inner=w-16.0
+    let follow=s.ai.previous!=""
+    let compact=s.left<272.0
+    let has_modes=!follow
+    let extra_row=if compact && has_modes {36.0f64}else{0.0f64}
+    let title=if follow {s.ai.title.clone()}else{ai_topic(s)}
+    let attached=!s.ai.new_map && title!=""
+    // At minimum width the target and scope cannot both be legible on one line.
+    let stacked=s.left<232.0 && !s.ai.new_map
+    let scope_row=if stacked {32.0f64}else{0.0f64}
+    let min_input=if compact {48.0f64}else if s.h>=680.0 {72.0f64}else{56.0f64}
+    let max_input=if compact {96.0f64}else{124.0f64}
+    let height=Mac.composer(4,s.now.doc.id,0.0,0.0,w-8.0,max_input)
+    let input=high(min_input,low(max_input,((height+3)/4).to_f64()*4.0))
+    let box_h=input+84.0+extra_row+scope_row
+    let y=s.h-12.0-box_h
+    Mac.plate(12.0,y,w,box_h,16.0,p.plate,10.0,if s.dark {0.24}else{0.08})
+
+    // Keep scope visible below the target when a shared row is too narrow.
+    let scope_w=0.0f64
+    if !s.ai.new_map && !follow {
+        let scope_label=if s.ai.whole {tr("含子主题","Subtopics")}else{tr("仅标题","Title only")}
+        scope_w=Mac.measure(scope_label,11.5,s.ai.whole)+28.0
+        let sx=if stacked {20.0f64}else{20.0+inner-scope_w}
+        let sy=y+scope_row
+        let scope_r=Rect{x:sx,y:sy+8.0,w:scope_w,h:24.0}
+        let scope_bg=if s.hover=="ai.scope:0" {p.selected}
+            else if s.ai.whole {blend(p.plate,p.accent,if s.dark {22}else{12})}
+            else {p.control}
+        solid(scope_r,8.0,scope_bg)
+        let scope_icon=if s.ai.whole {"symbol:list.bullet.indent"}else{"symbol:text.alignleft"}
+        Mac.image(scope_icon,sx+6.0,sy+14.0,12.0,12.0,if s.ai.whole {p.accent}else{p.dim},false)
+        Mac.caption(scope_label,sx+22.0,sy+8.0,scope_w-26.0,24.0,11.5,if s.ai.whole {p.fg}else{p.dim},s.ai.whole,false)
+        s.hits.push(Hit{key:"ai.scope",rect:Rect{x:sx,y:sy+4.0,w:scope_w,h:32.0},radius:8.0,hint:tr("切换范围：含子主题（含折叠项） / 仅标题，不发送备注和图片","Switch scope: subtopics (incl. folded) or title only. Notes & images stay local.")})
+    }else if follow && !s.ai.new_map {
+        let tag=if s.ai.whole {tr("含子主题","Subtopics")}else{tr("仅标题","Title only")}
+        scope_w=Mac.measure(tag,11.0,false)+8.0
+        Mac.caption(tag,if stacked {20.0}else{20.0+inner-scope_w},y+8.0+scope_row,scope_w,24.0,11.0,p.dim,false,true)
+    }else if s.ai.new_map && s.left>=224.0 {
+        let tag=tr("仅发输入文字","Text only")
+        scope_w=low(inner*0.45,Mac.measure(tag,11.0,false)+8.0)
+        Mac.caption(tag,20.0+inner-scope_w,y+8.0,scope_w,24.0,11.0,p.dim,false,true)
+    }
+
+    // Removing a topic explicitly switches to text-only generation. Losing the
+    // canvas selection never silently changes the requested operation.
+    let context=if s.ai.new_map {tr("新导图","New map")}else if attached {title.clone()}else{tr("选择主题","Select topic")}
+    let chip_limit=if scope_w>0.0 && !stacked {inner-scope_w-4.0}else{inner}
+    let measured=Mac.measure(context,12.0,false)
+    let leading=if measured+48.0>chip_limit {8.0f64}else{24.0f64}
+    let chip=Rect{x:20.0,y:y+8.0,w:low(chip_limit,measured+leading+28.0),h:24.0}
+    let mode=if follow {2u64}else if s.ai.new_map {0u64}else{1u64}
+    let over=s.hover=="ai.context:$mode"
+    solid(chip,8.0,if s.hover=="ai.showTarget:0" || (!attached && over) {p.selected}else{p.control})
+    if leading>8.0 {
+        Mac.image(if s.ai.new_map {"icons/kubai/layers-plus.svg"}else{"icons/kubai/diagram-flow-horizontal.svg"},chip.x+6.0,chip.y+5.0,14.0,14.0,p.dim,false)
+    }
+    let caption_w=chip.w-leading-24.0
+    Mac.caption(context,chip.x+leading,chip.y,caption_w,24.0,12.0,if attached || s.ai.new_map {p.fg}else{p.dim},false,false)
+    let action_rect=Rect{x:chip.x,y:y+4.0,w:chip.w,h:32.0}
+    if attached {
+        let locate=tr("定位主题","Show topic")
+        let tip=if measured>caption_w {"$context · $locate"}else{locate.clone()}
+        s.hits.push(Hit{key:"ai.showTarget",rect:Rect{x:chip.x,y:y+4.0,w:chip.w-24.0,h:32.0},hint:move tip})
+        action_rect.x+=chip.w-24.0;action_rect.w=24.0
+        if over {solid(Rect{x:action_rect.x+2.0,y:chip.y+2.0,w:20.0,h:20.0},6.0,p.selected)}
+    }
+    Mac.image(if attached {"symbol:xmark"}else{"symbol:arrow.left.arrow.right"},chip.x+chip.w-18.0,chip.y+6.0,12.0,12.0,p.dim,false)
+    let hint=if follow {tr("取消引用","Remove previous exchange")}else if s.ai.new_map {tr("扩展选中主题","Expand selected topic")}else{tr("切换到新导图","Switch to new map")}
+    s.hits.push(Hit{key:"ai.context",arg:mode,rect:action_rect,hint:move hint})
+
+    // Row 2: native multiline input area.
+    let length=Mac.composer(1,s.now.doc.id,16.0,y+36.0+scope_row,w-8.0,input)
+    if length==0 {
+        let placeholder=if s.left<204.0 {tr("输入想法…","Type here…")}else if follow {tr("继续追问…","Ask a follow-up…")}
+            else if s.ai.new_map {tr("输入主题或粘贴文字…","Enter a topic or paste text…")}
+            else if s.ai.discuss {tr("问问这个分支…","Ask about this branch…")}
+            else {tr("描述扩展方向…","Describe how to expand…")}
+        Mac.caption(placeholder,25.0,y+44.0+scope_row,w-24.0,16.0,13.0,p.dim,false,false)
+    }
+
+    // Row 3/4: mode selector, model picker and send button.
+    let row=s.h-56.0
+    let mode_w=if Mac.english() {116.0f64}else{108.0f64}
+    if has_modes {
+        if compact {ai_mode_pill(mut s,p,Rect{x:20.0,y:row-34.0,w:inner,h:28.0})}
+        else {ai_mode_pill(mut s,p,Rect{x:20.0,y:row+2.0,w:mode_w,h:28.0})}
+    }
+
+    let model_x=if !compact && has_modes {20.0+mode_w+4.0}else{20.0}
+    let model_w=high(32.0,s.left-56.0-model_x)
+    let model=Rect{x:model_x,y:row,w:model_w,h:32.0}
+    let ready=ai_ready(s)
+    if s.hover=="ai.connect:0" {solid(model,8.0,p.control)}
+    let name=if ready {s.prefs.model.clone()}else{tr("设置模型","Set up AI")}
+    let model_text=Mac.measure(name,12.0,false)
+    let width=low(high(0.0,model.w-20.0),model_text+2.0)
+    Mac.caption(name,model.x+4.0,row,width,32.0,12.0,if ready {p.dim}else{p.accent},false,false)
+    Mac.image("symbol:chevron.right",model.x+8.0+width,row+10.0,12.0,12.0,if ready {p.dim}else{p.accent},false)
+    let settings=tr("模型设置","Model settings")
+    s.hits.push(Hit{key:"ai.connect",rect:model,radius:8.0,hint:if model_text>width {"$name · $settings"}else{settings.clone()}})
+
+    let enabled=ready && length>0 && length<=16000 && (attached || s.ai.new_map)
+    let send=Rect{x:s.left-52.0,y:row,w:32.0,h:32.0}
+    let bg=if s.hover=="ai.prepare:0" {blend(p.fg,p.bg,16)}else{p.fg}
+    solid(send,16.0,if enabled {bg}else{p.selected})
+    Mac.image("symbol:arrow.up",send.x+6.0,row+6.0,20.0,20.0,if enabled {p.bg}else{p.dim},false)
+    if enabled {s.hits.push(Hit{key:"ai.prepare",rect:send,radius:16.0,hint:tr("发送前预览  ⌘↩","Review before sending  ⌘↩"),icon:true})}
+    else if !ready {
+        s.hits.push(Hit{key:"disabled",rect:send,radius:16.0,hint:tr("请先设置模型","Set up AI first")})
+    }
+    if length>16000 {
+        label(Rect{x:12.0,y:y-24.0,w,h:20.0},tr("最多 16,000 字节","16,000 bytes max"),12.0,p.fg,false)
+        return y-24.0
+    }
+    y
+}
+
+fn ai_starter(a:Assistant,i:u64) -> str needs { Mac } {
+    if a.discuss {
+        if i==0 {return tr("解释这个主题，并举一个简单的例子。","Explain this topic with a simple example.")}
+        if i==1 {return tr("用三句话总结，标明依据的主题。","Summarize in three sentences and cite the relevant topics.")}
+        return tr("还缺什么？区分已有内容和建议，列出可以补充的分支。","What is missing? Distinguish existing topics from suggested additions.")
+    }
+    if a.new_map {
+        if i==0 {return tr("按目标、阶段和交付物整理项目计划：","Plan a project by goals, phases and deliverables: ")}
+        if i==1 {return tr("把以下会议记录整理成结论、行动项和待确认问题：","Organize these meeting notes into decisions, actions and open questions: ")}
+        return tr("整理这个主题的核心概念、例子和练习：","Outline key concepts, examples and exercises for: ")}
+    if i==0 {return tr("从三个不同角度拓展这个主题。","Explore this topic from three perspectives.")}
+    if i==1 {return tr("把这个主题拆解为可执行的步骤。","Break this topic into actionable steps.")}
+    tr("列出主要风险和应对措施。","Suggest risks and mitigations.")
+}
+
+fn ai_welcome(mut s:App,p:Ink,r:Rect) needs { Mac } {
+    if r.h<104.0 || ai_has_draft(s) {return}
+    let names:Vec<str> = if s.ai.discuss {[tr("解释主题","Explain topic"),tr("总结要点","Summarize"),tr("查找遗漏","Find gaps")]}
+        else if s.ai.new_map {[tr("项目计划","Project plan"),tr("会议纪要","Meeting notes"),tr("学习提纲","Study guide")]}
+        else {[tr("发散想法","Explore ideas"),tr("拆解步骤","Plan steps"),tr("分析风险","Identify risks")]}
+    let icons:Vec<str> = if s.ai.discuss {["symbol:text.bubble","symbol:text.alignleft","symbol:scope"]}
+        else if s.ai.new_map {["symbol:calendar","symbol:note.text","symbol:book"]}
+        else {["symbol:lightbulb","symbol:list.number","symbol:exclamationmark.triangle"]}
+
+    let show_header=r.h>=164.0
+    let show_emblem=r.h>=208.0
+    let emblem_size=if r.h>=248.0 {40.0f64}else{28.0f64}
+    let header_gap=if r.h>=248.0 {20.0f64}else{12.0f64}
+    let roomy=r.h>=272.0
+    let step=if roomy {44.0f64}else{36.0f64}
+    let block_h=step*3.0-4.0+if show_header {44.0+header_gap}else{0.0}+if show_emblem {emblem_size+12.0}else{0.0}
+    let cy=r.y+high(4.0,(r.h-block_h)*0.42)
+
+    if show_emblem {
+        let cx=r.x+r.w/2.0
+        let badge=Rect{x:cx-emblem_size/2.0,y:cy,w:emblem_size,h:emblem_size}
+        solid(badge,emblem_size/2.0,p.card)
+        let icon_s=if emblem_size>=36.0 {24.0f64}else{16.0f64}
+        Mac.image("symbol:sparkles",cx-icon_s/2.0,cy+(emblem_size-icon_s)/2.0,icon_s,icon_s,p.accent,false)
+        cy+=emblem_size+12.0
+    }
+    if show_header {
+        let greeting=if s.ai.new_map {tr("从想法生成导图","Start a new map")}
+            else if s.ai.discuss {if s.ai.whole {tr("聊聊当前分支","Ask about this branch")}else{tr("聊聊当前主题","Ask about this topic")}}
+            else {tr("扩展当前主题","Grow this topic")}
+        let topic=ai_topic(s)
+        let sub=if s.ai.new_map {tr("输入主题或粘贴一段文字","Enter an idea or paste text")}
+            else if topic!="" {
+                if s.ai.whole {tr("「$topic」及其子主题","“$topic” and subtopics")}
+                else {tr("仅参考「$topic」标题","Using “$topic” title only")}
+            }else{tr("请先在画布中选中一个主题","Select a topic on the canvas")}
+        Mac.caption(greeting,r.x+4.0,cy,r.w-8.0,22.0,if r.w>=208.0 {17.0}else{14.0},p.fg,true,true)
+        let detail=if r.w<184.0 && topic!="" && !s.ai.new_map {
+            if s.ai.whole {tr("含子主题","Includes subtopics")}else{tr("仅参考标题","Title only")}
+        }else{sub.clone()}
+        Mac.caption(detail,r.x+4.0,cy+24.0,r.w-8.0,20.0,12.0,p.dim,false,true)
+        cy+=44.0+header_gap
+    }
+    for i in 0..3u64 {
+        let w=low(208.0,r.w)
+        let item=Rect{x:r.x+(r.w-w)/2.0,y:cy+i.to_f64()*step,w,h:step-4.0}
+        let over=s.hover=="ai.quick:$i"
+        solid(item,10.0,if over {p.selected}else{p.card})
+        let mid=item.y+item.h/2.0
+        Mac.image(icons[i],item.x+10.0,mid-10.0,20.0,20.0,if over {p.accent}else{p.dim},false)
+        Mac.caption(names[i],item.x+36.0,item.y,item.w-56.0,item.h,13.0,p.fg,false,false)
+        Mac.image("symbol:arrow.up.left",item.x+item.w-20.0,mid-6.0,12.0,12.0,if over {p.accent}else{p.dim},false)
+        s.hits.push(Hit{key:"ai.quick",arg:i,rect:item,radius:8.0,hint:ai_starter(s.ai,i)})
+    }
+}
+
+fn ai_sidebar(mut s:App) needs { Mac } {
+    let p=colors(s.dark)
+    let done=(s.ai.phase=="done" || (s.ai.phase=="" && s.ai.previous!="")) && !ai_has_draft(s)
+    let retry=ai_can_retry(s.ai)
+    // Reserve the retry/new chat slot even while the request is pending.
+    let heading=tr("AI 助手","AI Assistant")
+    let buttons=72.0f64
+    let inline=s.left>=96.0+Mac.measure(heading,13.0,true)+buttons+32.0
+    let y=if inline {toolbar_center()-16.0}else{56.0}
+    let x=if inline {96.0f64}else{16.0f64}
+    let end=s.left-if inline {32.0}else{0.0}
+    let room=end-buttons-x
+    Mac.text(if room<Mac.measure(heading,13.0,true) {"AI"}else{heading.clone()},x,y,room,32.0,13.0,p.fg,true,false)
+    if done {tool(mut s,end-72.0,y,"ai.clear","plus",tr("新对话","New conversation"),true)}
+    if retry {tool(mut s,end-72.0,y,"ai.retry","symbol:arrow.clockwise",tr("重新生成","Regenerate"),true)}
+    tool(mut s,end-40.0,y,"aiSettings","symbol:gearshape",tr("AI 设置","AI Settings"),true)
+    let r=Rect{x:12.0,y:y+40.0,w:s.left-24.0,h:s.h-y-52.0}
+    if ai_composing(s.ai) {
+        r.h=ai_composer(mut s,p)-r.y-12.0
+        if s.ai.phase=="" && s.ai.previous=="" {
+            ai_welcome(mut s,p,r)
+            return
+        }
+    }else{
+        ai_decision(mut s,p,r)
+        r.h-=48.0
+        if s.ai.phase=="review" && s.ai.discuss {r.h-=40.0}
+    }
+    ai_conversation(mut s,p,r)
+}

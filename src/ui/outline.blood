@@ -1,0 +1,81 @@
+namespace limbri
+
+// Keep the marker aligned with its title, leaving at least 64 pt at deep levels.
+fn outline_text_x(width:f64,depth:u64) -> f64 {
+    let indent=if width<184.0 {8.0f64}else if width<240.0 {12.0f64}else{16.0f64}
+    if depth==0 {40.0}else{low(width-80.0,32.0+depth.to_f64()*indent)}
+}
+
+fn outline_color(l:Layout,m:MapInk,it:Item,timeline:bool) -> u32 {
+    if it.detached || it.depth==0 {return m.branches[it.branch%m.branches.len()].line}
+    branch_color(l.items[it.parent].style,m,it,timeline && it.depth==1 && !it.floating)
+}
+
+// Float above the footer without resizing the canvas or the AI composer.
+fn outline_rect(s:App) -> Rect {
+    let a=canvas_rect(s)
+    // Reserve the centre of the map even when both side panels are open.
+    let w=high(144.0,low(288.0,(a.w/8.0).to_u64().to_f64()*4.0-64.0))
+    let rows=(high(32.0,low(352.0,a.h-216.0))/32.0).to_u64().to_f64()
+    let h=56.0+32.0*low(rows,s.map.items.len().to_f64())
+    Rect{x:a.x+a.w-16.0-w,y:a.y+a.h-68.0-h,w,h}
+}
+fn outline_list(s:App) -> Rect {
+    let r=outline_rect(s)
+    Rect{x:r.x+8.0,y:r.y+48.0,w:r.w-16.0,h:r.h-56.0}
+}
+fn outline_limit(s:App) -> f64 {
+    high(0.0,s.map.items.len().to_f64()*32.0-outline_list(s).h)
+}
+fn reveal_outline(mut s:App,i:u64) {
+    if !s.outline_open || i>=s.map.items.len() {return}
+    let y=i.to_f64()*32.0
+    s.outline_scroll=low(y,high(s.outline_scroll,y+32.0-outline_list(s).h))
+}
+fn toggle_outline(mut s:App) {
+    if s.drag!="" || s.editing!="" {return}
+    s.outline_open=!s.outline_open
+    s.stats.open=false
+    clear_hover(mut s)
+    if s.outline_open {reveal_outline(mut s,index_of(s.map,selected(s)))}
+}
+
+fn outline_popup(mut s:App,p:Ink) needs { Mac } {
+    let r=outline_rect(s)
+    let list=outline_list(s)
+    let limit=outline_limit(s)
+    s.outline_scroll=low(s.outline_scroll,limit)
+    Mac.plate(r.x,r.y,r.w,r.h,16.0,p.card,16.0,if s.dark {0.38}else{0.16})
+    let anchor=field_bounds(s,"outline",0)
+    topic_box("Diamond",Rect{x:anchor.x+8.0,y:r.y+r.h-8.0,w:16.0,h:16.0},0.0,p.card,0.0,0)
+    s.hits.push(Hit{key:"outlineBody",rect:r,radius:16.0})
+    let title=tr("大纲","Outline")
+    Mac.text(title,r.x+16.0,r.y+8.0,r.w-64.0,32.0,13.0,p.fg,true,false)
+    Mac.text("${s.map.items.len()}",r.x+24.0+Mac.measure(title,13.0,true),r.y+8.0,64.0,32.0,12.0,p.dim,false,false)
+    tool(mut s,r.x+r.w-40.0,r.y+8.0,"closeOutline","symbol:xmark",tr("关闭大纲  Esc","Close Outline  Esc"),true)
+    let c=s.now.doc.sheets[s.now.page].canvas
+    let theme=map_ink(c,s.dark)
+    let timeline=c.skeleton.starts_with("Timeline")
+    Mac.clip(list.x,list.y,list.w,list.h)
+    for i in (s.outline_scroll/32.0).to_u64()..s.map.items.len() {
+        let y=list.y+i.to_f64()*32.0-s.outline_scroll
+        if y>=list.y+list.h {break}
+        let it=s.map.items[i]
+        let row=Rect{x:list.x,y,w:list.w,h:32.0}
+        let x=r.x+outline_text_x(r.w,it.depth)
+        if s.now.selected.contains(it.id) {solid(row,8.0,p.selected)}
+        else if s.hover=="jump:$i" {solid(row,8.0,p.control)}
+        if i==0 {Mac.image("icons/kubai/list-tree.svg",x-20.0,y+8.0,16.0,16.0,p.fg,false)}
+        else {
+            let radius=if it.depth==1 {4.0f64}else{3.0f64}
+            Mac.box(x-12.0-radius,y+16.0-radius,radius*2.0,radius*2.0,radius,outline_color(s.map,theme,it,timeline),0.0)
+        }
+        Mac.caption(it.title,x,y,r.x+r.w-x-16.0,32.0,13.0,if it.depth<2 {p.fg}else{p.dim},i==0,false)
+        s.hits.push(Hit{key:"jump",arg:i,rect:row,radius:8.0})
+    }
+    Mac.clip(0.0,0.0,0.0,0.0)
+    if limit>0.0 {
+        let h=high(32.0,list.h*list.h/(list.h+limit))
+        Mac.box(r.x+r.w-6.0,list.y+(list.h-h)*s.outline_scroll/limit,3.0,h,1.5,p.dim|0x45000000,0.0)
+    }
+}

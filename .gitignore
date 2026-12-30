@@ -8,12 +8,12 @@
 # Personal maps, imports and custom templates
 *.limbri
 *.limbri.bak
-*.xmind
+*.*[Mm][Ii][Nn][Dd]
 *.limbri-template.json
 !/assets/templates/*.limbri-template.json
 !/assets/templates/en/*.limbri-template.json
 !/src/tests/fixtures/**/*.limbri
-!/src/tests/fixtures/**/*.xmind
+!/src/tests/fixtures/**/*.*[Mm][Ii][Nn][Dd]
 
 # Local configuration, credentials and signing material
 .env

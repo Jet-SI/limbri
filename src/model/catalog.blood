@@ -61,7 +61,7 @@ fn palette(n:u64) -> str {
 }
 fn palette_name(n:u64) -> str needs { Mac } {
     match n {
-        0 => tr("枝间默认","Limbri"),
+        0 => tr("枝序默认","Limbri"),
         1 => tr("石墨黑白","Graphite"),
         2 => tr("清晨薄雾","Mist"),
         3 => tr("暖砂秋叶","Terracotta"),
@@ -69,7 +69,7 @@ fn palette_name(n:u64) -> str needs { Mac } {
         5 => tr("浆果珊瑚","Coral"),
         6 => tr("海洋蓝调","Ocean"),
         7 => tr("极简琥珀","Amber"),
-        _ => tr("枝间默认","Limbri")
+        _ => tr("枝序默认","Limbri")
     }
 }
 

@@ -126,7 +126,7 @@ fn mark_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     let heading=if relation {tr("关联线","Relationship")}else if boundary {tr("外框","Boundary")}else{tr("概要","Summary")}
     let cur_shape=mark_shape(mark.kind,st)
     Mac.text(heading,r.x,y,r.w-sw-8.0,32.0,13.0,p.fg,true,false)
-    form_field(mut s,slot(end,y,sw),"pick.markShape","",true,mark_shape_name(mark.kind,cur_shape))
+    header_picker(mut s,slot(end,y,sw),"pick.markShape",mark_shape_name(mark.kind,cur_shape))
     mark_shape_icon(end+(sw-18.0)/2.0,y+16.0,mark.kind,cur_shape,p.fg)
     y+=32.0
     let title=slot(r.x,y,r.w)
@@ -177,7 +177,7 @@ fn mark_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         mark_action_pair(mut s,r,y,"reverse",tr("反转方向","Reverse"),true,"unbend",tr("重置弯曲","Reset Curve"),st.bend!=0)
         y+=36.0
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     let title_open=group_heading(mut s,r,y,13,tr("标题样式","Title Style"),0.0)
     y+=32.0
     if title_open {
@@ -187,7 +187,7 @@ fn mark_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         mark_type_row(mut s,r,y,mark,st,line_col)
         y+=36.0
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     reset_control(mut s,r,y,"resetMark",tr("还原标注样式","Reset Style"),!mark_is_default(mark))
     reset_control(mut s,r,y+32.0,"delete",tr("删除标注","Delete Annotation"),true)
     y+64.0

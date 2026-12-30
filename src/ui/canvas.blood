@@ -72,8 +72,9 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
     let p=colors(dark)
     let m=map_ink(c,dark)
     let bg=m.paper
-    let clip=if exporting {Rect{x:0.0,y:0.0,w:s.w,h:s.h}}else{canvas_rect(s)}
-    if exporting || s.focus {
+    let presenting= !s.show.topics.is_empty() && !exporting
+    let clip=if exporting || presenting {Rect{x:0.0,y:0.0,w:s.w,h:s.h}}else{canvas_rect(s)}
+    if exporting || presenting || s.focus {
         Mac.clip(clip.x,clip.y,clip.w,clip.h)
         solid(clip,0.0,bg)
     }else{
@@ -123,8 +124,8 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
         }
     }
     if opening && s.motion.end==total {Mac.fade_group(false,fold)}
-    marks(mut s,p,exporting,m)
-    let many= !exporting && s.now.selected.len()>32 && s.now.selected.len()!=total
+    marks(mut s,p,exporting || presenting,m)
+    let many= !exporting && !presenting && s.now.selected.len()>32 && s.now.selected.len()!=total
     let selection:Set<str> = if many {selected_ids(s.now.selected)}else{Set.new()}
     for run in s.map.runs {
         if !opening && !clip.grow(24.0).crosses(cam.project(run.nodes)) {continue}
@@ -134,7 +135,7 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
             let it=s.map.items[i]
             let r=cam.project(it.rect)
             if !r.grow(24.0).crosses(clip) {continue}
-            if !exporting && z<0.20 && s.editing!=it.id {
+            if !exporting && !presenting && z<0.20 && s.editing!=it.id {
                 let color=if it.depth==0 {p.fg}else{m.branches[it.branch%m.branches.len()].line}
                 topic_box(it.shape,r,low(2.0,r.h/2.0),color,0.0,0)
                 if s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}) {
@@ -149,7 +150,7 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
                 tone=tint(m.spine,neutral,readable(neutral))
             }
             let ink=tone.line
-            let chosen= !exporting && (s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}))
+            let chosen= !exporting && !presenting && (s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}))
             let radius=topic_radius(it,c.skeleton,z)
             let base=it.depth==0 && it.fill=="Auto"
             let fg=topic_ink(it.style,c,tone.text)
@@ -218,7 +219,7 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
                 if styled {Mac.typeface("",0)}
             }
             if chosen {topic_box(it.shape,r.grow(2.0),radius+2.0,p.accent,1.6,0)}
-            if exporting {continue}
+            if exporting || presenting {continue}
             if s.highlight!="" && !it.tag_list.contains(s.highlight) {topic_box(it.shape,r,radius,bg|0xa8000000,0.0,0)}
             s.hits.push(Hit{key:"node",rect:r,arg:i})
             if !it.tag_list.is_empty() {

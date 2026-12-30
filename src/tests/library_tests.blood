@@ -278,7 +278,7 @@ test "corrupted library file is never overwritten on load or before write" {
         assert save_palette_item(mut s2,"恢复后配色",false)
 
         // Long UTF-8 duplicate names stay valid without splitting multi-byte chars
-        let long_name="枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十枝间配色风格测试名称一二三四五六七八九十"
+        let long_name="枝序配色风格测试名称一二三四五六七八九十枝序配色风格测试名称一二三四五六七八九十枝序配色风格测试名称一二三四五六七八九十枝序配色风格测试名称一二三四五六七八九十"
         assert valid_library_name(long_name)
         let dup=duplicate_library_name(long_name," 副本")
         assert valid_library_name(dup) && dup.ends_with(" 副本")

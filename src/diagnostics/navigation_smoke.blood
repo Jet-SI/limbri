@@ -126,9 +126,10 @@ fn navigation_smoke(mut s:App,output:str) needs { Mac } {
     click_control(mut s,"parentView",0,0)
     assert s.views.is_empty() && s.map.items.len()==13 && selected(s)==branch
     assert norm(s.cam.x-cam.x)<0.01 && norm(s.cam.y-cam.y)<0.01
+    click_control(mut s,"outline",0,0)
     let row=control_rect(s,"jump",1)
     down(mut s,Input{kind:2,x:row.x+24.0,y:row.y+16.0,count:2})
-    assert s.views.len()==1
+    assert s.views.len()==1 && !s.outline_open
     paste_text(mut s,"# Plan\n- One\n  - Two")
     assert s.map.items.len()==6 && s.now.doc.sheets[0].root.children.len()==4
     keyboard(mut s,21,1)

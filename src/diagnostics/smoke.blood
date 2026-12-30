@@ -68,18 +68,20 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     settings_event(mut s,Input{kind:16})
     assert !s.settings
     start_document(mut s,"MindMapClassic",true)
-    s.ai=true
     Mac.begin();paint(mut s)
     assert Mac.render("$output-sidebar.png",s.w,s.h)
-    let ai_button=control_rect(s,"extend",0)
+    let ai_button=control_rect(s,"ai.connect",0)
     point(mut s,2,ai_button.x+16.0,ai_button.y+16.0,0)
-    assert s.settings && s.settings_tab==3 && s.token==0
+    assert s.settings && s.settings_tab==3 && s.ai.token==0
     assert Mac.controls_test(general.x+14.0,general.y+4.0)
     settings_event(mut s,Input{kind:16})
-    s.ai=false
     assert s.map.items.len()==13
     let editors=s.clone()
     inline_smoke(mut editors,output)
+    let assistant=s.clone()
+    assistant_smoke(mut assistant,output)
+    let discussion=s.clone()
+    discussion_smoke(mut discussion,output)
     let design=s.clone()
     design_smoke(mut design,output)
     let nav=s.clone()
@@ -254,9 +256,9 @@ fn floating_smoke(mut s:App,output:str) needs { Mac } {
     constrain_panels(mut s);refresh(mut s,true)
     Mac.begin();paint(mut s);check_trays(s)
     assert Mac.render("$output-compact.png",s.w,s.h)
-    // Move the root behind the space between the save and history buttons.
+    // Move the root behind the space between the file menu and share buttons.
     let a=canvas_rect(s)
-    let px=a.x+a.w-126.0
+    let px=a.x+a.w-90.0
     let py=a.y+28.0
     let root=s.cam.project(s.map.items[0].rect)
     s.cam.x+=px-root.x-root.w/2.0;s.cam.y+=py-root.y-root.h/2.0
@@ -336,17 +338,23 @@ fn inline_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut s)
     assert Mac.render("$output-inline.png",s.w,s.h)
     s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
-    s.left=216.0;s.ai=true
+    assert s.left==0.0 && s.folded_side=="left"
+    toggle_panel(mut s,true)
+    assert s.left==280.0 && s.right==0.0 && s.folded_side=="right"
+    resize_panel(mut s,true,216.0)
     Mac.begin();paint(mut s);Mac.end()
     let draft="想法\n第二行 🌱"
     assert Mac.composer_test(draft)
-    s.ai=false;Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"outline",0,0)
+    assert s.outline_open && s.left==216.0 && take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==draft
+    keyboard(mut s,23,1);Mac.begin();paint(mut s);Mac.end()
+    assert !s.outline_open && s.left==0.0
     assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0
-    s.ai=true;Mac.begin();paint(mut s);Mac.end()
+    keyboard(mut s,23,1);Mac.begin();paint(mut s);Mac.end()
     assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==draft
     s.now.doc.id=uid()
     Mac.begin();paint(mut s);Mac.end()
-    assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0 && s.token==0
+    assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0 && s.ai.token==0
     s.home=true;Mac.begin();paint(mut s);Mac.end()
 }
 fn click_control(mut s:App,key:str,index:u64,mods:u64) needs { Mac } {

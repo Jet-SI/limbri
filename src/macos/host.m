@@ -58,6 +58,17 @@ static NSTextField *field;
 static NSTextField *tagField, *findField;
 static NSScrollView *composer;
 static NSString *composerScope;
+static NSUInteger draftBytes, draftContentHeight;
+static CGFloat draftMaxHeight;
+static NSUInteger draftHeight(void) {
+    NSTextView *input=composer.documentView;
+    if(!input.string.length)return 0;
+    // Use the same text container and insets as the native editor.
+    NSLayoutManager *layout=input.layoutManager;
+    [layout ensureLayoutForBoundingRect:NSMakeRect(0,0,NSWidth(composer.frame),draftMaxHeight) inTextContainer:input.textContainer];
+    CGFloat bottom=MAX(NSMaxY([layout usedRectForTextContainer:input.textContainer]),NSMaxY(layout.extraLineFragmentRect));
+    return (NSUInteger)MIN(draftMaxHeight,ceil(bottom+2*input.textContainerInset.height));
+}
 static BOOL composingDraft(void) {
     return composer && window.firstResponder==composer.documentView;
 }
@@ -251,13 +262,27 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
     if(!(modifiers(e.modifierFlags)&5) && e.characters.length &&
         [e.characters characterAtIndex:0]>=32 && [e.characters characterAtIndex:0]!=127 &&
         [e.characters characterAtIndex:0]<0xf700){
-        typing=e; post((Input){.kind=14});return;
+        typing=e; post((Input){.kind=14,.key=e.keyCode});return;
     }
     action(e.keyCode,modifiers(e.modifierFlags));
+}
+- (void)draftChanged:(NSNotification *)note {
+    // The text and caret are native. Invalidate the Blood layout only when
+    // the draft affects its height, placeholder or send state.
+    if(note.object!=composer.documentView || !composer.superview)return;
+    NSUInteger before=draftBytes;
+    draftBytes=[[(NSTextView *)note.object string] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger previous=draftContentHeight;
+    draftContentHeight=draftHeight();
+    if((!before)!=(!draftBytes) || (before>16000)!=(draftBytes>16000) || previous!=draftContentHeight)
+        post((Input){.kind=20});
 }
 - (void)menuAction:(NSMenuItem *)item {
     if(composingDraft() || tagField.currentEditor || findField.currentEditor){
         NSInteger key=item.tag%256;
+        // Move keyboard navigation to the outline while keeping the AI draft.
+        if(key==18 && composingDraft() && ![(NSTextView *)composer.documentView hasMarkedText])
+            [window makeFirstResponder:self];
         NSString *name=@{@0:@"selectAll:",@7:@"cut:",@8:@"copy:",@9:@"paste:",
             @6:((item.tag/256)&2 ? @"redo:" : @"undo:")}[@(key)];
         if(name){[NSApp sendAction:NSSelectorFromString(name) to:nil from:self];return;}
@@ -304,7 +329,7 @@ void lb_language(SLICE(preference)) {
         if(![choice isEqual:@"zh-Hans"] && ![choice isEqual:@"en"])
             choice=NSLocale.preferredLanguages.firstObject ?: @"en";
         english=![[choice componentsSeparatedByString:@"-"].firstObject.lowercaseString isEqual:@"zh"];
-        window.title=localized(@"Limbri · 枝间",@"Limbri");
+        window.title=localized(@"Limbri · 枝序",@"Limbri");
         settings.title=localized(@"设置",@"Settings");
         findField.placeholderString=localized(@"查找主题",@"Find topics");
         tagField.placeholderString=localized(@"添加标签，逗号分隔",@"Tags, separated by commas");
@@ -356,17 +381,17 @@ void lb_start(SLICE(folder)) {
                 BOOL partial=selection.length && selection.length<editor.string.length && !textEdits.count;
                 post((Input){.kind=24,.mods=partial?selection.location:0,.count=partial?selection.length:0});
             }];
-        // Smoke tests click the expanded toolbar. A small virtual display can
-        // otherwise move those controls into the Insert menu.
+        // Keep the preview and native event fixtures at the preferred size,
+        // even when the test runner uses a smaller virtual display.
         BOOL smoke=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke"];
-        NSRect rect=NSMakeRect(0,0,1024,640);
+        NSRect rect=NSMakeRect(0,0,1200,760);
         if(!smoke) {
             NSSize screen=NSScreen.mainScreen.visibleFrame.size;
             rect.size.width=MIN(screen.width-36,rect.size.width);
             rect.size.height=MIN(screen.height-72,rect.size.height);
         }
         window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
-        window.title=localized(@"Limbri · 枝间",@"Limbri");
+        window.title=localized(@"Limbri · 枝序",@"Limbri");
         configureTitlebar(window,@"LimbriEditor");
         window.minSize=NSMakeSize(840,500); window.acceptsMouseMovedEvents=YES;
         window.opaque=NO;
@@ -407,7 +432,11 @@ void lb_poll(Input *out) {
                     continue;
                 }
                 if(e.type==NSEventTypeKeyDown && composingDraft()){
-                    if(e.keyCode==53 && ![(NSTextView *)composer.documentView hasMarkedText]){
+                    BOOL marked=[(NSTextView *)composer.documentView hasMarkedText];
+                    if(!marked && (e.keyCode==36 || e.keyCode==76) && modifiers(e.modifierFlags)==1){
+                        post((Input){.kind=26});continue;
+                    }
+                    if(e.keyCode==53 && !marked){
                         [window makeFirstResponder:surface];continue;
                     }
                     [NSApp sendEvent:e];[NSApp updateWindows];continue;
@@ -2177,21 +2206,50 @@ uint64_t lb_edited(void) {return stringResult(editValue);}
 uint64_t lb_composer(uint64_t mode,SLICE(scope),double x,double y,double w,double h) {
     @autoreleasepool {
         if(!surface || (!mode && !composer))return 0;
+        if(mode==6)return draftBytes;
+        // A starter only fills an empty, visible draft. Keep normal IME and undo behavior.
+        if(mode==5){
+            NSTextView *input=composer.documentView;
+            if(!composer.superview || input.string.length || input.hasMarkedText)return 0;
+            [window makeFirstResponder:input];
+            [input insertText:TXT(scope) replacementRange:NSMakeRange(0,0)];
+            return draftBytes;
+        }
         NSString *identifier=TXT(scope);
         BOOL discard=!identifier.length || ![identifier isEqual:composerScope];
         if(composer && (!mode || discard)){
             if(composingDraft())[window makeFirstResponder:surface];
             [composer removeFromSuperview];
-            if(discard){composer=nil;composerScope=nil;}
+            if(discard){
+                [NSNotificationCenter.defaultCenter removeObserver:surface name:NSTextDidChangeNotification object:composer.documentView];
+                composer=nil;composerScope=nil;draftBytes=0;draftContentHeight=0;
+            }
         }
         if(mode==1){
             NSRect frame=NSMakeRect(round(x),round(y),round(w),round(h));
             if(!composer) {
                 composerScope=identifier;
                 composer=LimbriTextArea(frame,@"",localized(@"输入想法或粘贴大纲",@"Ideas or outline"));
+                [NSNotificationCenter.defaultCenter addObserver:surface selector:@selector(draftChanged:)
+                    name:NSTextDidChangeNotification object:composer.documentView];
             }
-            if(!NSEqualRects(composer.frame,frame))composer.frame=frame;
+            NSTextView *input=composer.documentView;
+            input.minSize=NSMakeSize(0,NSHeight(frame));
+            if(!NSEqualRects(composer.frame,frame)){
+                composer.frame=frame;
+                if(composingDraft() && !input.hasMarkedText)[input scrollRangeToVisible:input.selectedRange];
+            }
             if(!composer.superview)[surface addSubview:composer];
+            return draftBytes;
+        }else if(mode==4){
+            if(draftMaxHeight!=h || (composer && NSWidth(composer.frame)!=round(w))){
+                draftMaxHeight=h;
+                if(composer){
+                    [composer setFrameSize:NSMakeSize(round(w),NSHeight(composer.frame))];
+                    draftContentHeight=draftHeight();
+                }
+            }
+            return draftContentHeight;
         }else if(mode==2 && composer.superview){
             NSTextView *input=composer.documentView;
             return input.hasMarkedText ? 0 : stringResult(input.string);
@@ -2226,6 +2284,28 @@ uint64_t lb_query(uint64_t mode,SLICE(t),double x,double y,double width) {
         [window makeFirstResponder:findField];[findField.currentEditor selectAll:nil];
     }
     return 0;
+}
+// Count grapheme clusters (including spaces), CJK characters and word runs.
+// Called only on demand when the user opens the sheet statistics.
+typedef struct { uint64_t words,characters; } TitleCounts;
+void lb_tally(SLICE(title),TitleCounts *counts) {
+    @autoreleasepool {
+        NSString *s=TXT(title);
+        __block BOOL inWord=NO;
+        [s enumerateSubstringsInRange:NSMakeRange(0,s.length)
+            options:NSStringEnumerationByComposedCharacterSequences
+            usingBlock:^(NSString *g,NSRange range,NSRange enclosing,BOOL *stop) {
+                counts->characters++;
+                UTF32Char c=[g characterAtIndex:0];
+                if(CFStringIsSurrogateHighCharacter(c) && g.length>=2)
+                    c=CFStringGetLongCharacterForSurrogatePair(c,[g characterAtIndex:1]);
+                BOOL ideograph=(c>=0x3400 && c<=0x9fff) || (c>=0x20000 && c<=0x323af) ||
+                    (c>=0x3040 && c<=0x30ff) || (c>=0xac00 && c<=0xd7a3) || (c>=0xf900 && c<=0xfaff);
+                BOOL word=!ideograph && [NSCharacterSet.alphanumericCharacterSet longCharacterIsMember:c];
+                if(ideograph || (word && !inWord))counts->words++;
+                inWord=word;
+            }];
+    }
 }
 bool lb_name_before(SLICE(a),SLICE(b)) {
     @autoreleasepool {return [TXT(a) localizedStandardCompare:TXT(b)]==NSOrderedAscending;}
@@ -2308,6 +2388,25 @@ uint64_t lb_ask(SLICE(title),SLICE(detail),SLICE(choices)) {
         }else a.informativeText=body;
         for(NSString *label in [TXT(choices) componentsSeparatedByString:@"|"]) [a addButtonWithTitle:label];
         return [a runModal]-NSAlertFirstButtonReturn;
+    }
+}
+// Some map archives use application-specific extensions and have no registered UTType.
+@interface MapImportFilter : NSObject <NSOpenSavePanelDelegate>
+@end
+@implementation MapImportFilter
+- (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url {
+    if(url.hasDirectoryPath) return YES;
+    NSString *ext=url.pathExtension.lowercaseString;
+    return [ext hasSuffix:@"mind"] || [@[@"md",@"opml",@"zip"] containsObject:ext];
+}
+@end
+uint64_t lb_choose_import(void) {
+    @autoreleasepool {
+        NSOpenPanel *panel=[NSOpenPanel openPanel];
+        MapImportFilter *filter __attribute__((objc_precise_lifetime))=[MapImportFilter new];
+        panel.delegate=filter;
+        panel.message=localized(@"选择 Markdown、OPML 或导图压缩包。",@"Choose a Markdown outline, OPML file or mind map archive.");
+        return [panel runModal]==NSModalResponseOK?stringResult(panel.URL.path):0;
     }
 }
 uint64_t lb_choose(bool save,SLICE(ext),SLICE(name)) {
@@ -2751,6 +2850,100 @@ uint64_t lb_inspector_font(SLICE(initial), bool eastAsian, double x, double y, d
     }
 }
 
+// Numeric editing stays in the existing inspector slot. Track only this edit
+// so an uncommitted value cannot follow the selection to a different topic.
+static BOOL numberIsValid(NSString *text,NSInteger lo,NSInteger hi,BOOL automatic) {
+    if(!text.length)return automatic;
+    NSScanner *scan=[NSScanner scannerWithString:text];
+    scan.charactersToBeSkipped=nil;
+    NSInteger n;
+    return [scan scanInteger:&n] && scan.isAtEnd && n>=lo && n<=hi;
+}
+
+uint64_t lb_number_input(SLICE(initial),SLICE(label),SLICE(unit),int64_t lo,int64_t hi,
+                         bool automatic,double x,double y,double w) {
+    @autoreleasepool {
+        if(!window.isKeyWindow || !surface || w<28)return 0;
+        NSString *start=TXT(initial),*suffix=TXT(unit);
+        NSBox *box=[[NSBox alloc] initWithFrame:NSMakeRect(x,y,w,24)];
+        box.boxType=NSBoxCustom;box.cornerRadius=7;box.contentViewMargins=NSZeroSize;
+        box.fillColor=NSColor.textBackgroundColor;box.borderWidth=1;
+        box.borderColor=NSColor.secondaryLabelColor;
+        CGFloat trailing=suffix.length ? 22 : 3;
+        NSTextField *input=[[NSTextField alloc] initWithFrame:NSMakeRect(0,0,0,0)];
+        input.bordered=NO;input.bezeled=NO;input.drawsBackground=NO;
+        input.focusRingType=NSFocusRingTypeNone;input.usesSingleLineMode=YES;
+        input.cell.scrollable=YES;input.cell.wraps=NO;
+        input.font=[NSFont systemFontOfSize:13];input.stringValue=start;
+        input.accessibilityLabel=TXT(label);
+        input.accessibilityHelp=[NSString stringWithFormat:@"%lld–%lld",lo,hi];
+        [box addSubview:input];
+        if(suffix.length){
+            NSTextField *unitLabel=[NSTextField labelWithString:suffix];
+            unitLabel.textColor=NSColor.secondaryLabelColor;unitLabel.font=[NSFont systemFontOfSize:11];
+            unitLabel.frame=NSMakeRect(w-21,4,16,15);[box addSubview:unitLabel];
+        }
+        [surface addSubview:box];
+        CGFloat inset=w<44 ? 2 : 5;
+        CGFloat fh=ceil(input.cell.cellSize.height);
+        input.frame=NSMakeRect(inset,round((NSHeight(box.contentView.bounds)-fh)/2),
+                               NSWidth(box.contentView.bounds)-inset-trailing,fh);
+        if(![window makeFirstResponder:input]){[box removeFromSuperview];return 0;}
+        NSTextView *editor=(NSTextView *)input.currentEditor;
+        [editor selectAll:nil];[window displayIfNeeded];
+        NSString *accepted=nil;
+        while(window.isKeyWindow && input.currentEditor==editor && editor) {
+            @autoreleasepool {
+                NSEvent *e=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantFuture
+                    inMode:NSDefaultRunLoopMode dequeue:YES];
+                BOOL key=e.type==NSEventTypeKeyDown,marked=editor.hasMarkedText;
+                BOOL down=e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeRightMouseDown ||
+                          e.type==NSEventTypeOtherMouseDown;
+                BOOL outside=down && (e.window!=window ||
+                    !NSPointInRect([surface convertPoint:e.locationInWindow fromView:nil],box.frame));
+                BOOL command=key && (e.modifierFlags & NSEventModifierFlagCommand);
+                if(command && !marked) {
+                    NSString *cmd=@{@"a":@"selectAll:",@"x":@"cut:",@"c":@"copy:",@"v":@"paste:",
+                        @"z":(e.modifierFlags & NSEventModifierFlagShift) ? @"redo:" : @"undo:"}[e.charactersIgnoringModifiers.lowercaseString];
+                    if(cmd){[NSApp sendAction:NSSelectorFromString(cmd) to:nil from:input];continue;}
+                }
+                if(key && !marked && e.keyCode==53) break;
+                BOOL leave=outside || e.type==NSEventTypeScrollWheel || (command && !marked);
+                BOOL confirm=key && !marked && (e.keyCode==36 || e.keyCode==76 || e.keyCode==48);
+                if(leave || confirm) {
+                    NSString *v=[editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                    if(leave)[NSApp postEvent:e atStart:YES];
+                    if([v isEqualToString:start])break;
+                    if(numberIsValid(v,lo,hi,automatic)){
+                        accepted=v.length ? @(v.integerValue).stringValue : @"";break;
+                    }
+                    if(leave)break;
+                    box.borderColor=NSColor.systemRedColor;[editor selectAll:nil];NSBeep();continue;
+                }
+                if(key && !marked && (e.keyCode==125 || e.keyCode==126)){
+                    NSInteger step=(e.modifierFlags & NSEventModifierFlagShift) ? 10 : 1;
+                    // A computed font size can be fractional, e.g. 13.5 pt.
+                    double current=editor.string.doubleValue;
+                    if(!isfinite(current))current=lo;
+                    double target=e.keyCode==126 ? floor(current)+step : ceil(current)-step;
+                    NSInteger n=(NSInteger)MAX(lo,MIN(hi,target));
+                    [editor insertText:@(n).stringValue replacementRange:NSMakeRange(0,editor.string.length)];
+                    [editor selectAll:nil];
+                } else if(e.type!=NSEventTypeMouseMoved) {
+                    [NSApp sendEvent:e];[NSApp updateWindows];
+                }
+                if(!editor.hasMarkedText){
+                    BOOL valid=[editor.string isEqualToString:start] || numberIsValid(editor.string,lo,hi,automatic);
+                    box.borderColor=valid ? NSColor.secondaryLabelColor : NSColor.systemRedColor;
+                }
+            }
+        }
+        if(input.currentEditor)[window makeFirstResponder:surface];
+        [box removeFromSuperview];
+        return accepted ? stringResult(accepted)+1 : 0;
+    }
+}
+
 @interface InspectorInputPanel : NSPanel
 @end
 @implementation InspectorInputPanel
@@ -2989,6 +3182,11 @@ bool lb_inspector_test(void) {
         for(NSUInteger i=0;i<3;i++){
             if([plainMenu itemAtIndex:(NSInteger)i].image!=nil)return false;
         }
+
+        if(!numberIsValid(@"",8,72,YES) || numberIsValid(@"",0,100,NO) ||
+           !numberIsValid(@"-90",-90,90,NO) || numberIsValid(@"91",-90,90,NO) ||
+           !numberIsValid(@"960",72,960,YES) || numberIsValid(@"71",72,960,YES) ||
+           numberIsValid(@"13pt",8,72,YES) || numberIsValid(@"8.3",8,72,YES))return false;
 
         // 2. Inline input controller: IME protection, Enter commit, Esc cancel, resign-key cancel.
         NSAppearance *app=window ? window.appearance : nil;
@@ -3239,6 +3437,12 @@ uint64_t lb_request(SLICE(endpoint),SLICE(body)) {
     @autoreleasepool {
         requestToken++;[client invalidateAndCancel];client=nil;response=nil;
         if(!endpointLen)return 0;
+        // Offline smoke tests can inspect the actual outgoing JSON. Never
+        // read Keychain or contact a configured service during those tests.
+        if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]){
+            response=[NSData dataWithBytes:body length:bodyLen];
+            return requestToken;
+        }
         NSURL *url=[NSURL URLWithString:TXT(endpoint)];
         BOOL local=[@[@"localhost",@"127.0.0.1",@"::1",@"[::1]"] containsObject:url.host.lowercaseString];
         if(!url.host.length || url.user || url.password || url.query || url.fragment || !([url.scheme isEqual:@"https"] || (local && [url.scheme isEqual:@"http"])))return 0;
@@ -3384,31 +3588,6 @@ void lb_settings(bool open){
     [settings setFrameOrigin:[settings constrainFrameRect:frame toScreen:window.screen].origin];
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"]) [settings makeKeyAndOrderFront:nil];
 }
-uint64_t lb_checks(SLICE(rows),uint64_t bits){
-    @autoreleasepool {
-        NSArray *labels=[TXT(rows) componentsSeparatedByString:@"\n"];
-        NSInteger count=MIN(labels.count,40);
-        NSAlert *panel=[NSAlert new];panel.messageText=localized(@"预览",@"Preview");
-        [panel addButtonWithTitle:localized(@"应用",@"Apply")];[panel addButtonWithTitle:localized(@"取消",@"Cancel")];
-        NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(0,0,360,MIN(320,32*count))];
-        scroll.hasVerticalScroller=YES;
-        NSView *doc=[[NSView alloc]initWithFrame:NSMakeRect(0,0,340,32*count)];
-        NSMutableArray<NSButton *> *controls=[NSMutableArray array];
-        for(NSInteger i=0;i<count;i++){
-            NSButton *b=[NSButton checkboxWithTitle:labels[i] target:nil action:nil];
-            b.frame=NSMakeRect(4,(count-i-1)*32,332,30);
-            b.state=(bits & (1ULL<<i))?NSControlStateValueOn:NSControlStateValueOff;
-            b.toolTip=labels[i];[doc addSubview:b];[controls addObject:b];
-        }
-        scroll.documentView=doc;[doc scrollPoint:NSMakePoint(0,MAX(0,32*count-320))];
-        panel.accessoryView=scroll;
-        if([panel runModal]!=NSAlertFirstButtonReturn)return 0;
-        bits=0;
-        for(NSInteger i=0;i<count;i++)if(controls[i].state==NSControlStateValueOn)bits|=1ULL<<i;
-        return bits;
-    }
-}
-
 // Check for missing or duplicated items after rebuilding the menu bar.
 bool lb_language_test(void) {
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"])return false;

@@ -1,0 +1,371 @@
+namespace limbri
+
+// The smoke host echoes the outgoing body instead of touching the network.
+// Decode the same API envelope as a real reply, then drive the drawn controls.
+fn simulated_answer(result:Suggestion) -> str {
+    std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:std.json.encode(result)}}]})
+}
+
+fn check_composer_layout(s:App) needs { Mac } {
+    let ctx_arg=if s.ai.previous!="" {2u64}else if s.ai.new_map {0u64}else{1u64}
+    let chip=control_rect(s,"ai.context",ctx_arg)
+    let model=control_rect(s,"ai.connect",0)
+    assert chip.x>=12.0 && chip.x+chip.w<=s.left-12.0
+    if !s.ai.new_map {
+        let locate=control_rect(s,"ai.showTarget",0)
+        assert locate.x==20.0 && locate.w>=24.0 && locate.x+locate.w<=chip.x && chip.w==24.0
+    }
+    assert model.x>=12.0 && model.x+model.w<=s.left-52.0 && model.y+model.h<=s.h-12.0
+    if !s.ai.new_map && s.ai.previous=="" {
+        let scope=control_rect(s,"ai.scope",0)
+        assert scope.h==32.0 && chip.h==32.0 && scope.x+scope.w<=s.left-12.0
+        if s.left<232.0 {assert scope.y==chip.y+chip.h && scope.x==20.0}
+        else {assert scope.y==chip.y && scope.x>=chip.x+chip.w}
+    }
+    if s.ai.previous=="" {
+        let ask=control_rect(s,"ai.mode",2)
+        let grow=control_rect(s,"ai.mode",0)
+        let create=control_rect(s,"ai.mode",1)
+        // Mode selection lives inside the bottom composer, leaving generous input height above.
+        assert ask.h==32.0 && ask.y>=chip.y+chip.h+48.0 && ask.y==grow.y && grow.y==create.y
+        assert ask.x+ask.w<=grow.x+0.5 && grow.x+grow.w<=create.x+0.5 && create.x+create.w<=s.left-12.0
+        assert !create.crosses(model)
+    }else{
+        assert model.y>=chip.y+chip.h+48.0
+    }
+}
+
+fn assistant_smoke(mut s:App,output:str) needs { Mac } {
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    s.motion.reduced=true
+    let before=std.json.encode(s.now.doc)
+    let target=s.now.doc.sheets[0].root.children[0].clone()
+    let duplicate=target.children[0].title.clone()
+    s.now.selected=[target.id.clone()]
+    let prompt=tr("帮我把这个想法分成几个可以行动的方向。","Suggest practical ways to explore this idea.")
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-welcome.png",s.w,s.h)
+    check_composer_layout(s)
+    let gear=control_rect(s,"aiSettings",0)
+    // Verify responsive welcome and merged bottom composer at 168 pt (dark) and 360 pt (light).
+    let narrow_welcome=s.clone()
+    narrow_welcome.left=168.0;narrow_welcome.w=840.0;narrow_welcome.h=500.0;narrow_welcome.dark=true
+    constrain_panels(mut narrow_welcome);refresh(mut narrow_welcome,true)
+    Mac.begin();paint(mut narrow_welcome)
+    assert Mac.render("$output-ai-welcome-narrow.png",narrow_welcome.w,narrow_welcome.h)
+    check_composer_layout(narrow_welcome)
+    assert control_rect(narrow_welcome,"ai.showTarget",0).w>=Mac.measure(target.title,12.0,false)+8.0
+    narrow_welcome.cam.x-=1200.0
+    click_control(mut narrow_welcome,"ai.showTarget",0,0)
+    let shown=narrow_welcome.cam.project(narrow_welcome.map.items[1].rect)
+    assert shown.crosses(area(narrow_welcome)) && !narrow_welcome.ai.new_map
+    let long_title="2026 年度计划 · Budget and resources · December"
+    narrow_welcome.map.items[1].title=long_title.clone()
+    narrow_welcome.prefs.model="example-large-model-2026-12"
+    Mac.begin();paint(mut narrow_welcome);Mac.end()
+    let .Some(target_hit)=inspector_hit(narrow_welcome,"ai.showTarget",0) else {assert false;return}
+    let .Some(model_hit)=inspector_hit(narrow_welcome,"ai.connect",0) else {assert false;return}
+    assert target_hit.hint.contains(long_title) && model_hit.hint.contains(narrow_welcome.prefs.model)
+    let wide_welcome=s.clone()
+    wide_welcome.left=360.0
+    constrain_panels(mut wide_welcome);refresh(mut wide_welcome,true)
+    Mac.begin();paint(mut wide_welcome);Mac.end()
+    check_composer_layout(wide_welcome)
+
+    Mac.begin();paint(mut s);Mac.end()
+    let initial_chip=control_rect(s,"ai.context",1)
+    assert field_bounds(s,"ai.prepare",0).w==0.0
+    assert Mac.composer_test("1\n2\n3\n4\n5\n6\n7\n8\n9")
+    Mac.begin();paint(mut s);Mac.end()
+    assert control_rect(s,"ai.context",1).y<initial_chip.y
+    click_control(mut s,"ai.showTarget",0,0)
+    assert !s.ai.new_map && ai_has_draft(s) && selected(s)==target.id
+    click_control(mut s,"ai.context",1,0)
+    assert s.ai.new_map
+    Mac.begin();paint(mut s);Mac.end()
+    check_composer_layout(s)
+    click_control(mut s,"ai.mode",0,0)
+    assert !s.ai.new_map && Mac.composer_test(prompt)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.phase=="confirm" && s.ai.token==0 && s.ai.target==target.id
+    let confirm=control_rect(s,"ai.send",0)
+    down(mut s,Input{kind:2,x:confirm.x+8.0,y:confirm.y+8.0,count:2})
+    assert s.ai.token==0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-confirm.png",s.w,s.h)
+    click_control(mut s,"ai.edit",0,0)
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==prompt
+    let _=event(mut s,Input{kind:26,w:s.w,h:s.h})
+    let redirected=s.clone()
+    redirected.prefs.endpoint="https://example.invalid/"
+    send_ai(mut redirected)
+    assert redirected.ai.phase=="error" && redirected.ai.token==0
+    assert s.ai.phase=="confirm" && s.ai.token==0
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.send",0,0)
+    let cancelled=s.ai.token
+    assert cancelled>0 && s.ai.phase=="pending"
+    click_control(mut s,"ai.edit",0,0)
+    assert s.ai.token==0 && s.ai.phase==""
+    click_control(mut s,"ai.prepare",0,0)
+    click_control(mut s,"ai.send",0,0)
+    let token=s.ai.token
+    assert token!=0 && token!=cancelled
+    let request=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
+    assert request.messages.len()==2 && request.model=="Demo"
+    assert request.messages[1].content=="${target.title}\n$prompt"
+    let result=Suggestion{title:"Plan",children:[
+        Suggestion{title:tr("观察生活","Observe"),children:[Suggestion{title:tr("随身记录","Keep a journal")},Suggestion{title:tr("每周回顾","Weekly review")}]},
+        Suggestion{title:move duplicate},
+        Suggestion{title:tr("寻找新视角","Fresh perspectives")},
+        Suggestion{title:tr("做一个原型","Make a prototype")}]}
+    let reply=simulated_answer(result)
+    // Choosing another node while waiting must not redirect the write.
+    s.now.selected=[s.now.doc.sheets[0].root.children[1].id.clone()]
+    receive_ai(mut s,cancelled,reply)
+    assert s.ai.phase=="pending" && s.ai.token==token
+    receive_ai(mut s,token,reply)
+    assert s.ai.phase=="review" && s.ai.chosen==13 && s.ai.token==0
+    assert std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-review.png",s.w,s.h)
+    assert control_rect(s,"aiSettings",0).y==gear.y && control_rect(s,"aiSettings",0).x==gear.x
+    click_control(mut s,"ai.pick",2,0)
+    assert s.ai.chosen==9
+    let retry=s.clone()
+    click_control(mut retry,"ai.retry",0,0)
+    assert retry.ai.phase=="confirm" && retry.ai.token==0 && retry.ai.target==target.id
+    assert retry.ai.prompt==prompt && retry.ai.proposal is .None
+    let stale=s.clone()
+    let _=change(mut stale.now.doc.sheets[0].root,stale.ai.target,.Title("Renamed"))
+    insert_ai(mut stale)
+    assert stale.ai.phase=="error" && !dirty(stale)
+    let none=s.clone()
+    click_control(mut none,"ai.pick",0,0)
+    click_control(mut none,"ai.pick",3,0)
+    assert none.ai.chosen==0 && field_bounds(none,"ai.apply",0).w==0.0
+    insert_ai(mut none)
+    assert !dirty(none)
+    let narrow=s.clone()
+    narrow.left=168.0;narrow.w=840.0;narrow.h=500.0;narrow.dark=true
+    constrain_panels(mut narrow)
+    Mac.begin();paint(mut narrow)
+    assert Mac.render("$output-ai-narrow.png",narrow.w,narrow.h)
+    let foot=control_rect(narrow,"ai.apply",0)
+    assert foot.x+foot.w<=narrow.left && foot.y+foot.h<=narrow.h
+    let manual=s.clone()
+    manual.cam.zoom(600.0,380.0,1.1)
+    manual.cam.x-=500.0
+    insert_ai(mut manual)
+    assert manual.ai.phase=="done" && manual.cam.z==1.1 && !manual.cam.fitted
+    let added=manual.now.doc.sheets[0].root.children[0].children[2]
+    let branch=manual.cam.project(subtree_bounds(manual.map,index_of(manual.map,added.id)))
+    assert branch.x>=area(manual).x && branch.x+branch.w<=area(manual).x+area(manual).w
+    s.cam=center(s.map.bounds,area(s),true)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.past.len()==1
+    assert matches_fit(s,area(s)) && selected(s)==s.now.doc.sheets[0].root.children[1].id
+    assert control_rect(s,"aiSettings",0).y==gear.y && control_rect(s,"aiSettings",0).x==gear.x
+    assert s.now.doc.sheets[0].root.children[0].children.len()==4
+    assert s.now.doc.sheets[0].root.children[0].children[2].children.len()==2
+    assert s.now.doc.sheets[0].root.children[1].children.len()==2
+    assert !std.json.encode(s.now.doc).contains(prompt)
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-done.png",s.w,s.h)
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==before && !dirty(s)
+    assert s.ai.phase==""
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.mode",1,0)
+    assert Mac.composer_test("only this text")
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.prepare",0,0)
+    click_control(mut s,"ai.send",0,0)
+    let create=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
+    assert create.messages[1].content=="only this text"
+    receive_ai(mut s,s.ai.token,"{}")
+    assert s.ai.phase=="error" && !dirty(s)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.edit",0,0)
+    assert s.ai.new_map && take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="only this text"
+    click_control(mut s,"ai.prepare",0,0)
+    click_control(mut s,"ai.send",0,0)
+    let large=Suggestion{title:"Plan"}
+    for i in 0..30u64 {large.children.push(Suggestion{title:"$i · A long branch that wraps onto several lines"})}
+    receive_ai(mut s,s.ai.token,simulated_answer(large))
+    Mac.begin();paint(mut s);Mac.end()
+    let button=control_rect(s,"ai.apply",0)
+    assert s.ai.limit>0.0
+    scroll(mut s,Input{x:28.0,y:220.0,dy: -10000.0})
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.ai.offset==s.ai.limit && field_bounds(s,"ai.pick",0).w==0.0
+    assert control_rect(s,"ai.apply",0).y==button.y
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-scroll.png",s.w,s.h)
+    click_control(mut s,"ai.pick",29,0)
+    click_control(mut s,"ai.apply",0,0)
+    assert dirty(s) && s.now.doc.sheets[0].root.title=="Plan"
+    assert s.now.doc.sheets[0].root.children.len()==29
+    assert s.ai.phase=="" && s.ai.prompt=="" && s.ai.proposal is .None
+    assert Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0
+    reset_ai(mut s,true)
+}
+
+fn simulated_discussion(reply:BranchReply) -> str {
+    std.json.encode(Answer{choices:[Choice{message:Message{role:"assistant",content:std.json.encode(reply)}}]})
+}
+
+fn discussion_smoke(mut s:App,output:str) needs { Mac } {
+    s.prefs.endpoint="http://localhost:8080/v1/chat/completions";s.prefs.model="Demo"
+    s.motion.reduced=true
+    let target=s.now.doc.sheets[0].root.children[0].clone()
+    target.collapsed=true
+    target.details=Details{note:"Local note",link:"https://private.invalid",tags:["Local tag"]}
+    s.now.doc.sheets[0].root.children[0]=target.clone()
+    s.now.doc.sheets[0].root.children[1].title=target.title.clone()
+    s.now.doc.sheets[0].root.children[1].children[0].title="Outside the branch"
+    s.now.doc.sheets.push(sheet("Other sheet",node("Off-sheet content")))
+    let before=std.json.encode(s.now.doc)
+    s.now.selected=[target.id.clone()]
+    s.left=0.0
+    refresh(mut s,true)
+    action(mut s,"discussBranch",0)
+    assert s.left>0.0 && s.ai.discuss && s.ai.whole
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-ask.png",s.w,s.h)
+    check_composer_layout(s)
+    let ask_dark=s.clone()
+    ask_dark.dark=true
+    Mac.begin();paint(mut ask_dark)
+    assert Mac.render("$output-ai-ask-dark.png",ask_dark.w,ask_dark.h)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.scope",0,0)
+    assert !s.ai.whole
+    click_control(mut s,"ai.quick",2,0)
+    let starter=ai_starter(s.ai,2)
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))==starter
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.context.rows.len()==1 && !ai_payload(s.ai).contains(target.children[0].title)
+    let short=s.clone()
+    click_control(mut short,"ai.send",0,0)
+    receive_ai(mut short,short.ai.token,simulated_discussion(BranchReply{answer:"Only the title",refs:[1]}))
+    Mac.begin();paint(mut short);Mac.end()
+    assert short.ai.phase=="review" && field_bounds(short,"ai.apply",0).w==0.0
+    click_control(mut short,"ai.follow",0,0)
+    assert short.ai.previous!="" && !short.ai.whole
+    Mac.begin();paint(mut short);Mac.end()
+    check_composer_layout(short)
+    click_control(mut short,"ai.showTarget",0,0)
+    assert short.ai.previous!="" && selected(short)==target.id
+    click_control(mut short,"ai.context",2,0)
+    assert short.ai.previous=="" && !short.ai.whole && short.ai.discuss
+    // The native draft is shared by the test windows. Restore the original input.
+    click_control(mut s,"ai.edit",0,0)
+    assert Mac.composer_test(starter)
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.scope",0,0)
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.phase=="confirm" && s.ai.context.rows.len()==3 && s.ai.context.folded==2 && s.ai.token==0
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-scope.png",s.w,s.h)
+    click_control(mut s,"ai.send",0,0)
+    let body=take_text(Mac.response())
+    assert !body.contains(target.id) && !body.contains("Local note") && !body.contains("Local tag")
+    assert !body.contains("private.invalid") && !body.contains("Outside the branch") && !body.contains("Off-sheet content")
+    let request=std.json.decode<Request>(body) ?? {assert false;return}
+    let q=std.json.decode<BranchQuestion>(request.messages[1].content) ?? {assert false;return}
+    assert q.question==starter && q.previous=="" && q.topics.len()==3 && q.topics[1].title==target.children[0].title
+    let answer=tr("已经有记录和收集素材的步骤，还可以补上定期回顾。","Capture and collection are covered. A regular review is missing.")
+    let proposal=tr("每周回顾","Weekly review")
+    let reply=simulated_discussion(BranchReply{answer:answer.clone(),refs:[2],suggestions:[Suggestion{title:proposal.clone()}]})
+    let stale=s.clone()
+    stale.now.doc.sheets[0].root.children[0].children[1].title="Updated"
+    receive_ai(mut stale,stale.ai.token,reply)
+    assert stale.ai.phase=="error" && !ai_can_retry(stale.ai) && !dirty(stale)
+    let switched=s.clone()
+    switched.now.page=1
+    receive_ai(mut switched,switched.ai.token,reply)
+    assert switched.ai.phase=="error" && !dirty(switched)
+    let moved=s.clone()
+    let moved_node=moved.now.doc.sheets[0].root.children.try_remove(0) ?? {assert false;return}
+    moved.now.doc.sheets[0].root.children[0].title=moved.now.doc.sheets[0].root.title.clone()
+    moved.now.doc.sheets[0].root.children[0].children.push(move moved_node)
+    receive_ai(mut moved,moved.ai.token,reply)
+    assert moved.ai.phase=="error" && !dirty(moved)
+    s.now.selected=[s.now.doc.sheets[0].root.children[1].id.clone()]
+    receive_ai(mut s,s.ai.token,reply)
+    assert s.ai.phase=="review" && s.ai.chosen==0 && std.json.encode(s.now.doc)==before
+    Mac.begin();paint(mut s)
+    assert Mac.render("$output-ai-answer.png",s.w,s.h)
+    assert field_bounds(s,"ai.apply",0).w==0.0
+    click_control(mut s,"ai.ref",2,0)
+    assert selected(s)==target.children[0].id && index_of(s.map,selected(s))<s.map.items.len()
+    assert std.json.encode(s.now.doc)==before && !dirty(s)
+    let notes=s.clone()
+    click_control(mut notes,"ai.note",0,0)
+    assert notes.ai.phase=="note" && notes.ai.old_note=="Local note" && !dirty(notes)
+    Mac.begin();paint(mut notes)
+    assert Mac.render("$output-ai-note.png",notes.w,notes.h)
+    let conflict=notes.clone()
+    conflict.now.doc.sheets[0].root.children[0].details.note="Hand edit"
+    click_control(mut conflict,"ai.append",0,0)
+    assert !dirty(conflict) && conflict.now.doc.sheets[0].root.children[0].details.note=="Hand edit"
+    assert conflict.ai.phase=="note" && conflict.ai.old_note=="Hand edit" && conflict.ai.answer==answer
+    click_control(mut conflict,"ai.edit",0,0)
+    assert conflict.ai.phase=="review" && conflict.ai.answer==answer
+    click_control(mut notes,"ai.append",0,0)
+    assert notes.past.len()==1 && notes.ai.phase=="done"
+    let info=notes.now.doc.sheets[0].root.children[0].details
+    assert info.note=="Local note\n\n$answer" && info.link==target.details.link && info.tags[0]=="Local tag"
+    assert notes.now.doc.sheets[0].root.children[1].details.note==""
+    ai_roundtrip(notes,"$output-ai-note.limbri")
+    history(mut notes,false)
+    assert std.json.encode(notes.now.doc)==before && !dirty(notes)
+
+    // Looking at a citation must not retarget the follow-up or include the note.
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.follow",0,0)
+    assert s.ai.previous.contains(starter) && s.ai.previous.contains(answer) && s.ai.previous.contains(proposal)
+    assert s.ai.target==target.id && Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0)==0
+    assert Mac.composer_test("Which day?")
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.prepare",0,0)
+    assert s.ai.phase=="confirm" && s.ai.target==target.id
+    click_control(mut s,"ai.send",0,0)
+    let next=std.json.decode<Request>(take_text(Mac.response())) ?? {assert false;return}
+    let question=std.json.decode<BranchQuestion>(next.messages[1].content) ?? {assert false;return}
+    assert question.previous==s.ai.previous && question.question=="Which day?" && question.topics.len()==3
+    let friday=simulated_discussion(BranchReply{answer:"Friday",refs:[1],suggestions:[Suggestion{title:"Friday"},Suggestion{title:"Monday"}]})
+    receive_ai(mut s,s.ai.token,friday)
+    assert s.ai.chosen==0 && s.ai.phase=="review"
+    Mac.begin();paint(mut s);Mac.end()
+    click_control(mut s,"ai.pick",0,0)
+    let small=s.clone()
+    small.w=840.0;small.h=500.0;small.left=168.0;small.dark=true
+    constrain_panels(mut small)
+    Mac.begin();paint(mut small)
+    assert Mac.render("$output-ai-small.png",small.w,small.h)
+    assert control_rect(small,"ai.apply",0).y+32.0<=small.h
+    click_control(mut small,"ai.follow",0,0)
+    assert small.ai.previous.contains("Which day?") && !small.ai.previous.contains(starter)
+    click_control(mut s,"ai.apply",0,0)
+    assert s.ai.phase=="done" && s.past.len()==1 && s.ai.previous==""
+    assert s.now.doc.sheets[0].root.children[0].children.len()==3
+    assert s.now.doc.sheets[0].root.children[0].children[2].title=="Friday"
+    assert s.now.doc.sheets[0].root.children[1].children.len()==2
+    assert !encode_map(s.now.doc).contains("Which day?")
+    ai_roundtrip(s,"$output-ai-branch.limbri")
+    click_control(mut s,"ai.locate",0,0)
+    assert selected(s)==s.now.doc.sheets[0].root.children[0].children[2].id
+    history(mut s,false)
+    assert std.json.encode(s.now.doc)==before && !dirty(s) && s.ai.phase==""
+    reset_ai(mut s,true)
+}
+
+fn ai_roundtrip(s:App,file:str) needs { Mac } {
+    let data=encode_map(s.now.doc)
+    assert !data.contains(s.ai.prompt) && Mac.write(file,data,false)
+    let .Some(reopened)=decode(take_text(Mac.read(file))) else {assert false;return}
+    assert std.json.encode(reopened)==std.json.encode(s.now.doc)
+}

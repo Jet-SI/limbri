@@ -6,11 +6,11 @@ struct BranchView {
 }
 fn relative_camera(s:App) -> Camera {
     let a=area(s)
-    Camera{x:s.cam.x-a.x-a.w/2.0,y:s.cam.y-a.y-a.h/2.0,z:s.cam.z}
+    Camera{x:s.cam.x-a.x-a.w/2.0,y:s.cam.y-a.y-a.h/2.0,z:s.cam.z,fitted:s.cam.fitted}
 }
 fn restore_camera(mut s:App,cam:Camera) {
     let a=area(s)
-    s.cam=Camera{x:cam.x+a.x+a.w/2.0,y:cam.y+a.y+a.h/2.0,z:cam.z}
+    s.cam=Camera{x:cam.x+a.x+a.w/2.0,y:cam.y+a.y+a.h/2.0,z:cam.z,fitted:cam.fitted}
 }
 fn branch_layout(sh:Sheet,n:Node) -> Layout needs { Mac } {
     let local=Sheet{id:sh.id.clone(),title:sh.title.clone(),root:copy_branch(sh.root,n),canvas:sh.canvas.clone()}

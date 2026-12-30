@@ -26,7 +26,7 @@ test "long titles retain joined emoji, newlines and the final suffix" {
     provide { Mac } {
         Mac.prepare("../assets")
         let title=""
-        for i in 0..64u64 {title.push("枝间👩🏽‍💻年度报告 $i · ")}
+        for i in 0..64u64 {title.push("枝序👩🏽‍💻年度报告 $i · ")}
         title.push("最终版")
         let l=layout(sheet("主图",node(title)))
         let lines=l.items[0].lines
@@ -63,4 +63,27 @@ test "preferences without a language keep previous settings and follow the syste
     let p=std.json.decode<Prefs>("{\"zoom\":125,\"grid\":false,\"recent\":[\"/tmp/文件.limbri\"],\"palette\":\"Ocean\"}")?
     assert p.language=="" && p.zoom==125 && !p.grid && p.palette=="Ocean"
     assert p.recent.len()==1 && p.recent[0]=="/tmp/文件.limbri"
+}
+
+test "narrow windows preserve custom sidebar widths and manual closures" {
+    provide { Mac } {
+        let s=App{now:Snapshot{doc:document(node("Root")),page:0,selected:[],rev:0},prefs:Prefs{},folder:"",left:240.0,right:260.0}
+        s.w=1084.0
+        balance_panels(mut s)
+        assert canvas_rect(s).w==560.0 && s.folded_side==""
+        s.w=1083.0
+        balance_panels(mut s)
+        assert s.left==0.0 && s.folded_side=="left" && s.right==260.0
+        toggle_panel(mut s,true)
+        assert s.left==240.0 && s.folded_side=="right" && s.right==0.0
+        s.w=1200.0
+        balance_panels(mut s)
+        assert s.left==240.0 && s.right==260.0
+        toggle_panel(mut s,true)
+        s.w=840.0
+        balance_panels(mut s)
+        s.w=1200.0
+        balance_panels(mut s)
+        assert s.left==0.0 && s.right==260.0 && s.folded_side==""
+    }
 }

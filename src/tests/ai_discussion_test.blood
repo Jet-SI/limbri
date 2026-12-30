@@ -1,0 +1,195 @@
+namespace limbri
+
+fn ai_disc_node(id:str, title:str) -> Node {
+    Node{id:id.clone(), title:title.clone(), children:[], collapsed:false}
+}
+
+fn ai_disc_sample_branch() -> Node {
+    let root=ai_disc_node("SECRET_ID_ROOT", "准备")
+    root.details=Details{
+        note:"SECRET_NOTE",
+        link:"https://secret.invalid/doc",
+        tags:["SECRET_TAG"],
+        image:.Some("SECRET_IMAGE")
+    }
+    root.annotations=[Mark{kind:"boundary", members:["SECRET_ID_C1"], label:"SECRET_MARK"}]
+    let c1=ai_disc_node("SECRET_ID_C1", "打包")
+    c1.details.note="SECRET_CHILD_NOTE"
+    let c2=ai_disc_node("SECRET_ID_C2", "更新说明")
+    root.children=[move c1, move c2]
+    move root
+}
+
+test "ai_payload preserves plain-text format for standard expand and new map" {
+    let branch=ai_disc_sample_branch()
+    let .Some(ctx)=ai_branch_context(branch) else {assert false; return}
+
+    let expand=Assistant{
+        new_map:false, discuss:false, whole:false,
+        context:ctx.clone(),
+        doc:"SECRET_DOC", page:"SECRET_PAGE", target:"SECRET_TARGET",
+        path:"SECRET_PATH", old_note:"SECRET_OLD_NOTE", previous:"SECRET_PREV",
+        title:"发布计划", prompt:"列出三个验收点"
+    }
+    assert ai_payload(expand)=="发布计划\n列出三个验收点"
+
+    let new_map=Assistant{
+        new_map:true, discuss:false, whole:false,
+        context:move ctx,
+        doc:"SECRET_DOC", page:"SECRET_PAGE", target:"SECRET_TARGET",
+        path:"SECRET_PATH", old_note:"SECRET_OLD_NOTE", previous:"SECRET_PREV",
+        title:"不应出现", prompt:"一句话生成导图"
+    }
+    assert ai_payload(new_map)=="一句话生成导图"
+}
+
+test "ai_payload in branch and discussion modes sends only authorized fields and previous" {
+    let branch=ai_disc_sample_branch()
+    let .Some(ctx)=ai_branch_context(branch) else {assert false; return}
+
+    let a=Assistant{
+        new_map:false, discuss:true, whole:true,
+        context:ctx.clone(),
+        doc:"SECRET_DOC", page:"SECRET_PAGE", target:"SECRET_TARGET",
+        path:"发布计划 › 准备", old_note:"SECRET_OLD_NOTE",
+        endpoint:"https://secret.invalid/v1/chat/completions", model:"secret-model",
+        title:"准备", prompt:"还缺哪些发布检查？",
+        previous:"问：先总结这一支\n答：已有打包和更新说明"
+    }
+    let payload=ai_payload(a)
+    let decoded=std.json.decode<BranchQuestion>(payload) ?? {assert false; return}
+    assert decoded.question=="还缺哪些发布检查？"
+    assert decoded.previous=="问：先总结这一支\n答：已有打包和更新说明"
+    assert decoded.topics.len()==3
+    assert decoded.topics[0].number==1 && decoded.topics[0].parent==0 && decoded.topics[0].title=="准备"
+    assert decoded.topics[1].number==2 && decoded.topics[1].parent==1 && decoded.topics[1].title=="打包"
+    assert decoded.topics[2].number==3 && decoded.topics[2].parent==1 && decoded.topics[2].title=="更新说明"
+
+    assert !payload.contains("SECRET_ID_ROOT")
+    assert !payload.contains("SECRET_ID_C1")
+    assert !payload.contains("SECRET_ID_C2")
+    assert !payload.contains("SECRET_NOTE")
+    assert !payload.contains("SECRET_CHILD_NOTE")
+    assert !payload.contains("SECRET_TAG")
+    assert !payload.contains("SECRET_IMAGE")
+    assert !payload.contains("SECRET_MARK")
+    assert !payload.contains("SECRET_DOC")
+    assert !payload.contains("SECRET_PAGE")
+    assert !payload.contains("SECRET_TARGET")
+    assert !payload.contains("SECRET_OLD_NOTE")
+    assert !payload.contains("secret.invalid")
+    assert !payload.contains("secret-model")
+    assert !payload.contains("发布计划 › 准备")
+
+    // Whole-branch expand (non-discussion) also uses BranchQuestion with previous.
+    let expand_branch=Assistant{
+        new_map:false, discuss:false, whole:true,
+        context:move ctx,
+        prompt:"补全测试项",
+        previous:"问：上一轮\n答：已列打包"
+    }
+    let branch_payload=ai_payload(expand_branch)
+    let decoded2=std.json.decode<BranchQuestion>(branch_payload) ?? {assert false; return}
+    assert decoded2.question=="补全测试项"
+    assert decoded2.previous=="问：上一轮\n答：已列打包"
+    assert decoded2.topics.len()==3
+}
+
+test "ai_parse_result validates, deduplicates, and rejects invalid discussion refs" {
+    let branch=ai_disc_sample_branch()
+    let .Some(ctx)=ai_branch_context(branch) else {assert false; return}
+    let a=Assistant{discuss:true, whole:true, context:ctx.clone()}
+
+    // Valid reply with duplicate refs preserves order and deduplicates.
+    let valid_json="{\"answer\":\"  已列打包与更新说明，建议补充回滚演练。 \",\"refs\":[2,1,2,3,1],\"suggestions\":[{\"title\":\"回滚演练\",\"children\":[{\"title\":\"验证旧包\",\"children\":[]}]}]}"
+    let .Some(parsed)=ai_parse_result(mut a, valid_json) else {assert false; return}
+    assert parsed.title=="Answer"
+    assert parsed.children.len()==1 && parsed.children[0].title=="回滚演练"
+    assert parsed.children[0].children.len()==1 && parsed.children[0].children[0].title=="验证旧包"
+    assert a.answer=="已列打包与更新说明，建议补充回滚演练。"
+    assert a.refs.len()==3 && a.refs[0]==2 && a.refs[1]==1 && a.refs[2]==3
+
+    // Exactly 8 refs (with duplicates) is allowed.
+    let eight_refs="{\"answer\":\"八条引用\",\"refs\":[1,2,3,1,2,3,1,2],\"suggestions\":[]}"
+    let .Some(parsed8)=ai_parse_result(mut a, eight_refs) else {assert false; return}
+    assert parsed8.children.is_empty()
+    assert a.answer=="八条引用"
+    assert a.refs.len()==3 && a.refs[0]==1 && a.refs[1]==2 && a.refs[2]==3
+
+    // Out-of-range ref 0 is rejected without overwriting previous state.
+    let zero_ref="{\"answer\":\"非法零号\",\"refs\":[0],\"suggestions\":[]}"
+    assert ai_parse_result(mut a, zero_ref) is .None
+    assert a.answer=="八条引用" && a.refs.len()==3
+
+    // Out-of-range ref > rows.len() (4 > 3) is rejected.
+    let high_ref="{\"answer\":\"越界编号\",\"refs\":[1,4],\"suggestions\":[]}"
+    assert ai_parse_result(mut a, high_ref) is .None
+    assert a.answer=="八条引用" && a.refs.len()==3
+
+    // More than 8 refs (9 entries) is rejected even if all numbers are in range.
+    let nine_refs="{\"answer\":\"超过上限\",\"refs\":[1,1,1,1,1,1,1,1,1],\"suggestions\":[]}"
+    assert ai_parse_result(mut a, nine_refs) is .None
+    assert a.answer=="八条引用" && a.refs.len()==3
+}
+
+test "ai_parse_result rejects empty, whitespace, oversized, and malformed replies" {
+    let branch=ai_disc_sample_branch()
+    let .Some(ctx)=ai_branch_context(branch) else {assert false; return}
+    let a=Assistant{discuss:true, whole:true, context:ctx.clone(), answer:"保留旧值", refs:[1]}
+
+    assert ai_parse_result(mut a, "") is .None
+    assert ai_parse_result(mut a, "   \n\t ") is .None
+    assert ai_parse_result(mut a, "not json") is .None
+    assert ai_parse_result(mut a, "{\"answer\":\"\",\"refs\":[],\"suggestions\":[]}") is .None
+    assert ai_parse_result(mut a, "{\"answer\":\"  \\n\\t  \",\"refs\":[1],\"suggestions\":[]}") is .None
+    assert a.answer=="保留旧值" && a.refs.len()==1 && a.refs[0]==1
+
+    // Answer exceeding 12000 bytes is rejected.
+    let block="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let kb="$block$block$block$block$block$block$block$block$block$block$block$block$block$block$block$block"
+    let big=""
+    for _ in 0..12u64 {big.push(kb)}
+    big.push("extra")
+    assert big.len>12000
+    assert ai_parse_result(mut a, "{\"answer\":\"$big\",\"refs\":[],\"suggestions\":[]}") is .None
+    assert a.answer=="保留旧值"
+
+    // Non-discussion mode parses standard Suggestion and rejects empty/invalid.
+    let std_a=Assistant{discuss:false, whole:false}
+    let .Some(tree)=ai_parse_result(mut std_a, "{\"title\":\"根\",\"children\":[{\"title\":\"分支\",\"children\":[]}]}") else {assert false; return}
+    assert tree.title=="根" && tree.children.len()==1 && tree.children[0].title=="分支"
+    assert std_a.answer=="" && std_a.refs.is_empty()
+    assert ai_parse_result(mut std_a, "") is .None
+    assert ai_parse_result(mut std_a, "{\"answer\":\"不是树\"}") is .None
+}
+
+test "ai_parse_result rejects unknown action or write fields in replies and suggestions" {
+    let branch=ai_disc_sample_branch()
+    let .Some(ctx)=ai_branch_context(branch) else {assert false; return}
+    let a=Assistant{discuss:true, whole:true, context:ctx.clone(), answer:"初始", refs:[1]}
+
+    // Extra top-level command/mutation fields must be denied.
+    assert ai_parse_result(mut a, "{\"answer\":\"ok\",\"refs\":[1],\"suggestions\":[],\"action\":\"delete\"}") is .None
+    assert ai_parse_result(mut a, "{\"answer\":\"ok\",\"refs\":[1],\"suggestions\":[],\"target\":\"SECRET_ID_C1\"}") is .None
+    assert ai_parse_result(mut a, "{\"answer\":\"ok\",\"refs\":[1],\"suggestions\":[],\"write_note\":\"overwrite\"}") is .None
+    assert ai_parse_result(mut a, "{\"answer\":\"ok\",\"refs\":[1],\"suggestions\":[],\"open_url\":\"https://evil.invalid\"}") is .None
+
+    // Extra field nested inside suggestions must also be denied.
+    let bad_suggestion="{\"answer\":\"ok\",\"refs\":[1],\"suggestions\":[{\"title\":\"建议\",\"children\":[],\"command\":\"replace_file\"}]}"
+    assert ai_parse_result(mut a, bad_suggestion) is .None
+    assert a.answer=="初始" && a.refs.len()==1 && a.refs[0]==1
+
+    // Standard mode also denies unknown fields on Suggestion.
+    let std_a=Assistant{discuss:false, whole:false}
+    assert ai_parse_result(mut std_a, "{\"title\":\"根\",\"children\":[],\"action\":\"delete_all\"}") is .None
+    assert ai_parse_result(mut std_a, "{\"title\":\"根\",\"children\":[{\"title\":\"子\",\"children\":[],\"note\":\"injected\"}]}") is .None
+}
+
+test "ai_target_path formats parent breadcrumb for nested topic and plain title for root" {
+    let root=ai_disc_node("r", "发布计划")
+    let sub=ai_disc_node("p", "准备")
+    root.children=[move sub]
+    assert ai_target_path(root, "r", "", "").1=="发布计划"
+    let place=ai_target_path(root, "p", "", "")
+    assert place.0=="r" && place.1=="发布计划 › 准备"
+}

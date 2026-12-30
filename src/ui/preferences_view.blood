@@ -84,7 +84,7 @@ fn pref_editor_tab(mut s:App,p:Ink) needs { Mac } {
     }
 
     pref_section(x,340.0,160.0,tr("默认配色","Default palette"),p)
-    let pal_name=tr("枝间默认","Limbri")
+    let pal_name=palette_name(0)
     for j in 0..8u64 {if palette(j)==s.prefs.palette {pal_name=palette_name(j)}}
     pref_value(688.0,340.0,20.0,pal_name,p)
 
@@ -125,13 +125,13 @@ fn pref_shortcut_group(x:f64,y:f64,w:f64,title:str,names:Vec<str>,keys:Vec<str>,
 fn pref_shortcuts_tab(s:App,p:Ink) needs { Mac } {
     let lx=208.0;let rx=464.0;let cw=224.0
     let ly=pref_shortcut_group(lx,64.0,cw,tr("文件与窗口","File and Window"),
-        [tr("新建导图","New Map"),tr("打开导图","Open Map"),tr("保存","Save"),tr("另存为","Save As"),tr("添加画布","Add Sheet"),
-         tr("大纲侧栏","Outline Sidebar"),tr("属性面板","Inspector"),tr("打开设置","Open Settings"),tr("关闭窗口","Close Window")],
-        ["⌘N","⌘O","⌘S","⇧⌘S","⇧⌘N","⌘1","⌘2","⌘,","⌘W"],p)
+        [tr("新建导图","New Map"),tr("打开导图","Open Map"),tr("保存 / 另存为","Save / Save As"),tr("添加画布","Add Sheet"),
+         tr("大纲","Outline"),tr("属性面板","Inspector"),tr("AI 助手","AI Assistant"),tr("打开设置","Open Settings"),tr("关闭窗口","Close Window")],
+        ["⌘N","⌘O","⌘S / ⇧⌘S","⇧⌘N","⌘1","⌘2","⌘5","⌘,","⌘W"],p)
     let _=pref_shortcut_group(lx,ly,cw,tr("画布视图","Canvas View"),
-        [tr("放大","Zoom In"),tr("缩小","Zoom Out"),tr("实际大小","Actual Size"),tr("适应画布","Fit to Window"),
-         tr("平移画布","Pan Canvas"),tr("迷你地图","Minimap"),tr("专注模式","Focus Mode")],
-        ["⌘+","⌘-","⌘0","⇧⌘0",tr("右键拖动","Right-drag"),"⌘3","⇧⌘F"],p)
+        [tr("放大 / 缩小","Zoom In / Out"),tr("实际大小","Actual Size"),tr("适应画布","Fit to Window"),
+         tr("平移画布","Pan Canvas"),tr("迷你地图","Minimap"),tr("专注模式","Focus Mode"),tr("开始演说","Present")],
+        ["⌘+ / ⌘−","⌘0","⇧⌘0",tr("右键拖动","Right-drag"),"⌘3","⇧⌘F","⇧⌘P"],p)
 
     let ry=pref_shortcut_group(rx,64.0,cw,tr("主题编辑","Editing Topics"),
         [tr("添加子主题","Add Subtopic"),tr("添加同级主题","Add Sibling Topic"),tr("编辑主题","Edit Topic"),tr("删除主题","Delete Topic"),tr("撤销","Undo"),tr("重做","Redo"),tr("复制 / 剪切","Copy / Cut"),tr("粘贴","Paste"),tr("全选","Select All")],

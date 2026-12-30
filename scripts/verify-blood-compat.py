@@ -27,10 +27,10 @@ def convert(mode, source, target, expect=0):
 
 def check(tmp):
     legacy = tmp / "旧版.limbri"
-    legacy.write_text('{"title":"枝间","children":[],"collapsed":false}', encoding="utf-8")
+    legacy.write_text('{"title":"枝序","children":[],"collapsed":false}', encoding="utf-8")
     v1 = tmp / "new.limbri"
     data = convert("--roundtrip", legacy, v1)
-    assert data["schema_version"] == 1 and data["sheets"][0]["root"]["title"] == "枝间"
+    assert data["schema_version"] == 1 and data["sheets"][0]["root"]["title"] == "枝序"
     convert("--roundtrip", legacy, v1, 2)
     bad = tmp / "bad.limbri"
     bad.write_text(json.dumps(dict(data, schema_version=999)))
@@ -40,7 +40,7 @@ def check(tmp):
     bad.write_text(json.dumps(dict(data, sheets=data["sheets"] * 2)))
     convert("--roundtrip", bad, tmp / "absent", 1)
 
-    fixture = tmp / "规划.xmind"
+    fixture = tmp / "规划.zip"
     root = {
         "id": "root", "title": "规划", "structureClass": "org-chart",
         "children": {
@@ -64,7 +64,12 @@ def check(tmp):
         archive.write(ROOT / "assets/icons/kubai/plus.svg", "resources/b.svg")
         archive.write(ROOT / "assets/brand/limbri.png", "resources/a.png")
     out = tmp / "converted.limbri"
-    doc = convert("--xmind", fixture, out)
+    doc = convert("--import-archive", fixture, out)
+    convert("--import-archive", fixture, out, 2)
+    alias = tmp / "规划.MIND"
+    alias.write_bytes(fixture.read_bytes())
+    assert len(convert("--mind", alias, tmp / "alias.limbri")["sheets"]) == 2
+    convert("--mind", fixture, tmp / "wrong-extension", 1)
     first, second = doc["sheets"]
     assert first["canvas"]["skeleton"] == "OrgDown"
     assert second["root"]["title"] == "复盘"
@@ -112,7 +117,7 @@ def check(tmp):
             a["style"][key] = prev
 
     # Exercise extensions together, including UTF-16 offsets around an emoji.
-    a["title"] = "新🌱 Ideas 枝间"
+    a["title"] = "新🌱 Ideas 枝序"
     a["runs"] = [dict(start=4, end=9, weight="Heavy", ink="#774411", size=22,
                       font="Auto", mask=3, bits=2)]
     a["style"].update(shape="Diamond", weight="Light", line="RoundElbow",
@@ -146,8 +151,8 @@ def check(tmp):
 
     with ZipFile(fixture, "a") as archive:
         archive.writestr("manifest.json", '{"encryption":{}}')
-    convert("--xmind", fixture, tmp / "no-export", 1)
-    print("OK  legacy upgrade, strict v1, rich titles, styles and free topics, no overwrite, multi-sheet XMind, resources and annotations")
+    convert("--import-archive", fixture, tmp / "no-export", 1)
+    print("OK  legacy upgrade, strict v1, rich titles, styles and free topics, no overwrite, multi-sheet map archives, resources and annotations")
 
 
 if __name__ == "__main__":

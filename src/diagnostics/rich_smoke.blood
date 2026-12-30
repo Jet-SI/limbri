@@ -18,8 +18,8 @@ fn click_with_selection(mut s:App,key:str,index:u64) needs { Mac } {
 
 fn rich_smoke(mut s:App,output:str) needs { Mac } {
     s.left=0.0;s.right=inspector_width()
-    let root=node(tr("枝间","Limbri"))
-    root.children=[node("🌿 ideas 枝间"),node(tr("分支样式","Branches")),node(tr("主题形状","Shapes")),node(tr("本地风格","Local Styles"))]
+    let root=node(tr("枝序","Limbri"))
+    root.children=[node("🌿 ideas 枝序"),node(tr("分支样式","Branches")),node(tr("主题形状","Shapes")),node(tr("本地风格","Local Styles"))]
     root.children[0].children=[node(tr("局部文字","Rich text")),node(tr("大小写","Letter case"))]
     root.children[1].children=[node(tr("彩虹分支","Rainbow")),node(tr("端点","End markers"))]
     root.children[2].style=Style{shape:"Hexagon",fill:"Mint"}
@@ -44,14 +44,14 @@ fn rich_smoke(mut s:App,output:str) needs { Mac } {
     write_topic(mut s,"ink","#3166BE")
     write_topic(mut s,"size","24")
     s.span_from=0;s.span_to=0
-    assert s.now.doc.sheets[0].root.children[0].title=="🌿 IDEAS 枝间"
+    assert s.now.doc.sheets[0].root.children[0].title=="🌿 IDEAS 枝序"
     rename(mut s,false)
     assert Mac.replace_test()
     let e=Input{}
     while e.kind!=7 {Mac.poll(mut e)}
     let _=event(mut s,e)
     let child=s.now.doc.sheets[0].root.children[0]
-    assert child.title=="新🌿 IDEAS 枝间!" && child.runs.len()==1
+    assert child.title=="新🌿 IDEAS 枝序!" && child.runs.len()==1
     assert child.runs[0].start==4 && child.runs[0].end==9
     history(mut s,false)
     assert s.now.doc.sheets[0].root.children[0].runs[0].start==3

@@ -139,7 +139,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     if key=="aiSettings" {show_settings(mut s,3);return}
     if key=="settings" {show_settings(mut s,0);return}
     if key=="home" {
-        if leave(mut s) {s.focus=false;s.home=true;s.path="";s.section=0;s.home_scroll=0.0;s.search=""}
+        if leave(mut s) {reset_ai(mut s,true);s.focus=false;s.home=true;s.path="";s.section=0;s.home_scroll=0.0;s.search=""}
         return
     }
     if s.home {
@@ -157,7 +157,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
                     root.comparison=.Some(Compare{profile:"Location",weights:[3,3,3]})
                     root.children=[node(tr("方案 A","Option A")),node(tr("方案 B","Option B")),node(tr("方案 C","Option C"))]
                     s.now.doc.sheets[0].root=move root;reset_selection(mut s)
-                    s.right=inspector_width();s.panel=2;constrain_panels(mut s);refresh(mut s,true)
+                    if s.right==0.0 {toggle_panel(mut s,false)};s.panel=2;refresh(mut s,true)
                 }
             },
             "showRecent"=>action(mut s,"nav",0),
@@ -177,6 +177,13 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         return
     }
     match key {
+        "fileActions"=>{
+            let items=tr("保存  ⌘S|另存为…  ⇧⌘S|历史版本…|撤销  ⌘Z|重做  ⇧⌘Z","Save  ⌘S|Save As…  ⇧⌘S|Version History…|Undo  ⌘Z|Redo  ⇧⌘Z")
+            let choice=choose(s,items)
+            let keys:Vec<str> = ["save","saveAs","versions","undo","redo"]
+            if choice>0 && choice<=keys.len() {action(mut s,keys[choice-1],0)}
+        },
+        "topicNote" | "topicLink"=>action(mut s,"info",if key=="topicNote" {4u64}else{5u64}),
         "save" | "saveAs"=>{let _=save(mut s,key=="saveAs")},
         "undo" | "redo"=>history(mut s,key=="redo"),
         "child" | "sibling" | "add"=>if s.now.selected.len()==1 {add_node(mut s,key=="sibling")},
@@ -205,6 +212,13 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "branch"=>enter_branch(mut s),
         "parentView"=>exit_branch(mut s),
         "jump"=>select_item(mut s,i,Selection{reveal:true}),
+        "discussBranch" | "expandTopic" | "showAssistant"=>{
+            if s.focus {action(mut s,"focus",0)}
+            if s.left==0.0 {action(mut s,"left",0)}
+            if key!="showAssistant" && s.ai.previous=="" {
+                ai_action(mut s,"ai.mode",if key=="discussBranch" {2u64}else{0u64})
+            }
+        },
         "mark"=>{
             s.mark=i+1;s.panel=0;s.inspector_scroll=0.0;s.now.selected.clear()
             if s.right==0.0 {action(mut s,"right",0)}
@@ -226,6 +240,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "panel"=>{s.panel=i;s.inspector_scroll=0.0;s.layout_group=4},
         "foldGroup"=>{
             if i==8 {s.watermark_open=!s.watermark_open}
+            else if i==11 {s.advanced_open=!s.advanced_open}
             else if s.folded_groups.contains(i) {let _=s.folded_groups.remove(i)}else{let _=s.folded_groups.insert(i)}
         },
         "font"|"ink"|"decoration"|"clearFill"|"customFill"|"size"|"border"|"width"|"autoWidth"|"line_color"=>format_topic(mut s,key,i),
@@ -254,21 +269,19 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "layoutGroup"=>{s.layout_group=i;s.inspector_scroll=0.0},
         "resetPosition"=>reset_floating_position(mut s),
         "layoutPreset" | "palettePreset" | "paper" | "spacing" | "edgeStyle" | "edgeWidth" | "resetCanvas" | "balance" | "freeLayout" | "flexibleFloating" | "topicOverlap" | "showNotes" | "colorFloating" | "followLinks" | "grid" | "equalWidths" | "rainbow" | "canvasEnd"=>apply_canvas(mut s,key,i),
-        "left" | "right" | "focus"=>{
+        "stats"=>s.stats.open=!s.stats.open,
+        "zoomMenu"=>choose_zoom(mut s),
+        "present"=>start_slides(mut s),
+        "left" | "right"=>toggle_panel(mut s,key=="left"),
+        "focus"=>{
             let prev=canvas_rect(s)
-            if key=="left" {
-                if s.left>0.0 {s.motion.left_width=s.left;s.left=0.0}
-                else {s.left=if s.motion.left_width>0.0 {s.motion.left_width}else{216.0}}
-                s.motion.left=s.motion.now;s.motion.left_open=s.left>0.0
-            }else if key=="right" {
-                if s.right>0.0 {s.motion.right_width=s.right;s.right=0.0}
-                else {s.right=if s.motion.right_width>0.0 {s.motion.right_width}else{inspector_width()}}
-                s.motion.right=s.motion.now;s.motion.right_open=s.right>0.0
-            }else {s.focus=!s.focus;s.motion.left=0;s.motion.right=0}
-            constrain_panels(mut s)
+            s.focus=!s.focus;s.motion.left=0;s.motion.right=0
             shift_camera(mut s,prev)
         },
-        "ai" | "outline"=>s.ai=key=="ai",
+        "outline" | "closeOutline"=>{
+            if s.focus {action(mut s,"focus",0)}
+            toggle_outline(mut s)
+        },
         "minus" | "plusZoom"=>{
             let a=area(s)
             zoom_by(mut s,a.x+a.w/2.0,a.y+a.h/2.0,if key=="minus" {-0.1}else{0.1})
@@ -277,7 +290,6 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
         "full"=>Mac.window(0,""),
         "share"=>share(mut s,false),
         "versions"=>versions(mut s),
-        "extend" | "generate"=>run_ai(mut s,key=="generate"),
-        _=>{}
+        _=>if key.starts_with("ai.") {ai_action(mut s,key,i)}
     }
 }

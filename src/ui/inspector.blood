@@ -101,7 +101,7 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     }
     let shapes=group_heading(mut s,r,y,0,tr("形状","Shape"),sw+8.0)
     let shape=slot(end,y,sw)
-    form_field(mut s,shape,"pick.shape","",true,tr("主题形状","Topic Shape"))
+    header_picker(mut s,shape,"pick.shape",tr("主题形状","Topic Shape"))
     if st.shape!="" {
         let radius=if st.shape=="Rectangle" {1.0f64}else if st.shape=="Capsule" {6.0f64}else{3.0f64}
         Mac.topic_shape(shape_id(st.shape),end+(sw-28.0)/2.0,y+10.5,16.0,11.0,radius,p.fg,1.4,if st.shape=="Auto" {1}else{0})
@@ -114,32 +114,40 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         form_field(mut s,slot(mid,y,sw),"pick.fill",fill,true,tr("填充方式","Fill Style"))
         inspector_color(mut s,slot(end,y,sw),"customFill",tone.fill,st.fill=="Clear" || st.fill=="",tr("填充颜色","Fill Color"))
         y+=36.0
+        let pair_w=sw*2.0+8.0
         control_label(r,y,tr("边框","Border"),p)
-        let edge=slot(mid,y,sw)
-        form_field(mut s,edge,"pick.borderPattern","",true,tr("边框线型","Border Style"))
-        let bx=mid+(sw-28.0)/2.0
-        if st.border_pattern==9999 || st.border_width==9999 {segment(bx,y+16.0,bx+14.0,y+16.0,1.4,p.dim)}
-        else{Mac.topic_shape(shape_id(st.shape),bx,y+10.5,16.0,11.0,3.0,p.fg,1.4,st.border_pattern)}
-        inspector_color(mut s,slot(end,y,sw),"border",color_code(st.border) ?? tone.line,st.border=="",tr("边框颜色","Border Color"))
-        y+=36.0
-        let border=if st.border_width==9999 {"–"}else if st.border_width==0 {tr("无","None")}else{"${st.border_width} pt"}
-        form_field(mut s,slot(r.x,y,r.w),"pick.border_width",border,true,tr("边框粗细","Border Width"))
-        y=section_gap(r,y+32.0,p)
+        if st.border_width==0 {
+            form_field(mut s,slot(mid,y,pair_w),"pick.border_width",tr("无边框","No border"),true,tr("边框粗细","Border Width"))
+            y+=36.0
+        }else{
+            let edge=slot(mid,y,sw)
+            form_field(mut s,edge,"pick.borderPattern","",true,tr("边框线型","Border Style"))
+            let bx=mid+(sw-28.0)/2.0
+            if st.border_pattern==9999 || st.border_width==9999 {segment(bx,y+16.0,bx+14.0,y+16.0,1.4,p.dim)}
+            else{Mac.topic_shape(shape_id(st.shape),bx,y+10.5,16.0,11.0,3.0,p.fg,1.4,st.border_pattern)}
+            inspector_color(mut s,slot(end,y,sw),"border",color_code(st.border) ?? tone.line,st.border=="",tr("边框颜色","Border Color"))
+            y+=36.0
+            control_label(r,y,tr("粗细","Weight"),p)
+            let border=if st.border_width==9999 {"–"}else{"${st.border_width} pt"}
+            form_field(mut s,slot(mid,y,pair_w),"pick.border_width",border,true,tr("边框粗细","Border Width"))
+            y+=36.0
+        }
         control_label(r,y,tr("宽度","Width"),p)
-        let width=if st.width==9999 {"–"}else if st.width>0 {"${st.width}"}else if count==1 {"${item.rect.w.to_u64()}"}else{tr("自动","Auto")}
+        let shown=topic_number(st,item,count,true)
+        let width=if shown!="" {shown.clone()}else if st.width==9999 {"–"}else{tr("自动","Auto")}
         form_field(mut s,slot(mid,y,sw),"width","",false,tr("主题宽度","Topic Width"))
         Mac.text(width,mid+8.0,y,sw-28.0,32.0,13.0,if st.width==0 {p.dim}else{p.fg},false,false)
         Mac.text("pt",end-28.0,y,16.0,32.0,11.0,p.dim,false,false)
         form_field(mut s,slot(end,y,sw),if st.width==0 {""}else{"autoWidth"},tr("适应","Fit"),false,tr("适应文本","Fit to Text"))
         y+=32.0
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     let text=group_heading(mut s,r,y,1,if s.span_to>s.span_from {tr("所选文字","Selected Text")}else{tr("文本","Text")},0.0)
     y+=32.0
     if text {
         y+=4.0
-        let pts=item.size.to_u64()
-        let size=if st.size==9999 {"–"}else if st.size>0 {"${st.size}"}else if count>1 {tr("自动","Auto")}else if item.size>pts.to_f64() {"$pts.5"}else{"$pts"}
+        let shown=topic_number(st,item,count,false)
+        let size=if shown!="" {shown.clone()}else if st.size==9999 {"–"}else{tr("自动","Auto")}
         text_fields(mut s,r,y,face_title(st.font,c.font),size,false)
         y+=36.0
         let weight=if st.weight=="" {"–"}else if st.weight=="Auto" && count==1 {if item.bold {tr("粗体","Bold")}else{tr("常规","Regular")}}else{inspector_value(st.weight)}
@@ -149,10 +157,10 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         y+=104.0
     }
     if item.depth==0 || family_index(c.skeleton)<2 {
-        y=section_gap(r,y,p)
+        y=section_gap(y)
         let open=group_heading(mut s,r,y,10,tr("结构","Structure"),sw+8.0)
         let key=if item.depth==0 {"pick.skeleton"}else{"pick.structure"}
-        form_field(mut s,slot(end,y,sw),key,"",true,tr("分支结构","Branch Structure"))
+        header_picker(mut s,slot(end,y,sw),key,tr("分支结构","Branch Structure"))
         let up=if item.depth==0 {c.skeleton=="OrgUp"}else{st.structure=="Up" || (st.structure=="Auto" && item.vertical && item.side<0.0)}
         let vertical=if item.depth==0 {family_index(c.skeleton)==2}else{up || st.structure=="Vertical" || (st.structure=="Auto" && item.vertical)}
         axis_icon(end+(sw-12.0)/2.0,y+16.0,if up {"Up"}else if vertical {"Vertical"}else{"Horizontal"},p.fg)
@@ -167,9 +175,9 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
             }
         }
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     let branches=group_heading(mut s,r,y,2,tr("分支","Branches"),sw+8.0)
-    form_field(mut s,slot(end,y,sw),"pick.line","",true,tr("分支走向","Branch Routing"))
+    header_picker(mut s,slot(end,y,sw),"pick.line",tr("分支走向","Branch Routing"))
     let outgoing=if !item.children.is_empty() {s.map.items[item.children[0]].vertical}else{item.vertical}
     let route=branch_route(st.line,c,outgoing)
     route_icon(end+(sw-12.0)/2.0,y+16.0,route,p.fg)
@@ -198,7 +206,7 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         }else{inspector_color(mut s,color_field,"line_color",color_code(st.line_color) ?? tone.line,st.line_color=="",tr("分支颜色","Branch Color"))}
         y+=96.0
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     if count==1 && group_heading(mut s,r,y,3,tr("内容","Content"),0.0) {
         y+=36.0
         let labels:Vec<str> = [tr("备注","Note"),tr("链接","Link"),tr("标签","Tags"),tr("图片","Image")]
@@ -220,7 +228,7 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         }
     }else if count==1 {y+=32.0}
     if count==1 {
-        y=section_gap(r,y,p)
+        y=section_gap(y)
         form_caption(r,y,tr("将当前样式应用到","Apply Style To"),p)
         let half=(r.w-8.0)/2.0
         let siblings=can_distribute_style(s,k,false)
@@ -413,9 +421,9 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         }
         y+=((count+1)/2).to_f64()*64.0
     }
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     y=palette_controls(mut s,Rect{x:r.x,y,w:r.w,h:0.0},c)
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     inspector_title(slot(r.x,y,r.w),tr("背景","Background"),p)
     y+=36.0
     control_label(r,y,tr("颜色","Color"),p)
@@ -423,9 +431,9 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     form_field(mut s,slot(end-sw-8.0,y,sw),"pick.paper",bg,true,tr("背景色","Background"))
     inspector_color(mut s,slot(end,y,sw),"customPaper",m.paper,false,tr("背景颜色","Paper Color"))
     switch_button(mut s,r,y+32.0,"grid",tr("点阵网格","Dot Grid"),c.grid)
-    y=section_gap(r,y+64.0,p)
+    y=section_gap(y+64.0)
     y=watermark_controls(mut s,Rect{x:r.x,y,w:r.w,h:0.0},c)
-    y=section_gap(r,y,p)
+    y=section_gap(y)
     form_caption(r,y,tr("全局字体","Global Font"),p)
     form_field(mut s,slot(r.x,y+20.0,wide),"canvasFont",face_title(c.font,"Auto"),true,tr("全局字体","Global Font"))
     inspector_color(mut s,slot(end,y+20.0,sw),"canvasInk",color_code(c.ink) ?? m.leaf,false,tr("全局文字颜色","Text Color"))
@@ -445,7 +453,7 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     form_field(mut s,slot(r.x,y,wide),"pick.edgeStyle",if route=="Auto" {tr("跟随结构","Use Layout")}else{inspector_value(route)},true,tr("分支线型","Routing"))
     form_field(mut s,slot(end,y,sw),"pick.canvasEnd","",true,tr("终点","End"))
     end_icon(end+(sw-12.0)/2.0,y+16.0,c.line_end,p.fg)
-    y=section_gap(r,y+32.0,p)
+    y=section_gap(y+32.0)
     inspector_title(slot(r.x,y,r.w),tr("导图样式","Map Style"),p)
     y+=36.0
     if c.skeleton.starts_with("MindMap") {
@@ -453,24 +461,26 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         y+=32.0
     }
     switch_button(mut s,r,y,"compact",tr("紧凑型布局","Compact Layout"),c.compact)
-    y=section_gap(r,y+32.0,p)
+    y=section_gap(y+32.0)
     inspector_title(slot(r.x,y,r.w),tr("主题显示","Topics"),p)
     switch_button(mut s,r,y+36.0,"equalWidths",tr("统一同级主题长度","Equal Sibling Widths"),c.equal_width)
     switch_button(mut s,r,y+68.0,"showNotes",tr("显示所有笔记","Show All Notes"),c.show_notes)
     switch_button(mut s,r,y+100.0,"colorFloating",tr("自动着色自由主题","Color Floating Topics"),c.color_floating)
-    y=section_gap(r,y+132.0,p)
+    y=section_gap(y+132.0)
     inspector_title(slot(r.x,y,r.w),tr("联系","Relationships"),p)
     switch_button(mut s,r,y+36.0,"followLinks",tr("线条颜色跟随主题","Match Topic Colors"),c.follow_links)
-    y=section_gap(r,y+68.0,p)
-    inspector_title(slot(r.x,y,r.w),tr("高级选项","Advanced"),p)
-    switch_button(mut s,r,y+36.0,"freeLayout",tr("分支自由布局","Free Branch Layout"),c.free_layout)
-    switch_button(mut s,r,y+68.0,"flexibleFloating",tr("灵活自由主题","Flexible Floating Topic"),c.flexible_floating)
-    switch_button(mut s,r,y+100.0,"topicOverlap",tr("主题层叠","Topic Overlap"),c.topic_overlap)
-    y+=144.0
-    let cjk=tr("中日韩字体","CJK Font")
-    form_caption(r,y,cjk,p)
-    form_field(mut s,slot(r.x,y+20.0,r.w),"cjkFont",if c.cjk_font=="Auto" {tr("默认","Default")}else{c.cjk_font},true,cjk)
-    y=section_gap(r,y+52.0,p)
+    y=section_gap(y+68.0)
+    if group_heading(mut s,r,y,11,tr("高级选项","Advanced"),0.0) {
+        switch_button(mut s,r,y+36.0,"freeLayout",tr("分支自由布局","Free Branch Layout"),c.free_layout)
+        switch_button(mut s,r,y+68.0,"flexibleFloating",tr("灵活自由主题","Flexible Floating Topic"),c.flexible_floating)
+        switch_button(mut s,r,y+100.0,"topicOverlap",tr("主题层叠","Topic Overlap"),c.topic_overlap)
+        y+=144.0
+        let cjk=tr("中日韩字体","CJK Font")
+        form_caption(r,y,cjk,p)
+        form_field(mut s,slot(r.x,y+20.0,r.w),"cjkFont",if c.cjk_font=="Auto" {tr("默认","Default")}else{c.cjk_font},true,cjk)
+        y+=52.0
+    }else {y+=32.0}
+    y=section_gap(y)
     let box=Rect{x:r.x,y,w:r.w,h:32.0}
     if s.hover=="inspect:6" {solid(box,8.0,p.selected)}
     Mac.text(tr("标签配色","Tag Colors"),r.x,y,100.0,32.0,13.0,p.fg,true,false)

@@ -2,7 +2,7 @@
   <img src="assets/brand/AppIcon.svg" width="96" height="96" alt="">
 </p>
 
-<h1 align="center">Limbri · 枝间</h1>
+<h1 align="center">Limbri · 枝序</h1>
 
 <p align="center">
   <strong>Where ideas branch out.</strong><br>
@@ -70,7 +70,7 @@ Each line becomes a child topic. To share just this branch, right-click **Collec
 
 ## Write with the keyboard, organize on the canvas
 
-**Source preview · v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘4</kbd> to focus on a branch, <kbd>Esc</kbd> to return, and <kbd>⌘3</kbd> to toggle the minimap. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
+**Source preview · v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘1</kbd> for the floating outline, <kbd>⌘3</kbd> for the minimap, <kbd>⌘4</kbd> to focus on a branch, and <kbd>⌘5</kbd> for the AI sidebar. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
 
 The packaged app will support signed in-app updates. Go to **Settings → About** to check manually or enable checks at launch and every 24 hours. **Settings → Release Notes** works offline. Users on v0.0.2 will need to upgrade manually once.
 
@@ -113,14 +113,14 @@ The [benchmark](src/diagnostics/smoke.blood) tests panning, zooming, drag select
 | Action | Formats |
 | --- | --- |
 | Open and save | `.limbri` (versioned JSON) |
-| Import | Markdown outlines, OPML, modern XMind files |
+| Import | Markdown outlines, OPML, mind map archives |
 | Export a sheet or a single branch | PNG, PDF, SVG, Markdown outlines |
 
-**Moving from XMind.** Limbri reads archives containing `content.json`. Review the import report and save a new `.limbri` file. The source stays untouched. Comments, floating topics, and some formatting may be lost. Encrypted and legacy XML-only files are unsupported. Try the preview on a copy of important maps first.
+**Importing maps.** Limbri reads mind map archives with `content.json` at the root. Review the import report and save a new `.limbri` file. The source stays untouched. Comments, floating topics, and some formatting may be lost. Encrypted and legacy XML-only files are unsupported. Try the preview on a copy of important maps first.
 
 **Local data.** Version history and recovery copies contain unencrypted document content. They live under `~/Library/Application Support/Limbri/Blood/`.
 
-**Optional AI.** AI is off by default. Connect your own endpoint to generate a map from text or expand a branch. Review what will be sent, then choose which suggestions to insert. Limbri stores the API key in the macOS Keychain.
+**Optional AI.** AI is off by default. Connect your own endpoint to generate a map or expand a topic. In the source preview, you can also select a branch and ask “What’s missing?” Review the titles before sending, jump to cited topics, then append the answer to a note or insert selected suggestions. Limbri stores your API key in the macOS Keychain.
 
 ## Contributing
 

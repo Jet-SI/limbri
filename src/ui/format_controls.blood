@@ -9,32 +9,36 @@ fn chevron(x:f64,y:f64,c:u32) needs { Mac } {
     segment(x-4.0,y-2.0,x,y+2.0,1.2,c)
     segment(x,y+2.0,x+4.0,y-2.0,1.2,c)
 }
-fn section_gap(r:Rect,y:f64,p:Ink) -> f64 needs { Mac } {
-    segment(r.x,y+16.0,r.x+r.w,y+16.0,1.0,p.selected)
-    y+32.0
-}
+fn section_gap(y:f64) -> f64 {y+24.0}
 fn group_heading(mut s:App,r:Rect,y:f64,index:u64,title:str,reserve:f64) -> bool needs { Mac } {
     let p=inspector_ink(s.dark)
-    let open=if index==8 {s.watermark_open}else{!s.folded_groups.contains(index)}
+    let open=if index==8 {s.watermark_open}else if index==11 {s.advanced_open}else{!s.folded_groups.contains(index)}
     let color=if s.hover=="foldGroup:$index" {p.dim}else{p.fg}
     let cx=r.x+5.0
-    for i in 0..4u64 {
-        let d=i.to_f64()
-        let a=3.2-d*0.9
-        if open {segment(cx-a,y+14.5+d,cx+a,y+14.5+d,1.4,color)}
-        else {segment(cx-1.5+d,y+16.0-a,cx-1.5+d,y+16.0+a,1.4,color)}
+    if open {chevron(cx,y+16.0,p.dim)}
+    else {
+        segment(cx-2.0,y+12.0,cx+2.0,y+16.0,1.2,p.dim)
+        segment(cx+2.0,y+16.0,cx-2.0,y+20.0,1.2,p.dim)
     }
     Mac.text(title,r.x+16.0,y,r.w-reserve-16.0,32.0,13.0,color,true,false)
     field_hit(mut s,slot(r.x,y,r.w-reserve),"foldGroup",index,title)
     open
 }
+// Header icons preview the setting even with the section closed. The chevron
+// stays visible, but only the picker under the pointer needs a background.
+fn header_picker(mut s:App,r:Rect,key:str,tip:str) needs { Mac } {
+    let p=inspector_ink(s.dark)
+    let hover=s.hover=="$key:0" && r.grow(4.0).has(s.px,s.py)
+    if hover {solid(r,7.0,p.selected)}
+    chevron(r.x+r.w-12.0,r.y+12.0,if hover {p.fg}else{p.dim})
+    field_hit(mut s,r,key,0,tip)
+}
 fn form_field(mut s:App,r:Rect,key:str,t:str,arrow:bool,tip:str) needs { Mac } {
     let p=inspector_ink(s.dark)
-    let hover=s.hover=="$key:0"
+    let hover=s.hover=="$key:0" && r.grow(4.0).has(s.px,s.py)
     let color=if key=="" {p.dim}else{p.fg}
     solid(r,7.0,if hover {p.selected}else{p.plate})
-    if s.dark {Mac.box(r.x,r.y,r.w,r.h,7.0,p.selected,0.75)}
-    if arrow {chevron(r.x+r.w-12.0,r.y+12.0,color)}
+    if arrow {chevron(r.x+r.w-12.0,r.y+12.0,if hover {color}else{p.dim})}
     let hint=tip.clone()
     if t!="" {
         if arrow {

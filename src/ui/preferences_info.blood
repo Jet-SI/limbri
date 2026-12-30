@@ -28,7 +28,7 @@ fn release_details(i:u64) -> Vec<str> needs { Mac } {
         2=>[
             tr("离线编辑导图，支持大纲、多画布和历史恢复。","Edit offline with outlines, multiple sheets and history."),
             tr("内置 18 种布局和 8 套配色。","Choose from 18 layouts and 8 color palettes."),
-            tr("导入 Markdown、OPML 和 XMind 文件。","Import Markdown, OPML and XMind files."),
+            tr("导入 Markdown、OPML 和导图压缩包。","Import Markdown, OPML and mind map archives."),
             tr("导出 PNG、PDF、SVG 和 Markdown 大纲。","Export PNG, PDF, SVG and Markdown outlines.")
         ],
         _=>[]
@@ -139,7 +139,7 @@ fn pref_update_group(mut s:App,p:Ink,state:u64,packaged:bool,published:str) need
 fn pref_about_tab(mut s:App,p:Ink,state:u64,packaged:bool,published:str) needs { Mac } {
     let version=display_version()
     Mac.image("brand/AppIcon.svg",200.0,56.0,104.0,104.0,0xffffffff,false)
-    Mac.text("Limbri",320.0,68.0,336.0,32.0,24.0,p.fg,true,false)
+    Mac.text(tr("Limbri · 枝序","Limbri"),320.0,68.0,336.0,32.0,24.0,p.fg,true,false)
     Mac.text(tr("版本 $version","Version $version"),320.0,100.0,336.0,20.0,12.0,p.dim,false,false)
     Mac.text(tr("让想法自由生长。","Where ideas branch out."),320.0,128.0,336.0,20.0,13.0,p.fg,false,false)
 

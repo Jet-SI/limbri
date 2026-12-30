@@ -24,8 +24,8 @@ LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts
 | --- | --- | --- |
 | [model](model/) | 文档结构、主题树、标注、布局和配色目录 | [文档](model/document.blood) · [树操作](model/tree.blood) |
 | [editor](editor/) | 编辑会话、键鼠命令、撤销、拖拽和查找 | [会话](editor/session.blood) · [事件](editor/events.blood) · [布局](editor/layout.blood) · [剪贴板](editor/clipboard.blood) · [分支导航](editor/navigation.blood) |
-| [ui](ui/) | 主页、画布、工具栏、属性面板和设置 | [主页](ui/paint.blood) · [画布](ui/canvas.blood) · [样式面板](ui/inspector.blood) |
-| [io](io/) | 本地存储、格式转换与可选 AI 接口 | [存储](io/storage.blood) · [导入导出](io/exchange.blood) · [XMind](io/xmind.blood) · [AI](io/ai.blood) |
+| [ui](ui/) | 主页、画布、工具栏、属性面板和设置 | [主页](ui/paint.blood) · [AI 助手](ui/assistant.blood) · [画布](ui/canvas.blood) · [样式面板](ui/inspector.blood) |
+| [io](io/) | 本地存储、格式转换与可选 AI 接口 | [存储](io/storage.blood) · [导入导出](io/exchange.blood) · [导图压缩包](io/map_archive.blood) · [AI 请求](io/ai.blood) · [分支范围](io/ai_context.blood) · [讨论](io/ai_discussion.blood) |
 | [macos](macos/) | 原生窗口、输入、绘制、网络和钥匙串 | [Blood 接口](macos/platform.blood) · [AppKit 实现](macos/host.m) · [编辑浮层](macos/popover.m) · [调色板](macos/color_picker.m) · [应用内更新](macos/updates.m) |
 | [tests](tests/) | 仅在测试时编译的单元测试 | [文档](tests/document_tests.blood) · [外观与动效](tests/design_tests.blood) · [批量编辑](tests/clipboard_tests.blood) · [视图与拖动](tests/navigation_tests.blood) |
 | [diagnostics](diagnostics/) | 可执行文件的 `--smoke` 和 `--bench` 入口 | [窗口测试与性能测量](diagnostics/smoke.blood) |
@@ -53,6 +53,6 @@ python3 scripts/verify-blood-compat.py
 
 [语言切换测试](diagnostics/language_smoke.blood)在打开导图后依次切换英文、中文和系统模式，检查菜单、快捷键、内置模板、偏好持久化和原文件内容。其他界面回归用例见 [design_smoke](diagnostics/design_smoke.blood) 和 [parity_smoke](diagnostics/parity_smoke.blood)。[设计核对记录](../docs/design-review.md) 列出了窗口尺寸、操作路径和待人工检查的项目。
 
-Python 脚本只使用标准库，在临时目录生成旧格式和双画布 XMind 样例。可以传入打包后的可执行文件路径复测。命令行转换 `--roundtrip INPUT OUTPUT` 和 `--xmind INPUT OUTPUT` 拒绝覆盖已有输出。
+Python 脚本只使用标准库，在临时目录生成旧格式和双画布导图压缩包样例。可以传入打包后的可执行文件路径复测。命令行转换 `--roundtrip INPUT OUTPUT` 和 `--import-archive INPUT OUTPUT` 拒绝覆盖已有输出。
 
 `--bench` 对 13、101、1001 节点测量平移、缩放、框选和全选后平移，依次对应 case 0–3。每组预热 5 帧，统计 21 帧的中位和 P95 微秒数，另列渲染线程 CPU 时间中位数。测量包含 Blood 绘制命令和 AppKit 位图绘制，未覆盖真实窗口合成、触控板延迟和显示器刷新率。

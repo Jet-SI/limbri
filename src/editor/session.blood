@@ -22,15 +22,17 @@ struct App {
     library:Library=Library{},
     now:Snapshot, past:Vec<Snapshot> = [], future:Vec<Snapshot> = [],
     serial:u64=0, saved:u64=0, original:str="", path:str="", folder:str, prefs:Prefs,
-    home:bool=true, home_find:bool=false, reveal_content:bool=false, section:u64=0, search:str="", left:f64=216.0, right:f64=0.0,
+    home:bool=true, home_find:bool=false, reveal_content:bool=false, section:u64=0, search:str="", left:f64=assistant_width(), right:f64=0.0,
+    folded_side:str="",prefer_left:bool=false,quick_topic:str="",advanced_open:bool=false,
     outline_scroll:f64=0.0, inspector_scroll:f64=0.0, home_scroll:f64=0.0,
     inspector_limit:f64=0.0,layout_group:u64=4, watermark_open:bool=false, palette_open:bool=false,
     slider_start:f64=0.0,slider_width:f64=0.0,slider_value:i64=0,folded_groups:Set<u64> = Set.new(),
-    focus:bool=false, panel:u64=0, ai:bool=false, dark:bool=false,
-    w:f64=1100.0,h:f64=720.0,cam:Camera=Camera{},map:Layout=Layout{},hits:Vec<Hit> = [],
+    stats:SheetStats=SheetStats{},show:SlideShow=SlideShow{},
+    focus:bool=false, panel:u64=0, outline_open:bool=false, dark:bool=false,
+    w:f64=1200.0,h:f64=760.0,cam:Camera=Camera{},map:Layout=Layout{},hits:Vec<Hit> = [],
     hover:str="",hint:str="",drag:str="",source:str="",start_x:f64=0.0,start_y:f64=0.0,
     px:f64=0.0,py:f64=0.0,origin:Camera=Camera{},editing:str="",pending:bool=false,
-    connecting:bool=false,mark:u64=0,clip:Clip=Clip{},quit:bool=false, token:u64=0, ai_doc:str="", ai_page:str="",ai_title:str="", ai_target:str="", ai_new:bool=false
+    connecting:bool=false,mark:u64=0,clip:Clip=Clip{},quit:bool=false, ai:Assistant=Assistant{}
 }
 fn selected(s:App) -> str {if s.now.selected.is_empty() {""}else{s.now.selected[0].clone()}}
 fn primary(s:App) -> Option<Node> {
@@ -38,8 +40,9 @@ fn primary(s:App) -> Option<Node> {
     lookup(s.now.doc.sheets[s.now.page].root,s.now.selected[0])
 }
 fn refresh(mut s:App,fit:bool) needs { Mac } {
-    s.motion.fold=0;s.motion.left=0;s.motion.right=0
+    s.motion.fold=0;s.motion.left=0;s.motion.right=0;s.quick_topic=""
     s.find=Find{}
+    s.stats=SheetStats{};s.outline_open=false
     let depth=s.views.len()
     let id=selected(s)
     if !fit && s.pending && !s.past.is_empty() && !s.past[s.past.len()-1].selected.is_empty() {
@@ -87,9 +90,8 @@ fn remember(s:App) needs { Mac } {
     Mac.recover("${s.folder}/recovery.limbri",content)
 }
 fn open_doc(mut s:App,move doc:Doc,path:str,original:str) needs { Mac } {
-    if s.token!=0 {let _=Mac.request("","");s.token=0}
+    reset_ai(mut s,true)
     end_find(mut s,false)
-    let _=Mac.composer(0,"",0.0,0.0,0.0,0.0)
     s.reveal_content=false
     s.now=Snapshot{doc:move doc,page:0,selected:[],rev:0}
     s.past.clear();s.future.clear();s.saved=0;s.serial=0;s.tabs=SheetStrip{}
@@ -125,6 +127,7 @@ fn history(mut s:App,redo:bool) needs { Mac } {
         let .Some(snapshot)=s.past.try_pop() else {return}
         s.future.push(s.now.clone());s.now=snapshot.clone()
     }
+    if s.ai.phase=="done" {reset_ai(mut s,false)}
     s.mark=0;s.connecting=false;s.editing="";s.pending=false;s.layout_group=4;s.inspector_scroll=0.0
     refresh(mut s,false);remember(s)
 }

@@ -35,11 +35,17 @@ fn menus() needs { Mac } {
     Mac.menu(3,tr("大纲","Outline"),"1",18,1);Mac.menu(3,tr("属性","Inspector"),"2",19,1)
     Mac.menu(3,tr("迷你地图","Minimap"),"3",20,1)
     Mac.menu(3,tr("聚焦分支","Focus on Branch"),"4",21,1)
+    Mac.menu(3,tr("AI 助手","AI Assistant"),"5",23,1)
     Mac.menu(3,tr("返回上一级","Back to Parent"),"[",33,1)
+    Mac.menu(3,tr("开始演说","Present"),"p",35,3)
     Mac.menu(3,tr("适应画布","Fit to Window"),"0",29,3);Mac.menu(3,tr("专注模式","Focus Mode"),"f",3,3)
 }
 fn keyboard(mut s:App,k:u64,mods:u64) needs { Mac } {
     let shift=(mods&2)!=0
+    if s.outline_open {
+        if k==53 {s.outline_open=false;return}
+        if !((k==18 && (mods&1)!=0) || (k>=123 && k<=126 && mods==0)) {s.outline_open=false}
+    }
     if k==53 && (s.drag=="rightPress" || s.drag=="rightPan") {s.drag="";return}
     if s.home && s.home_find && (k==36 || k==76) {s.home_find=false;return}
     if k==53 && s.home && (s.home_find || s.search!="") {action(mut s,"clearSearch",0);return}
@@ -53,19 +59,19 @@ fn keyboard(mut s:App,k:u64,mods:u64) needs { Mac } {
         let key=match k {
             40=>"details",45=>if shift {"newSheet"}else{"new"},31=>"open",43=>"settings",
             1=>if shift {"saveAs"}else{"save"},6=>if shift {"redo"}else{"undo"},
-            0=>"all",7=>"cut",8=>"copy",9=>"paste",12|13=>"quit",18=>"left",19=>"right",
+            0=>"all",7=>"cut",8=>"copy",9=>"paste",12|13=>"quit",18=>"outline",19=>"right",23=>"left",
             20=>"minimap",21=>"branch",33=>"parentView",
             24|69=>"plusZoom",27|78=>"minus",29=>if shift {"fit"}else{"actual"},
-            3=>if shift {"focus"}else{"search"},15=>if shift {"relation"}else{""},
+            35=>if shift {"present"}else{""},3=>if shift {"focus"}else{"search"},15=>if shift {"relation"}else{""},
             11=>if shift {"boundary"}else{""},_=>""
         }
         action(mut s,key,0);return
     }
     if k==53 {
+        if s.focus {action(mut s,"focus",0);return}
         if !s.home && !s.views.is_empty() && s.drag=="" && s.mark==0 && s.now.selected.len()<=1 {
             exit_branch(mut s);return
         }
-        if s.focus {action(mut s,"focus",0)}
         s.drag="";s.connecting=false;s.mark=0;s.highlight=""
         if s.now.selected.len()>1 {s.now.selected=[selected(s)]}
         return
@@ -92,7 +98,7 @@ fn hit_test(s:App,x:f64,y:f64) -> Option<Hit> {
         let h=s.hits[s.hits.len()-1-j]
         if !h.rect.rounded_has(x,y,h.radius) {continue}
         if s.home && y<96.0 && (h.key=="recent"||h.key=="template"||h.key=="star"||h.key=="new") {continue}
-        if h.key=="jump" && y<96.0 {continue}
+        if h.key=="jump" && (!s.outline_open || !outline_list(s).has(x,y)) {continue}
         if h.inspector || h.key=="inspect" {
             let r=inspector_rect(s)
             if y<r.y+56.0 || !r.rounded_has(x,y,corners()) {continue}
@@ -134,6 +140,12 @@ fn context(mut s:App) needs { Mac } {
     names.push(tr("标签…","Tags…"));keys.push("tags")
     if single {
         names.push(tr("主题详情","Topic Details"));keys.push("details")
+        if ai_composing(s.ai) && s.ai.previous=="" && !ai_has_draft(s) {
+            names.push(tr("与 AI 讨论此分支…","Discuss Branch with AI…"));keys.push("discussBranch")
+            names.push(tr("用 AI 扩展主题…","Expand Topic with AI…"));keys.push("expandTopic")
+        }else{
+            names.push(tr("查看 AI 助手","Show AI Assistant"));keys.push("showAssistant")
+        }
         names.push(tr("分享分支…","Share Branch…"));keys.push("branchShare")
     }
     if !single || !has_root {names.push(tr("删除","Delete"));keys.push("delete")}
@@ -169,7 +181,7 @@ fn right_pointer(mut s:App,e:Input) needs { Mac } {
     s.cam.x=s.origin.x+dx;s.cam.y=s.origin.y+dy
 }
 fn down(mut s:App,e:Input) needs { Mac } {
-    s.start_x=e.x;s.start_y=e.y;s.origin=s.cam;s.drag="";s.hint=""
+    s.start_x=e.x;s.start_y=e.y;s.origin=s.cam;s.drag="";s.hint="";s.quick_topic=""
     let add=(e.mods&1)!=0
     if s.home && s.home_find {
         if !(hit_test(s,e.x,e.y) is .Some(h) && h.key=="search") {s.home_find=false}
@@ -196,6 +208,18 @@ fn down(mut s:App,e:Input) needs { Mac } {
             return
         }
         if h.key!="relation" {s.connecting=false}
+        if h.key=="inspectorScroll" {
+            let thumb=inspector_thumb(s)
+            if thumb.has(e.x,e.y) {
+                s.drag="inspectorScroll"
+                s.start_y=e.y-thumb.y
+            }else{
+                let step=h.rect.h-32.0
+                let delta=if e.y<thumb.y {-step}else{step}
+                s.inspector_scroll=high(0.0,low(s.inspector_limit,s.inspector_scroll+delta))
+            }
+            return
+        }
         if h.key=="slideOpacity" || h.key=="slideAngle" {
             if e.kind==2 {
                 s.drag=h.key.clone();s.slider_start=h.rect.x;s.slider_width=h.rect.w
@@ -207,25 +231,29 @@ fn down(mut s:App,e:Input) needs { Mac } {
             if e.kind==2 {s.drag="miniJump";mini_jump(mut s,e.x,e.y)}
             return
         }
+        // The confirmation button can appear beneath the same pointer.
+        if e.count>1 && h.key.starts_with("ai.") {return}
         if h.key=="filename" {Mac.window(3,"");return}
-        if h.key=="tray" || h.key=="disabled" {return}
+        if h.key=="tray" || h.key=="disabled" || h.key=="outlineBody" {return}
         if h.key=="tagChip" {select_item(mut s,h.arg,Selection{});tag_menu(mut s);return}
         if h.key=="node" || h.key=="jump" {
             let id=s.map.items[h.arg].id.clone()
             let preserve=e.kind==10 || (h.key=="node" && !add && e.count<2 && s.now.selected.len()>1 && s.map.items[h.arg].parent!=h.arg)
             if !(preserve && s.now.selected.contains(id)) {select_item(mut s,h.arg,Selection{add,reveal:h.key=="jump"})}
+            if h.key=="jump" && (e.kind==10 || e.count==2) {s.outline_open=false}
             if e.kind==10 {context(mut s);return}
             if e.count==2 {
                 if h.arg>0 && s.map.items[h.arg].has_child && (h.key=="jump" || (e.mods&4)!=0) {enter_branch(mut s)}
                 else {rename(mut s,false)}
                 return
             }
+            if h.key=="node" && s.now.selected.contains(id) {s.quick_topic=id.clone()}
             if !add && h.key=="node" && s.map.items[h.arg].parent!=h.arg {s.drag="node";s.source=move id}
         }else if h.key=="sheet" && e.kind==10 {sheet_menu(mut s,h.arg)}
         else if h.key=="sheet" && e.count==2 {rename_sheet(mut s,h.arg)}
         else if h.key=="resizeLeft" || h.key=="resizeRight" {
             let left=h.key=="resizeLeft"
-            if e.count==2 {resize_panel(mut s,left,if left {216.0}else{inspector_width()})}
+            if e.count==2 {resize_panel(mut s,left,if left {assistant_width()}else{inspector_width()})}
             else{
                 s.drag=h.key.clone()
                 if left {s.motion.left_width=s.left}else{s.motion.right_width=s.right}
@@ -261,10 +289,12 @@ fn down(mut s:App,e:Input) needs { Mac } {
 fn drag(mut s:App,e:Input) needs { Mac } {
     let dx=e.x-s.start_x
     let dy=e.y-s.start_y
+    if norm(dx)+norm(dy)>5.0 {s.quick_topic=""}
     match s.drag {
         "first" | "last" | "bend"=>drag_mark(mut s,e),
         "slideOpacity"|"slideAngle"=>update_slider(mut s,e.x,e.kind==4),
         "miniJump"=>mini_jump(mut s,e.x,e.y),
+        "inspectorScroll"=>move_inspector_thumb(mut s,e.y),
         "pan"=>{s.cam.x=s.origin.x+dx;s.cam.y=s.origin.y+dy},
         "resizeLeft"=>resize_panel(mut s,true,dx),
         "resizeRight"=>resize_panel(mut s,false,-dx),
@@ -301,7 +331,14 @@ fn drag(mut s:App,e:Input) needs { Mac } {
         },
         _=>{}
     }
-    if e.kind==4 {s.drag=""}
+    if e.kind==4 {
+        if (s.drag=="resizeLeft" || s.drag=="resizeRight") && s.folded_side!="" {
+            let old=canvas_rect(s)
+            balance_panels(mut s)
+            update_viewport(mut s,old)
+        }
+        s.drag=""
+    }
 }
 fn scroll(mut s:App,e:Input) needs { Mac } {
     if s.home {
@@ -309,9 +346,10 @@ fn scroll(mut s:App,e:Input) needs { Mac } {
     }else if !s.focus && s.tabs.limit>0.0 && s.tabs.track.grow(4.0).has(e.x,e.y) {
         let delta=if norm(e.dx)>norm(e.dy) {e.dx}else{e.dy}
         s.tabs.offset=high(0.0,low(s.tabs.limit,s.tabs.offset-delta))
+    }else if s.outline_open && outline_rect(s).has(e.x,e.y) {
+        s.outline_scroll=high(0.0,low(outline_limit(s),s.outline_scroll-e.dy))
     }else if !s.focus && e.x<s.left {
-        if s.ai {return}
-        s.outline_scroll=high(0.0,low(s.map.items.len().to_f64()*32.0+112.0-s.h,s.outline_scroll-e.dy))
+        s.ai.offset=high(0.0,low(s.ai.limit,s.ai.offset-e.dy))
     }else if !s.focus && s.right>0.0 && inspector_rect(s).rounded_has(e.x,e.y,corners()) {
         s.inspector_scroll=high(0.0,low(s.inspector_limit,s.inspector_scroll-e.dy))
     }
@@ -320,20 +358,66 @@ fn scroll(mut s:App,e:Input) needs { Mac } {
     else {s.cam.x+=e.dx;s.cam.y+=e.dy}
 }
 fn event(mut s:App,e:Input) -> bool needs { Mac } {
-    if e.kind==21 {clear_hover(mut s);return true}
+    if e.kind==6 || e.kind==10 || e.kind==14 || e.kind==15 || e.kind==17 {s.quick_topic=""}
+    if e.kind==21 {clear_hover(mut s);s.motion.tip_tray=.None;return true}
     if e.kind==20 {return true}
+    // An asynchronous response must not dismiss an editor, outline, slides or settings.
+    if e.kind==12 {
+        if e.key==0 || s.ai.token!=e.key {return false}
+        let data=take_text(Mac.response())
+        receive_ai(mut s,e.key,data)
+        return !s.settings && !s.focus && s.left>0.0 && s.show.topics.is_empty()
+    }
+    if e.kind==26 {
+        if !s.settings && !s.home && !s.focus && s.left>0.0 && s.show.topics.is_empty() && !s.picker.open {
+            prepare_ai(mut s);return true
+        }
+        return false
+    }
     if e.kind!=11 && e.kind!=4 {
         clear_hover(mut s)
+        s.motion.tip_tray=.None
         if e.kind==1 || e.kind==17 {s.motion.left=0;s.motion.right=0;s.motion.fold=0}
     }
     if e.w!=s.w || e.h!=s.h {
         let old=canvas_rect(s)
         s.inspector_scroll=low(s.inspector_scroll,high(0.0,s.inspector_limit+s.h-e.h))
+        let resized=e.w!=s.w
         s.w=e.w;s.h=e.h
-        constrain_panels(mut s)
-        shift_camera(mut s,old)
+        if resized {balance_panels(mut s)}
+        update_viewport(mut s,old)
     }
     s.dark=e.dark==1
+    if !s.show.topics.is_empty() {
+        let app_command=e.kind==6 && (e.key>=209 || ((e.mods&1)!=0 && (e.key==12 || e.key==13 || e.key==43)))
+        if e.kind==9 || e.kind==13 || e.kind==15 || app_command {
+            end_slides(mut s)
+        }else{return slide_event(mut s,e)}
+    }
+    if s.outline_open {
+        if e.kind==2 || e.kind==10 {
+            let inside=outline_rect(s).rounded_has(e.x,e.y,16.0)
+            if !inside && !field_bounds(s,"outline",0).has(e.x,e.y) {
+                s.outline_open=false
+                // Dismiss on canvas without selecting a topic underneath.
+                if on_canvas(s,e.x,e.y) {
+                    if hit_test(s,e.x,e.y) is .Some(h) {
+                        if canvas_hit(h.key) {return true}
+                    }else{return true}
+                }
+            }
+        }else if e.kind==9 || e.kind==14 || e.kind==15 || (e.kind==6 && e.key>=209) {
+            s.outline_open=false
+        }
+    }
+    if s.stats.open && (e.kind==2 || e.kind==10 || e.kind==5 || e.kind==6 || e.kind==14) {
+        if e.kind==2 && hit_test(s,e.x,e.y) is .Some(h) && (h.key=="statsBody" || h.key=="stats") {
+            if h.key=="stats" {s.stats.open=false}
+            return true
+        }
+        s.stats.open=false
+        if e.kind==6 && e.key==53 {return true}
+    }
     if s.picker.open {
         if e.kind==2 || e.kind==10 {
             if hit_test(s,e.x,e.y) is .Some(h) && e.kind==2 {tag_action(mut s,h.key,h.arg)}
@@ -353,7 +437,7 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
         if e.key==209 {check_updates()}
         return true
     }
-    if s.settings && (e.kind==12 || e.kind==13) {Mac.settings(false);s.settings=false}
+    if s.settings && e.kind==13 {Mac.settings(false);s.settings=false}
     if s.settings {
         if e.kind==9 || e.kind==15 || (e.kind==6 && e.key==12 && e.mods==1) {
             Mac.settings(false);s.settings=false
@@ -399,7 +483,6 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
             if hit_test(s,e.x,e.y) is .Some(h) {start_hover(mut s,h)}else{clear_hover(mut s)}
             return s.connecting || old!=s.hover
         },
-        12=>apply_ai(mut s,e.key),
         15=>load_file(mut s,take_text(Mac.document())),
         13=>alert(tr("恢复副本写入失败，请及时保存","Could not write the recovery copy. Save your changes now.")),
         17=>{s.drag="";s.connecting=false;s.hover="";s.hint=""},

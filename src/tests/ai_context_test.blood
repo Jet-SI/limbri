@@ -1,0 +1,186 @@
+namespace limbri
+
+fn ai_test_node(id:str, title:str) -> Node {
+    Node{id:id.clone(), title:title.clone(), children:[], collapsed:false}
+}
+
+test "ai_branch_context projects preorder rows, ids, and excludes non-title fields" {
+    let root=ai_test_node("id-root", "发布计划")
+    root.details=Details{
+        note:"SECRET_NOTE_TOKEN",
+        link:"https://example.invalid/secret-link",
+        tags:["SECRET_TAG"],
+        image:.Some("SECRET_IMAGE_DATA")
+    }
+    let summary=ai_test_node("id-summary", "SECRET_SUMMARY_TOPIC")
+    root.annotations=[Mark{kind:"summary", members:["id-a"], label:"SECRET_MARK_LABEL", summary_topic:.Some(move summary)}]
+
+    let a=ai_test_node("id-a", "准备")
+    a.children=[ai_test_node("id-a1", "打包"), ai_test_node("id-a2", "更新说明")]
+    let b=ai_test_node("id-b", "验证")
+    root.children=[move a, move b]
+
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return}
+    assert ctx.folded==0
+    assert ctx.rows.len()==5 && ctx.ids.len()==5
+    assert ctx.rows[0].number==1 && ctx.rows[0].parent==0 && ctx.rows[0].title=="发布计划" && ctx.ids[0]=="id-root"
+    assert ctx.rows[1].number==2 && ctx.rows[1].parent==1 && ctx.rows[1].title=="准备" && ctx.ids[1]=="id-a"
+    assert ctx.rows[2].number==3 && ctx.rows[2].parent==2 && ctx.rows[2].title=="打包" && ctx.ids[2]=="id-a1"
+    assert ctx.rows[3].number==4 && ctx.rows[3].parent==2 && ctx.rows[3].title=="更新说明" && ctx.ids[3]=="id-a2"
+    assert ctx.rows[4].number==5 && ctx.rows[4].parent==1 && ctx.rows[4].title=="验证" && ctx.ids[4]=="id-b"
+
+    let encoded=std.json.encode(ctx.rows)
+    assert encoded.contains("发布计划") && encoded.contains("更新说明")
+    assert !encoded.contains("id-root") && !encoded.contains("id-a1")
+    assert !encoded.contains("SECRET_NOTE_TOKEN")
+    assert !encoded.contains("secret-link")
+    assert !encoded.contains("SECRET_TAG")
+    assert !encoded.contains("SECRET_IMAGE_DATA")
+    assert !encoded.contains("SECRET_SUMMARY_TOPIC")
+    assert !encoded.contains("SECRET_MARK_LABEL")
+    assert ai_context_matches(ctx, root)
+}
+
+test "ai_branch_context preserves duplicate titles and detects id or order changes" {
+    let root=ai_test_node("r", "项目")
+    let dup1=ai_test_node("d1", "准备")
+    dup1.children=[ai_test_node("d1-sub", "准备")]
+    let dup2=ai_test_node("d2", "准备")
+    root.children=[move dup1, move dup2]
+
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return}
+    assert ctx.rows.len()==4
+    assert ctx.rows[1].title=="准备" && ctx.ids[1]=="d1" && ctx.rows[1].parent==1
+    assert ctx.rows[2].title=="准备" && ctx.ids[2]=="d1-sub" && ctx.rows[2].parent==2
+    assert ctx.rows[3].title=="准备" && ctx.ids[3]=="d2" && ctx.rows[3].parent==1
+    assert ai_context_matches(ctx, root)
+
+    // Swapping two same-titled siblings with different ids invalidates snapshot.
+    let swapped=ai_test_node("r", "项目")
+    let s1=ai_test_node("d2", "准备")
+    s1.children=[ai_test_node("d1-sub", "准备")]
+    let s2=ai_test_node("d1", "准备")
+    swapped.children=[move s1, move s2]
+    assert !ai_context_matches(ctx, swapped)
+
+    // Replacing a node with a different id but identical title invalidates snapshot.
+    let replaced=root.clone()
+    replaced.children[1].id="d2-new"
+    assert !ai_context_matches(ctx, replaced)
+}
+
+test "ai_branch_context counts folded descendants without double counting and ignores fold toggles in match" {
+    let root=ai_test_node("r", "根")
+    let b1=ai_test_node("b1", "折叠分支")
+    b1.collapsed=true
+    let sub=ai_test_node("sub", "嵌套折叠")
+    sub.collapsed=true
+    sub.children=[ai_test_node("leaf1", "叶 1"), ai_test_node("leaf2", "叶 2")]
+    b1.children=[move sub, ai_test_node("sib", "同级")]
+    let b2=ai_test_node("b2", "展开分支")
+    b2.children=[ai_test_node("b2-c", "可见子项")]
+    root.children=[move b1, move b2]
+
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return}
+    // b1 is visible; its 4 descendants (sub, leaf1, leaf2, sib) are hidden.
+    assert ctx.rows.len()==8
+    assert ctx.folded==4
+
+    // Collapsing root hides all 7 descendants, not root itself.
+    let collapsed_root=root.clone()
+    collapsed_root.collapsed=true
+    let .Some(ctx_root_folded)=ai_branch_context(collapsed_root) else {assert false; return}
+    assert ctx_root_folded.rows.len()==8
+    assert ctx_root_folded.folded==7
+
+    // Expanding/collapsing must not invalidate ai_context_matches.
+    let toggled=root.clone()
+    toggled.collapsed=true
+    toggled.children[0].collapsed=false
+    toggled.children[0].children[0].collapsed=false
+    toggled.children[1].collapsed=true
+    assert ai_context_matches(ctx, toggled)
+    assert ai_context_matches(ctx_root_folded, root)
+}
+
+test "ai_branch_context enforces 160-entry and 24000-byte limits" {
+    // Exactly 160 entries (root + 159 children) succeeds.
+    let ok_tree=ai_test_node("r", "Root")
+    for i in 0..159u64 {
+        ok_tree.children.push(ai_test_node("c-$i", "T$i"))
+    }
+    let .Some(ctx160)=ai_branch_context(ok_tree) else {assert false; return}
+    assert ctx160.rows.len()==160 && ctx160.ids.len()==160
+    assert ai_context_matches(ctx160, ok_tree)
+
+    // 161 entries returns .None.
+    let over_count=ok_tree.clone()
+    over_count.children.push(ai_test_node("c-159", "T159"))
+    assert ai_branch_context(over_count) is .None
+
+    // Fewer than 160 entries but encoded JSON > 24000 bytes returns .None.
+    let chunk="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let long_title="$chunk$chunk$chunk$chunk$chunk"
+    let small_bytes=ai_test_node("r", "Root")
+    for i in 0..20u64 {
+        small_bytes.children.push(ai_test_node("s-$i", long_title))
+    }
+    assert ai_branch_context(small_bytes) is .Some(_)
+
+    let over_bytes=ai_test_node("r", "Root")
+    for i in 0..80u64 {
+        over_bytes.children.push(ai_test_node("l-$i", long_title))
+    }
+    assert over_bytes.children.len()+1<160
+    assert ai_branch_context(over_bytes) is .None
+}
+
+test "ai_context_matches isolates metadata and invalidates structural or title edits" {
+    let root=ai_test_node("r", "主线")
+    let a=ai_test_node("a", "阶段一")
+    let c=ai_test_node("c", "任务")
+    root.children=[move a, move c]
+
+    let .Some(ctx)=ai_branch_context(root) else {assert false; return}
+
+    // Metadata, style, ratings, annotations, and fold changes keep snapshot valid.
+    let meta_changed=root.clone()
+    meta_changed.collapsed=true
+    meta_changed.details.note="新增备注"
+    meta_changed.details.link="https://limbri.app"
+    meta_changed.details.tags=["P0"]
+    meta_changed.details.image=.Some("img")
+    meta_changed.style.fill="Blue"
+    meta_changed.branch_side=.Some("Left")
+    meta_changed.branch_color=.Some(2)
+    meta_changed.annotations=[Mark{kind:"boundary", members:["a"], label:"外框"}]
+    meta_changed.children[0].details.note="子备注"
+    assert ai_context_matches(ctx, meta_changed)
+
+    // Title edit invalidates.
+    let renamed=root.clone()
+    renamed.children[1].title="任务（改）"
+    assert !ai_context_matches(ctx, renamed)
+
+    // Reparenting that preserves preorder sequence (r -> [a, c] vs r -> [a -> [c]]) invalidates via parent number.
+    let reparented=ai_test_node("r", "主线")
+    let a2=ai_test_node("a", "阶段一")
+    a2.children=[ai_test_node("c", "任务")]
+    reparented.children=[move a2]
+    assert !ai_context_matches(ctx, reparented)
+
+    // Adding a child invalidates.
+    let added=root.clone()
+    added.children[0].children.push(ai_test_node("x", "新增"))
+    assert !ai_context_matches(ctx, added)
+
+    // Removing a child invalidates.
+    let removed=root.clone()
+    let _=removed.children.try_pop()
+    assert !ai_context_matches(ctx, removed)
+
+    // Empty or malformed context does not match.
+    assert !ai_context_matches(AIContext{}, root)
+    let bad_ids=AIContext{rows:ctx.rows.clone(), ids:["r"]}
+    assert !ai_context_matches(bad_ids, root)
+}

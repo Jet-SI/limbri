@@ -6,7 +6,12 @@ struct Input {
     kind:u64=0, key:u64=0, mods:u64=0, count:u64=0, dark:u64=0
 }
 
+@repr(C)
+@derive(Copy)
+struct TitleCounts {words:u64=0,characters:u64=0}
+
 extern service Mac {
+    fn tally(title:[u8],mut counts:TitleCounts) = "lb_tally"
     fn app_version() -> u64 = "lb_app_version"
     fn start_updates() -> bool = "lb_start_updates"
     fn public_version() -> u64 = "lb_public_version_text"
@@ -29,7 +34,6 @@ extern service Mac {
     fn tag_test(text:[u8]) -> bool = "lb_tag_test"
     fn edit_content(value:[u8],link:bool,x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_edit_content"
     fn composer(mode:u64,scope:[u8],x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_composer"
-    fn checks(rows:[u8],bits:u64) -> u64 = "lb_checks"
     fn asset(name:[u8]) -> u64 = "lb_asset"
     fn replace_test() -> bool = "lb_replace_test"
     fn input_test(t:[u8],accept:bool) -> bool = "lb_input_test"
@@ -55,6 +59,7 @@ extern service Mac {
     fn prepare(folder:[u8]) = "lb_prepare"
     fn options(list:[u8],x:f64,y:f64) -> u64 = "lb_options"
     fn inspector_menu(items:[u8],kind:[u8],current:u64,x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_inspector_menu"
+    fn number_input(initial:[u8],label:[u8],unit:[u8],min:i64,max:i64,automatic:bool,x:f64,y:f64,w:f64) -> u64 = "lb_number_input"
     fn inspector_input(initial:[u8],placeholder:[u8],x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_inspector_input"
     fn inspector_test() -> bool = "lb_inspector_test"
     fn document() -> u64 = "lb_document"
@@ -98,6 +103,7 @@ extern service Mac {
     fn letter_case(t:[u8],start:u64,end:u64,mode:u64) -> u64 = "lb_letter_case"
     fn edited() -> u64 = "lb_edited"
     fn ask(t:[u8],detail:[u8],buttons:[u8]) -> u64 = "lb_ask"
+    fn choose_import() -> u64 = "lb_choose_import"
     fn choose(save:bool,ext:[u8],name:[u8]) -> u64 = "lb_choose"
     fn window(op:u64,value:[u8]) = "lb_window"
     fn paste() -> u64 = "lb_paste"

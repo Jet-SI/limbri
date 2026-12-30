@@ -124,7 +124,7 @@ static NSButton *editorButton(LimbriPopover *editor,NSString *title,SEL action,B
         scroll.documentView=_tableView;
         [self.view addSubview:scroll];
 
-        _previewLabel=[NSTextField labelWithString:english ? @"Limbri Mind Map AaBb 123" : @"枝间思维导图 AaBb 123"];
+        _previewLabel=[NSTextField labelWithString:english ? @"Limbri Mind Map AaBb 123" : @"枝序思维导图 AaBb 123"];
         _previewLabel.frame=NSMakeRect(16,52,288,32);
         _previewLabel.lineBreakMode=NSLineBreakByTruncatingTail;
         _previewLabel.alignment=NSTextAlignmentCenter;

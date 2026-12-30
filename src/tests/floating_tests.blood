@@ -653,6 +653,9 @@ test "quick positioning, arrow navigation, resetPosition, and bilingual inspecto
         // Right inspector exposes all three advanced toggles in both Chinese and English.
         s.right=inspector_width()
         s.panel=1
+        assert !s.advanced_open
+        action(mut s,"foldGroup",11)
+        assert s.advanced_open
         let ir=inspector_rect(s)
         let content=Rect{x:ir.x+20.0,y:ir.y+64.0,w:ir.w-40.0,h:0.0}
         for lang in ["zh-Hans","en"] {

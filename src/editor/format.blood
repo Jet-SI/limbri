@@ -1,15 +1,34 @@
 namespace limbri
 
-fn format_number(s:App,key:str,title:str,initial:u64,min:u64,max:u64) -> Option<u64> needs { Mac } {
-    let hint=tr("$title（$min–$max，留空自动）","$title ($min–$max, blank for Auto)")
-    let .Some(text)=inline_input(s,key,if initial==0 || initial==9999 {""}else{"$initial"},hint) else {return .None}
-    let value=text.trim()
-    if value=="" {return .Some(0)}
-    let number=std.num.parse_u64(value) ?? 0u64
-    if number<min || number>max {
-        alert(tr("请输入 $min 到 $max 的整数","Enter a whole number between $min and $max."))
-        return .None
-    }
+// The editor and the inspector share the displayed, resolved metric. Merely
+// accepting an inherited value must not turn it into a local override.
+fn topic_number(st:Style,item:Item,count:u64,width:bool) -> str {
+    let stored=if width {st.width}else{st.size}
+    if stored==9999 {return ""}
+    if stored>0 {return "$stored"}
+    if count!=1 {return ""}
+    if width {return "${item.rect.w.to_u64()}"}
+    let pts=item.size.to_u64()
+    if item.size>pts.to_f64() {"$pts.5"}else{"$pts"}
+}
+
+fn number_input(mut s:App,key:str,title:str,shown:str,min:i64,max:i64,automatic:bool) -> Option<str> needs { Mac } {
+    let r=field_bounds(s,key,0)
+    if r.w<=0.0 {return .None}
+    // Clear any painted tooltip before handing keyboard focus to AppKit.
+    clear_hover(mut s)
+    Mac.begin();paint(mut s);Mac.end()
+    let unit=match key {"width"=>"pt","wm.angle"=>"°","wm.opacity"=>"%",_=>""}
+    let n=Mac.number_input(shown,title,unit,min,max,automatic,r.x,r.y+(r.h-24.0)/2.0,r.w)
+    if n==0 {return .None}
+    .Some(take_text(n-1))
+}
+
+fn format_number(mut s:App,key:str,title:str,shown:str,min:u64,max:u64) -> Option<u64> needs { Mac } {
+    let .Some(text)=number_input(mut s,key,title,shown,min.to_i64(),max.to_i64(),true) else {return .None}
+    if text=="" {return .Some(0)}
+    let number=std.num.parse_u64(text) ?? 0u64
+    if number<min || number>max {return .None}
     .Some(number)
 }
 fn format_topic(mut s:App,key:str,i:u64) needs { Mac } {
@@ -31,11 +50,15 @@ fn format_topic(mut s:App,key:str,i:u64) needs { Mac } {
             if paint_ok(color) {write_topic(mut s,if key=="customFill" {"fill"}else{key},color)}
         },
         "clearFill"=>write_topic(mut s,"fill","Clear"),
-        "width"=>{
-            if format_number(s,key,tr("主题宽度","Topic width"),st.width,72,960) is .Some(n) {write_topic(mut s,key,"$n")}
-        },
-        "size"=>{
-            if format_number(s,key,tr("字号","Font size"),st.size,8,72) is .Some(n) {write_topic(mut s,key,"$n")}
+        "width"|"size"=>{
+            let k=index_of(s.map,selected(s))
+            if k>=s.map.items.len() {return}
+            let width=key=="width"
+            let shown=topic_number(st,s.map.items[k],s.now.selected.len(),width)
+            let title=if width {tr("主题宽度","Topic Width")}else{tr("字号","Font Size")}
+            if format_number(mut s,key,title,shown,if width {72}else{8},if width {960}else{72}) is .Some(n) {
+                write_topic(mut s,key,"$n")
+            }
         },
         "autoWidth"=>write_topic(mut s,"width","0"),
         _=>{}

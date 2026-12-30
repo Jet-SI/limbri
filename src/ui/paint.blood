@@ -23,10 +23,13 @@ fn tool(mut s:App,x:f64,y:f64,key:str,icon:str,hint:str,enabled:bool) needs { Ma
     let bump=0.0f64
     if enabled && s.hover=="$key:0" && s.motion.now>=s.motion.hover_due {
         solid(r,12.0,ink.selected)
-        let t=progress(s.motion.now,s.motion.hover_due,180)
+        let t=progress(s.motion.now,s.motion.hover_due,120)
         if !s.motion.reduced {bump=4.0*t*(1.0-t)}
     }
-    Mac.image("icons/kubai/$icon.svg",x+8.0-bump,y+8.0-bump,16.0+2.0*bump,16.0+2.0*bump,if enabled {ink.fg}else{ink.dim|0x73000000},false)
+    let symbol=icon.starts_with("symbol:")
+    let size=(if symbol {20.0f64}else{16.0f64})+bump
+    let inset=(r.w-size)/2.0
+    Mac.image(if symbol {icon.clone()}else{"icons/kubai/$icon.svg"},x+inset,y+inset,size,size,if enabled {ink.fg}else{ink.dim|0x73000000},false)
     // Adjacent disabled tools still have distinct help text.
     let arg=if enabled {0u64}else{s.hits.len()}
     s.hits.push(Hit{key:if enabled {key.clone()}else{"disabled"},arg,rect:r,radius:12.0,hint:hint.clone(),icon:true})

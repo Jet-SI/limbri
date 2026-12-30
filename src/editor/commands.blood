@@ -138,8 +138,7 @@ fn select_item(mut s:App,i:u64,mode:Selection) {
     if s.panel==1 || s.mark>0 {s.panel=0;s.inspector_scroll=0.0}
     let it=s.map.items[i]
     if !mode.add || !s.now.selected.contains(it.id) {
-        let top=100.0+i.to_f64()*32.0
-        s.outline_scroll=high(0.0,low(top-96.0,high(s.outline_scroll,top+40.0-s.h)))
+        reveal_outline(mut s,i)
     }
     let id=it.id.clone()
     s.mark=0
@@ -150,7 +149,14 @@ fn select_item(mut s:App,i:u64,mode:Selection) {
         let a=area(s)
         let r=s.cam.project(it.rect)
         let covered=mini_visible(s) && mini_rect(s).grow(8.0).crosses(r)
-        if covered || r.x<a.x || r.x+r.w>a.x+a.w || r.y<a.y || r.y+r.h>a.y+a.h {
+        let obscured=s.outline_open && outline_rect(s).grow(8.0).crosses(r)
+        if covered || obscured || r.x<a.x || r.x+r.w>a.x+a.w || r.y<a.y || r.y+r.h>a.y+a.h {
+            if s.outline_open {
+                let popup=outline_rect(s)
+                let space=popup.x-a.x-8.0
+                if r.w<=space {a.w=space}
+                else {a.h=popup.y-a.y-8.0}
+            }
             s.cam.x+=a.x+a.w/2.0-r.x-r.w/2.0;s.cam.y+=a.y+a.h/2.0-r.y-r.h/2.0
         }
     }

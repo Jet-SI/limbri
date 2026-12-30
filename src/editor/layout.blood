@@ -12,17 +12,17 @@ fn norm(x:f64) -> f64 {if x<0.0 {-x}else{x}}
 fn span(x:f64,y:f64,u:f64,v:f64) -> Rect {Rect{x:low(x,u),y:low(y,v),w:norm(x-u),h:norm(y-v)}}
 fn union_rect(a:Rect,b:Rect) -> Rect {span(low(a.x,b.x),low(a.y,b.y),high(a.x+a.w,b.x+b.w),high(a.y+a.h,b.y+b.h))}
 @derive(Copy)
-struct Camera { x:f64=0.0,y:f64=0.0,z:f64=1.0 }
+struct Camera { x:f64=0.0,y:f64=0.0,z:f64=1.0,fitted:bool=false }
 fn Camera.project(cam:Camera,r:Rect) -> Rect {Rect{x:cam.x+r.x*cam.z,y:cam.y+r.y*cam.z,w:r.w*cam.z,h:r.h*cam.z}}
 fn Camera.zoom(mut cam:Camera,x:f64,y:f64,scale:f64) {
     let z=low(2.0,high(0.000001,scale))
     cam.x=x+(cam.x-x)*z/cam.z
     cam.y=y+(cam.y-y)*z/cam.z
-    cam.z=z
+    cam.z=z;cam.fitted=false
 }
 fn center(bounds:Rect,area:Rect,fit:bool) -> Camera {
     let z=if fit {high(0.000001,low(1.0,low(area.w/(bounds.w+72.0),area.h/(bounds.h+72.0))))}else{1.0}
-    Camera{x:area.x+area.w/2.0-(bounds.x+bounds.w/2.0)*z,y:area.y+area.h/2.0-(bounds.y+bounds.h/2.0)*z,z}
+    Camera{x:area.x+area.w/2.0-(bounds.x+bounds.w/2.0)*z,y:area.y+area.h/2.0-(bounds.y+bounds.h/2.0)*z,z,fitted:fit}
 }
 
 fn zoom_by(mut s:App,x:f64,y:f64,delta:f64) {

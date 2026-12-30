@@ -2,8 +2,15 @@ namespace limbri
 
 fn main_app() -> u8 needs { Mac } {
     let arg=take_text(Mac.arg(1))
-    if arg=="--xmind" {
-        let .Some(d)=xmind(take_text(Mac.arg(2))) else {return 1}
+    if arg=="--import-archive" || (arg.starts_with("--") && arg.ends_with("mind")) {
+        let input=take_text(Mac.arg(2))
+        // Accept the legacy --<extension> form only for a matching archive.
+        if arg!="--import-archive" {
+            let name=take_text(Mac.letter_case(path_name(input),0,0,1))
+            let suffix=arg[2..arg.len].clone()
+            if !name.ends_with(".$suffix") {return 1}
+        }
+        let .Some(d)=read_map_archive(input) else {return 1}
         if valid(d) && Mac.write(take_text(Mac.arg(3)),encode_map(d),false) {return 0}
         return 2
     }

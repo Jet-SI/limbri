@@ -1,7 +1,7 @@
 namespace limbri
 
 fn mini_visible(s:App) -> bool {
-    s.minimap && !s.focus && !s.find.active && s.editing=="" && !s.map.items.is_empty()
+    s.minimap && !s.focus && !s.outline_open && !stats_visible(s) && !s.find.active && s.editing=="" && !s.map.items.is_empty()
 }
 fn mini_rect(s:App) -> Rect {
     let a=canvas_rect(s)

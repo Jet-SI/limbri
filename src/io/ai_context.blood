@@ -1,0 +1,46 @@
+namespace limbri
+
+@derive(std.Json)
+struct AIEntry { number:u64, parent:u64, title:str }
+
+struct AIContext { rows:Vec<AIEntry> = [], ids:Vec<str> = [], folded:u64=0 }
+
+fn ai_collect_branch(n:Node, parent:u64, hidden:bool, mut ctx:AIContext) -> bool {
+    if ctx.rows.len()>=160 {return false}
+    let number=ctx.rows.len()+1
+    if hidden {ctx.folded+=1}
+    ctx.rows.push(AIEntry{number, parent, title:n.title.clone()})
+    ctx.ids.push(n.id.clone())
+    let child_hidden=hidden || n.collapsed
+    for c in n.children {
+        if !ai_collect_branch(c, number, child_hidden, mut ctx) {return false}
+    }
+    true
+}
+
+fn ai_branch_context(n:Node) -> Option<AIContext> {
+    let ctx=AIContext{}
+    if !ai_collect_branch(n, 0, false, mut ctx) {return .None}
+    if std.json.encode(ctx.rows).len>24000 {return .None}
+    .Some(move ctx)
+}
+
+fn ai_match_branch(ctx:AIContext, n:Node, parent:u64, mut cursor:u64) -> bool {
+    if cursor>=ctx.rows.len() {return false}
+    let row=ctx.rows[cursor]
+    let number=cursor+1
+    if row.number!=number || row.parent!=parent || row.title!=n.title || ctx.ids[cursor]!=n.id {
+        return false
+    }
+    cursor+=1
+    for c in n.children {
+        if !ai_match_branch(ctx, c, number, mut cursor) {return false}
+    }
+    true
+}
+
+fn ai_context_matches(ctx:AIContext, n:Node) -> bool {
+    if ctx.rows.is_empty() || ctx.rows.len()!=ctx.ids.len() {return false}
+    let cursor=0u64
+    ai_match_branch(ctx, n, 0, mut cursor) && cursor==ctx.rows.len()
+}

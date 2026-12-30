@@ -1,0 +1,87 @@
+namespace limbri
+
+// Only the layout changes between slides. The document, viewport history,
+// selection and undo stack stay in the editor throughout the presentation.
+struct SlideShow { topics:Vec<str> = [],page:u64=0 }
+
+fn start_slides(mut s:App) needs { Mac } {
+    if s.home || s.settings || s.editing!="" || s.map.items.is_empty() || s.drag!="" {return}
+    let topics:Vec<str> = [s.map.items[0].id.clone()]
+    for item in s.map.items {
+        if item.depth==1 {topics.push(item.id.clone())}
+    }
+    s.stats.open=false;s.connecting=false;s.motion.fold=0
+    s.show=SlideShow{topics:move topics}
+    clear_hover(mut s)
+}
+fn end_slides(mut s:App) needs { Mac } {
+    let changed=s.show.page>0
+    s.show=SlideShow{}
+    if changed {rebuild_view(mut s)}
+    clear_hover(mut s)
+}
+fn turn_slide(mut s:App,forward:bool) needs { Mac } {
+    let page=s.show.page
+    if forward {
+        if page+1>=s.show.topics.len() {end_slides(mut s);return}
+        page+=1
+    }else if page>0 {page-=1}else{return}
+    if page==0 {rebuild_view(mut s)}
+    else{
+        let sh=s.now.doc.sheets[s.now.page]
+        let .Some(n)=lookup(sh.root,s.show.topics[page]) else {end_slides(mut s);return}
+        s.map=branch_layout(sh,n)
+    }
+    s.show.page=page
+    clear_hover(mut s)
+}
+fn slide_event(mut s:App,e:Input) -> bool needs { Mac } {
+    if e.kind==11 {
+        s.px=e.x;s.py=e.y
+        let last=s.hover.clone()
+        if hit_test(s,e.x,e.y) is .Some(h) {start_hover(mut s,h)}else{clear_hover(mut s)}
+        return s.hover!=last
+    }
+    if e.kind==6 {
+        if (e.mods&1)!=0 && !(e.key==35 && (e.mods&2)!=0) {return false}
+        match e.key {
+            53|35=>end_slides(mut s),
+            123|126|116=>turn_slide(mut s,false),
+            124|125|121|36|76|49=>turn_slide(mut s,true),
+            _=>{}
+        }
+    }else if e.kind==14 && e.key==49 {turn_slide(mut s,true)}
+    else if e.kind==2 && e.count<2 {
+        if hit_test(s,e.x,e.y) is .Some(h) {
+            match h.key {
+                "exitShow"=>end_slides(mut s),
+                "showBack"=>turn_slide(mut s,false),
+                "showNext"=>turn_slide(mut s,true),
+                "showFull"=>Mac.window(0,""),
+                _=>{}
+            }
+        }else{turn_slide(mut s,true)}
+    }else if e.kind==10 {turn_slide(mut s,false)}
+    true
+}
+
+fn draw_slide(mut s:App) needs { Mac } {
+    let b=s.map.bounds
+    let z=low(2.0,low((s.w-96.0)/high(1.0,b.w),(s.h-160.0)/high(1.0,b.h)))
+    let before=s.cam
+    s.cam=Camera{x:s.w/2.0-(b.x+b.w/2.0)*z,y:s.h/2.0-12.0-(b.y+b.h/2.0)*z,z}
+    canvas(mut s,false)
+    s.cam=before
+    let p=colors(s.dark)
+    let x=(s.w-224.0)/2.0
+    let y=s.h-56.0
+    let page=s.show.page+1
+    let total=s.show.topics.len()
+    tray(mut s,Rect{x,y,w:224.0,h:40.0})
+    tool(mut s,x+4.0,y+4.0,"showBack","symbol:chevron.left",tr("上一页  ←","Previous  ←"),page>1)
+    Mac.text("$page / $total",x+40.0,y,68.0,40.0,12.0,p.fg,false,true)
+    tool(mut s,x+112.0,y+4.0,"showNext",if page==total {"symbol:checkmark"}else{"symbol:chevron.right"},if page==total {tr("结束演说","End Presentation")}else{tr("下一页  →","Next  →")},true)
+    tool(mut s,x+152.0,y+4.0,"showFull","maximize",tr("全屏","Full Screen"),true)
+    tool(mut s,x+188.0,y+4.0,"exitShow","symbol:xmark",tr("退出演说  Esc","Exit Presentation  Esc"),true)
+    if tip_ready(s) {hover_tip(s,p)}
+}

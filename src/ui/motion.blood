@@ -5,6 +5,7 @@ namespace limbri
 struct Motion {
     now:u64=0,reduced:bool=false,
     hover_due:u64=0,warm_until:u64=0,tip_due:u64=0,
+    tip_tray:Option<Rect> = .None,tip_until:u64=0,
     left:u64=0,right:u64=0,left_width:f64=0.0,right_width:f64=0.0,left_open:bool=false,right_open:bool=false,
     fold:u64=0,parent:u64=0,end:u64=0
 }
@@ -19,12 +20,13 @@ fn frame_delay(m:Motion) -> u64 {
         progress(m.now,m.right,if m.right_open {140}else{120})<1.0 ||
         progress(m.now,m.fold,140)<1.0) {return 16}
     if m.hover_due>m.now {return m.hover_due-m.now}
-    if !m.reduced && progress(m.now,m.hover_due,180)<1.0 {return 16}
+    if !m.reduced && progress(m.now,m.hover_due,120)<1.0 {return 16}
     if m.tip_due>m.now {return m.tip_due-m.now}
     0
 }
 fn clear_hover(mut s:App) {
     if s.motion.hover_due!=0 && s.motion.now>=s.motion.hover_due {s.motion.warm_until=s.motion.now+400}
+    if s.motion.tip_until==0 && s.motion.tip_tray is .Some(_) {s.motion.tip_until=s.motion.now+400}
     s.motion.hover_due=0;s.motion.tip_due=0
     s.hover="";s.hint=""
 }
@@ -36,13 +38,30 @@ fn start_hover(mut s:App,h:Hit) needs { Mac } {
     s.hint=h.hint.clone()
     if h.key=="jump" && h.arg<s.map.items.len() {
         let it=s.map.items[h.arg]
-        let width=s.left-outline_text_x(s.left,it.depth)-16.0
+        let w=outline_rect(s).w
+        let width=w-outline_text_x(w,it.depth)-16.0
         if Mac.measure(it.title,13.0,h.arg==0)>width {s.hint=it.title.clone()}
     }
     if h.icon && h.key!="disabled" {
         s.motion.hover_due=s.motion.now+if s.motion.now<s.motion.warm_until {45}else{90}
     }
-    if s.hint!="" {s.motion.tip_due=s.motion.now+360}
+    if s.hint!="" {
+        let warm=(h.icon || h.key=="zoomMenu") && s.motion.now<s.motion.tip_until &&
+            s.motion.tip_tray is .Some(r) && r.has(h.rect.x+h.rect.w/2.0,h.rect.y+h.rect.h/2.0)
+        s.motion.tip_due=if warm {s.motion.now}else{s.motion.now+360}
+    }
+}
+// Only an actually displayed hint warms its own toolbar. Passing over an
+// icon, or opening the statistics popover, never skips the first delay.
+fn toolbar_tip(mut s:App,p:Ink) needs { Mac } {
+    hover_tip(s,p)
+    s.motion.tip_tray=.None
+    s.motion.tip_until=0
+    if !(hit_test(s,s.px,s.py) is .Some(h) && (h.icon || h.key=="zoomMenu")) {return}
+    for j in 0..s.hits.len() {
+        let t=s.hits[s.hits.len()-1-j]
+        if t.key=="tray" && t.rect.has(s.px,s.py) {s.motion.tip_tray=.Some(t.rect);return}
+    }
 }
 fn hover_tip(s:App,p:Ink) needs { Mac } {
     let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+24.0)

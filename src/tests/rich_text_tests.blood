@@ -1,7 +1,7 @@
 namespace limbri
 
 test "partial formatting merges equal neighbors and rejects broken UTF16 spans" {
-    let t="a🌿枝间 map"
+    let t="a🌿枝序 map"
     assert text_units(t)==9
     let runs=format_runs([],1,5,"weight","Heavy")
     assert valid_runs(t,runs)
@@ -27,7 +27,7 @@ test "partial formatting merges equal neighbors and rejects broken UTF16 spans" 
 
 test "formatting whole topics keeps unrelated overrides and round trips through JSON" {
     provide { Mac } {
-        let n=node("🌿枝间 English")
+        let n=node("🌿枝序 English")
         n.runs=format_runs([],2,4,"size","22")
         n.runs=format_runs(n.runs,2,4,"weight","Light")
         n.runs=format_runs(n.runs,2,4,"setBit","2")
