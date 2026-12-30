@@ -25,9 +25,9 @@
 
 ## Quick start
 
-**[Download v0.0.2 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.2/Limbri-0.0.2-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
+**[Download v0.0.3 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.3/Limbri-0.0.3-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
 
-Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.2)
+Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3)
 
 Limbri follows your Mac’s language by default. Press <kbd>⌘,</kbd> and choose **General → Language → English**. In the Chinese interface, choose **常规 → 语言 → English**. Switching languages leaves existing maps unchanged.
 
@@ -70,9 +70,9 @@ Each line becomes a child topic. To share just this branch, right-click **Collec
 
 ## Write with the keyboard, organize on the canvas
 
-**Source preview · v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘1</kbd> for the floating outline, <kbd>⌘3</kbd> for the minimap, <kbd>⌘4</kbd> to focus on a branch, and <kbd>⌘5</kbd> for the AI sidebar. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
+**New in v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘1</kbd> for the floating outline, <kbd>⌘3</kbd> for the minimap, <kbd>⌘4</kbd> to focus on a branch, and <kbd>⌘5</kbd> for the AI sidebar. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
 
-The packaged app will support signed in-app updates. Go to **Settings → About** to check manually or enable checks at launch and every 24 hours. **Settings → Release Notes** works offline. Users on v0.0.2 will need to upgrade manually once.
+The packaged app supports signed in-app updates. Go to **Settings → About** to check manually or enable checks at launch and every 24 hours. **Settings → Release Notes** works offline. If you use v0.0.2 or earlier, install this version manually once.
 
 - **Keep typing.** Press <kbd>Tab</kbd> for a child or <kbd>Return</kbd> for a sibling. Drag a branch to move it, or draw a selection around several topics to style them together.
 - **Change the view.** Combine 18 layouts with 8 palettes. Connect topics across branches, draw a boundary around a group, or give it a summary.
@@ -83,7 +83,7 @@ The packaged app will support signed in-app updates. Go to **Settings → About*
 
 Limbri uses [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) for everything from the topic tree to the editor interface. Blood checks ownership at compile time and compiles to native Apple Silicon code that runs without a garbage collector.
 
-**A small native app.** In v0.0.2 the executable is about **1.1 MB**. The full `Limbri.app` bundle, including icons, templates, and license files, is about **2.2 MB**. The built app runs without the Blood SDK. AppKit handles windows, text input, and the clipboard.
+**A small native app.** In v0.0.3 the executable is about **2.5 MB**. The full `Limbri.app` bundle, including the updater, icons and templates, is about **6.5 MB**. The built app runs without the Blood SDK. AppKit handles windows, text input, and the clipboard.
 
 **Pan without recalculating the tree.** Limbri computes topic positions in Blood. When you pan or zoom, the [canvas](src/ui/canvas.blood) reuses the [layout](src/editor/layout.blood) and skips offscreen topics and connectors before sending drawing commands to macOS.
 
@@ -120,7 +120,7 @@ The [benchmark](src/diagnostics/smoke.blood) tests panning, zooming, drag select
 
 **Local data.** Version history and recovery copies contain unencrypted document content. They live under `~/Library/Application Support/Limbri/Blood/`.
 
-**Optional AI.** AI is off by default. Connect your own endpoint to generate a map or expand a topic. In the source preview, you can also select a branch and ask “What’s missing?” Review the titles before sending, jump to cited topics, then append the answer to a note or insert selected suggestions. Limbri stores your API key in the macOS Keychain.
+**Optional AI.** AI is off by default. Connect your own endpoint, select a topic and press <kbd>⌘5</kbd>. Ask follow-up questions, rewrite a title, organize branches or create a map from text. A new discussion includes only the selected title by default. Click the eye to review the request or press <kbd>⌘↩</kbd> to send it directly. You choose which changes to apply. Limbri stores your API key in the macOS Keychain.
 
 ## Contributing
 

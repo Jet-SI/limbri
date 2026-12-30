@@ -13,8 +13,8 @@ fn display_version() -> str needs { Mac } {
 fn release_details(i:u64) -> Vec<str> needs { Mac } {
     match i {
         0=>[
-            tr("多选主题后可成组拖动、剪切和复制。","Move, cut and copy multiple topics together."),
-            tr("粘贴 Markdown 大纲时保留分支层级。","Keep the hierarchy when pasting Markdown outlines."),
+            tr("用 AI 连续追问、改写标题或整理分支。","Ask follow-ups, rewrite titles or organize branches with AI."),
+            tr("成组移动主题，粘贴 Markdown 大纲时保留层级。","Move topic groups and paste nested Markdown outlines."),
             tr("新增主题形状、局部文字样式和自由布局。","Try new shapes, rich text and free branch positioning."),
             tr("右键拖动画布，用迷你地图快速定位。","Pan with a right drag and navigate with the minimap."),
             tr("在「关于」里开启启动时及每日检查。","Enable checks at launch and daily in About.")
@@ -38,7 +38,7 @@ fn release_details(i:u64) -> Vec<str> needs { Mac } {
 fn pref_releases_tab(mut s:App,p:Ink) needs { Mac } {
     let versions=release_versions()
     let version=display_version()
-    let dates:Vec<str> = [tr("开发中","In development"),"2026-12-29","2026-12-29"]
+    let dates:Vec<str> = ["2026-12-30","2026-12-29","2026-12-29"]
     let details=release_details(s.release_open)
     let extra=if details.is_empty() {0.0}else{details.len().to_f64()*28.0+16.0}
     let height=versions.len().to_f64()*52.0+extra

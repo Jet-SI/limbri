@@ -25,9 +25,9 @@
 
 ## 快速开始
 
-**[下载 v0.0.2 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.2/Limbri-0.0.2-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
+**[下载 v0.0.3 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.3/Limbri-0.0.3-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
 
-打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.2)
+打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3)
 
 界面默认跟随系统。按 <kbd>⌘,</kbd> 打开「设置 → 常规 → 语言」，可切换简体中文和 English。切换语言不会改动已有导图。
 
@@ -64,9 +64,9 @@
 
 ## 用键盘写，用画布整理
 
-**源码预览 · v0.0.3**　多选后可整组移动或复制，也可以直接粘贴带缩进的 Markdown 大纲。按 <kbd>⌘1</kbd> 打开大纲浮层，<kbd>⌘3</kbd> 打开迷你地图，<kbd>⌘4</kbd> 聚焦分支，<kbd>⌘5</kbd> 切换左侧 AI 助手。双击标题可单独设置几个字的格式，还能在不同导图间复用配色和风格。[查看操作说明](docs/guide.md#样式与模板)
+**v0.0.3 新功能**　多选后可整组移动或复制，也可以直接粘贴带缩进的 Markdown 大纲。按 <kbd>⌘1</kbd> 打开大纲浮层，<kbd>⌘3</kbd> 打开迷你地图，<kbd>⌘4</kbd> 聚焦分支，<kbd>⌘5</kbd> 切换左侧 AI 助手。双击标题可单独设置几个字的格式，还能在不同导图间复用配色和风格。[查看操作说明](docs/guide.md#样式与模板)
 
-打包版将支持[应用内更新](docs/guide.md#应用内更新)。在「设置 → 关于」手动检查或开启自动检查（启动时及每 24 小时），在「设置 → 更新日志」离线查看版本变化。v0.0.2 用户需先手动升级一次。
+从 v0.0.3 起支持[应用内更新](docs/guide.md#应用内更新)。在「设置 → 关于」手动检查或开启自动检查（启动时及每 24 小时），在「设置 → 更新日志」离线查看版本变化。v0.0.2 及更早版本需先手动升级一次。
 
 - **接着写**　按 <kbd>Tab</kbd> 添加子主题，按 <kbd>回车</kbd> 添加同级主题。拖动整条分支调整层级，框选多个主题一起改样式。
 - **换个视角**　在 18 种布局和 8 套配色间切换。用关联线连接不同分支，用外框和概要归纳一组想法。
@@ -77,7 +77,7 @@
 
 从主题树到编辑器界面，Limbri 都用 [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) 编写。Blood 在编译时检查所有权，直接生成 Apple Silicon 机器码，运行时无需垃圾回收器。
 
-**小巧的原生应用**　v0.0.2 的主程序约 **1.1 MB**，加上图标、模板和许可文件，完整的 `Limbri.app` 约 **2.2 MB**。打包后即可独立运行，无需另装 Blood。窗口、中文输入和剪贴板由 AppKit 提供。
+**小巧的原生应用**　v0.0.3 的主程序约 **2.5 MB**，含更新框架、图标和模板的 `Limbri.app` 约 **6.5 MB**。打包后即可独立运行，无需另装 Blood。窗口、中文输入和剪贴板由 AppKit 提供。
 
 **平移时不重排**　Limbri 用 Blood 算出每个主题的位置。平移和缩放时，[画布](src/ui/canvas.blood)复用[布局结果](src/editor/layout.blood)，跳过视野外的主题与连线，再交给 macOS 绘制。
 
@@ -114,7 +114,7 @@ find "$app" -type f -exec stat -f%z {} + | awk '{total += $1} END {print total}'
 
 **本地数据**　历史版本和恢复副本含未加密的导图内容，保存在本机。详见[文件与隐私](docs/guide.md#文件与隐私)。
 
-**可选 AI**　默认关闭。配置自己的接口后可从文字建图或扩展主题。源码预览还支持[分支讨论](docs/guide.md#ai-助手)。选中一支问「还缺什么」，点引用定位原主题，再选择追加备注或插入建议。发送前可核对范围，API 密钥保存在 macOS 钥匙串。
+**可选 AI**　默认关闭。配置自己的接口后，选中主题按 <kbd>⌘5</kbd> 打开 [AI 助手](docs/guide.md#ai-助手)。可以连续追问、改写标题、整理分支，或从文字建图。默认只引用选中的标题，点眼睛图标可核对发送内容。按 <kbd>⌘↩</kbd> 直接发送，采纳建议后才会修改导图。API 密钥保存在 macOS 钥匙串。
 
 ## 参与开发
 
