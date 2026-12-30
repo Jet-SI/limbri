@@ -1,6 +1,6 @@
 # 更新日志
 
-[项目主页](README.md) · [English](README.en.md) · [路线图](docs/roadmap.md)
+[项目主页](README.md) · [简体中文](README.zh-CN.md) · [路线图](docs/roadmap.md)
 
 ## [v0.0.3](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3) · AI 连续对话、分支编辑与应用内更新 · 2026-12-30
 

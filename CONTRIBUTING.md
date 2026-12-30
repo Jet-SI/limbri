@@ -26,4 +26,4 @@ python3 scripts/verify-blood-compat.py
 
 Issues and pull requests in English are welcome. Describe the task, expected result, and steps to reproduce. Use synthetic examples and remove private paths, map content and API keys.
 
-Start with the [English README](README.en.md#quick-start). Branch from `main` and keep each PR focused. Run the three checks above in a logged-in macOS desktop session with Python 3. Include test results, any gaps, and screenshots for UI changes. For file format changes, describe what happens to existing maps.
+Start with the [English README](README.md#quick-start). Branch from `main` and keep each PR focused. Run the three checks above in a logged-in macOS desktop session with Python 3. Include test results, any gaps, and screenshots for UI changes. For file format changes, describe what happens to existing maps.

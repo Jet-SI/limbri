@@ -5,90 +5,96 @@
 <h1 align="center">Limbri · 枝序</h1>
 
 <p align="center">
-  <strong>让想法自由生长。</strong><br>
-  用 <a href="https://github.com/anomalyco/blood">Blood</a> 编写的原生 Mac 思维导图应用。<br>
-  离线编辑，无需账号。
+  <strong>Where ideas branch out.</strong><br>
+  A native Mac mind mapping app written in <a href="https://github.com/anomalyco/blood">Blood</a>.<br>
+  Edit offline, no account required.
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#为什么用-blood">为什么用 Blood</a> ·
-  <a href="docs/images/templates.png">模板预览</a> ·
-  <a href="docs/guide.md">使用指南</a> ·
-  <a href="README.en.md">English</a>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#why-blood">Why Blood</a> ·
+  <a href="docs/images/templates-en.png">Template gallery</a> ·
+  <a href="#files-and-privacy">Files and privacy</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
-  <img src="docs/images/editor.png" width="100%" alt="Limbri 编辑器。左侧大纲与画布上的四条分支对应，右侧可调整选中主题的样式。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark-en.png">
+  <img src="docs/images/editor-en.png" width="100%" alt="Limbri with a four-branch map, its outline on the left and style controls for the selected topic on the right.">
 </picture>
 
-## 快速开始
+## Quick start
 
-**[下载 v0.0.3 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.3/Limbri-0.0.3-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
+**[Download v0.0.3 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.3/Limbri-0.0.3-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
 
-打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3)
+Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3)
 
-界面默认跟随系统。按 <kbd>⌘,</kbd> 打开「设置 → 常规 → 语言」，可切换简体中文和 English。切换语言不会改动已有导图。
+Limbri follows your Mac’s language by default. Press <kbd>⌘,</kbd> and choose **General → Language → English**. In the Chinese interface, choose **常规 → 语言 → English**. Switching languages leaves existing maps unchanged.
 
 <details>
-<summary>从源码运行或打包</summary>
+<summary>Run or package from source</summary>
 
-安装 Xcode 命令行工具，下载或克隆源码，在项目根目录运行
+Install Xcode Command Line Tools, download or clone the source, then run this command from the project root.
 
 ```sh
 ./scripts/blood run
 ```
 
-首次运行会下载并校验 Blood 0.0.26，安装在项目内的 `target/blood-sdk/`。中断后重新运行即可续传，也可以[使用本地 SDK 压缩包](src/README.md#首次安装)。
+The first run downloads Blood 0.0.26, verifies its checksum, and installs it under `target/blood-sdk/` in the project. Run the command again to resume an interrupted download.
 
-运行 `./scripts/package-macos-dmg.sh` 可在 `target/blood/` 生成[本地安装镜像](docs/macos-packaging.md#生成-dmg)。
+To use a local SDK, download the [macOS arm64 archive](https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz) and leave it compressed.
+
+```sh
+LIMBRI_BLOOD_ARCHIVE="$HOME/Downloads/blood-0.0.26-macos-arm64.tar.gz" ./scripts/blood run
+```
+
+Run `./scripts/package-macos-dmg.sh` to build a DMG in `target/blood/`.
 
 </details>
 
-### 把三行文字变成一条分支
+### Turn three lines into a branch
 
-打开「文件 → 打开示例导图」，单击「灵感」下的「收集素材」。复制下面三行，按 <kbd>⌘V</kbd> 粘贴。
+Choose **File → Open Sample Map**. Under **Inspiration**, click **Collect notes**. Copy these lines and press <kbd>⌘V</kbd>.
 
 ```text
-访谈录音
-现场照片
-读书摘录
+Interview recordings
+Field photos
+Reading notes
 ```
 
-每行都会变成一个子主题。右击「收集素材」，选择「分享分支… → 导出 PNG」，就能单独发出这部分内容。
+Each line becomes a child topic. To share just this branch, right-click **Collect notes** and choose **Share Branch… → Export PNG**.
 
 <p align="center">
-  <img src="docs/images/branch.png" width="500" alt="导出的收集素材分支，包含访谈录音、现场照片和读书摘录三个子主题。">
+  <img src="docs/images/branch-en.png" width="630" alt="The exported branch with Interview recordings, Field photos and Reading notes under Collect notes.">
 </p>
 
-## 用键盘写，用画布整理
+## Write with the keyboard, organize on the canvas
 
-**v0.0.3 新功能**　多选后可整组移动或复制，也可以直接粘贴带缩进的 Markdown 大纲。按 <kbd>⌘1</kbd> 打开大纲浮层，<kbd>⌘3</kbd> 打开迷你地图，<kbd>⌘4</kbd> 聚焦分支，<kbd>⌘5</kbd> 切换左侧 AI 助手。双击标题可单独设置几个字的格式，还能在不同导图间复用配色和风格。[查看操作说明](docs/guide.md#样式与模板)
+**New in v0.0.3** — Move or copy several branches at once, or paste an indented Markdown outline. Press <kbd>⌘1</kbd> for the floating outline, <kbd>⌘3</kbd> for the minimap, <kbd>⌘4</kbd> to focus on a branch, and <kbd>⌘5</kbd> for the AI sidebar. Double-click a title to format selected text. Save palettes and styles locally to reuse them across maps.
 
-从 v0.0.3 起支持[应用内更新](docs/guide.md#应用内更新)。在「设置 → 关于」手动检查或开启自动检查（启动时及每 24 小时），在「设置 → 更新日志」离线查看版本变化。v0.0.2 及更早版本需先手动升级一次。
+The packaged app supports signed in-app updates. Go to **Settings → About** to check manually or enable checks at launch and every 24 hours. **Settings → Release Notes** works offline. If you use v0.0.2 or earlier, install this version manually once.
 
-- **接着写**　按 <kbd>Tab</kbd> 添加子主题，按 <kbd>回车</kbd> 添加同级主题。拖动整条分支调整层级，框选多个主题一起改样式。
-- **换个视角**　在 18 种布局和 8 套配色间切换。用关联线连接不同分支，用外框和概要归纳一组想法。
-- **找回上下文**　一份文件可包含多张画布。按 <kbd>⌘F</kbd> 跨画布搜索标题、备注、链接和标签，按 <kbd>⇧⌘0</kbd> 看全图。
-- **保留修改记录**　按 <kbd>⌘S</kbd> 保存到本地。可从「文件 → 历史版本」找回旧内容，意外退出后可恢复已确认的编辑。
+- **Keep typing.** Press <kbd>Tab</kbd> for a child or <kbd>Return</kbd> for a sibling. Drag a branch to move it, or draw a selection around several topics to style them together.
+- **Change the view.** Combine 18 layouts with 8 palettes. Connect topics across branches, draw a boundary around a group, or give it a summary.
+- **Find your place.** Keep several sheets in one file. Press <kbd>⌘F</kbd> to search titles, notes, links, and tags across sheets. Press <kbd>⇧⌘0</kbd> to fit the map in the window.
+- **Revisit earlier work.** Press <kbd>⌘S</kbd> to save locally. Open **File → Version History…** to restore a previous version. After an unexpected exit, Limbri can recover confirmed edits.
 
-## 为什么用 Blood
+## Why Blood
 
-从主题树到编辑器界面，Limbri 都用 [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) 编写。Blood 在编译时检查所有权，直接生成 Apple Silicon 机器码，运行时无需垃圾回收器。
+Limbri uses [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) for everything from the topic tree to the editor interface. Blood checks ownership at compile time and compiles to native Apple Silicon code that runs without a garbage collector.
 
-**小巧的原生应用**　v0.0.3 的主程序约 **2.5 MB**，含更新框架、图标和模板的 `Limbri.app` 约 **6.5 MB**。打包后即可独立运行，无需另装 Blood。窗口、中文输入和剪贴板由 AppKit 提供。
+**A small native app.** In v0.0.3 the executable is about **2.5 MB**. The full `Limbri.app` bundle, including the updater, icons and templates, is about **6.5 MB**. The built app runs without the Blood SDK. AppKit handles windows, text input, and the clipboard.
 
-**平移时不重排**　Limbri 用 Blood 算出每个主题的位置。平移和缩放时，[画布](src/ui/canvas.blood)复用[布局结果](src/editor/layout.blood)，跳过视野外的主题与连线，再交给 macOS 绘制。
+**Pan without recalculating the tree.** Limbri computes topic positions in Blood. When you pan or zoom, the [canvas](src/ui/canvas.blood) reuses the [layout](src/editor/layout.blood) and skips offscreen topics and connectors before sending drawing commands to macOS.
 
-**编辑逻辑可单独测试**　Blood 用 `needs { Mac }` 标出函数对[系统接口](src/macos/platform.blood)的依赖。判断分支能否移动到另一个主题下，只需要[操作主题树](src/model/tree.blood)，可以直接测试，无需打开窗口。
+**Editor logic you can test in isolation.** Blood marks functions that need the [Mac service](src/macos/platform.blood) with `needs { Mac }`. You can test whether the [topic tree](src/model/tree.blood) allows a branch to move under another topic without opening a window.
 
-**文件格式有据可查**　Blood 从[文档结构](src/model/document.blood)生成 JSON 读写代码。遇到未知字段或不支持的版本时，Limbri 会停止打开文件，避免再次保存时丢失内容。
+**A readable file format.** Blood derives JSON readers and writers from the [document types](src/model/document.blood). Limbri stops when it encounters an unknown field or unsupported format version, so a later save won't silently discard unfamiliar data.
 
 <details>
-<summary>复测应用体积与画布性能</summary>
+<summary>Measure the app and run the canvas benchmark</summary>
 
-在项目根目录打包，按文件字节数求和。体积按十进制 MB 计算，包含应用资源，不含构建工具链。不同系统和签名可能略有差异。
+Run from the repository root. Sizes above use decimal MB and sum the bytes of files in the bundle, excluding the build toolchain. Signing and OS versions can affect the result.
 
 ```sh
 ./scripts/package-macos-app.sh
@@ -98,27 +104,27 @@ find "$app" -type f -exec stat -f%z {} + | awk '{total += $1} END {print total}'
 "$app/Contents/MacOS/Limbri" --bench
 ```
 
-[基准测试](src/diagnostics/smoke.blood)在 13、101 和 1,001 个主题上分别测量平移、缩放、框选和全选后平移。每组预热 5 帧，采样 21 帧，报告中位数和 P95。测量范围包括 Blood 绘制命令和 AppKit 位图绘制，未覆盖窗口合成或实际输入延迟。
+The [benchmark](src/diagnostics/smoke.blood) tests panning, zooming, drag selection, and panning with all topics selected on maps of 13, 101, and 1,001 topics. Each case warms up for 5 frames and reports median and P95 times over 21 frames. The measurements cover Blood drawing commands and AppKit bitmap rendering. Window compositing and input latency are outside the test.
 
 </details>
 
-## 文件与隐私
+## Files and privacy
 
-| 操作 | 格式 |
+| Action | Formats |
 | --- | --- |
-| 打开与保存 | `.limbri`，版本化 JSON |
-| 导入 | Markdown 大纲、OPML、导图压缩包 |
-| 导出整张画布或一条分支 | PNG、PDF、SVG、Markdown 大纲 |
+| Open and save | `.limbri` (versioned JSON) |
+| Import | Markdown outlines, OPML, mind map archives |
+| Export a sheet or a single branch | PNG, PDF, SVG, Markdown outlines |
 
-**导入其他导图**　支持根目录含 `content.json` 的导图压缩包。导入前可查看转换报告，确认后另存为 `.limbri`，原文件保持不变。评论、自由主题和部分样式可能丢失，暂不支持加密文件或旧版 XML。重要文档请先用副本试用。
+**Importing maps.** Limbri reads mind map archives with `content.json` at the root. Review the import report and save a new `.limbri` file. The source stays untouched. Comments, floating topics, and some formatting may be lost. Encrypted and legacy XML-only files are unsupported. Try the preview on a copy of important maps first.
 
-**本地数据**　历史版本和恢复副本含未加密的导图内容，保存在本机。详见[文件与隐私](docs/guide.md#文件与隐私)。
+**Local data.** Version history and recovery copies contain unencrypted document content. They live under `~/Library/Application Support/Limbri/Blood/`.
 
-**可选 AI**　默认关闭。配置自己的接口后，选中主题按 <kbd>⌘5</kbd> 打开 [AI 助手](docs/guide.md#ai-助手)。可以连续追问、改写标题、整理分支，或从文字建图。默认只引用选中的标题，点眼睛图标可核对发送内容。按 <kbd>⌘↩</kbd> 直接发送，采纳建议后才会修改导图。API 密钥保存在 macOS 钥匙串。
+**Optional AI.** AI is off by default. Connect your own endpoint, select a topic and press <kbd>⌘5</kbd>. Ask follow-up questions, rewrite a title, organize branches or create a map from text. A new discussion includes only the selected title by default. Click the eye to review the request or press <kbd>⌘↩</kbd> to send it directly. You choose which changes to apply. Limbri stores your API key in the macOS Keychain.
 
-## 参与开发
+## Contributing
 
-[贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [源码导航](src/README.md) · [设计规范](DESIGN.md) · [路线图](docs/roadmap.md) · [打包说明](docs/macos-packaging.md)
+[How to contribute](CONTRIBUTING.md#contributing-in-english) · [Changelog](CHANGELOG.md) · [Source guide](src/README.md) · [Design guidelines](DESIGN.md) · [Roadmap](docs/roadmap.md) · [Packaging](docs/macos-packaging.md) (in Chinese)
 
 ```sh
 ./scripts/blood lint
@@ -126,8 +132,8 @@ find "$app" -type f -exec stat -f%z {} + | awk '{total += $1} END {print total}'
 python3 scripts/verify-blood-compat.py
 ```
 
-窗口测试需要已登录的 macOS 图形会话。本地应用包使用临时签名，尚未公证。欢迎在 Issues 里附上 macOS 版本、复现步骤和预期结果。涉及导图时，请使用脱敏的最小样例。
+Window tests need a logged-in macOS desktop session. Local builds are ad hoc signed and have not been notarized. When opening an issue, please include your macOS version, steps to reproduce, and the expected result. Use a minimal example without personal information.
 
-## 许可
+## License
 
-Limbri 采用 [MIT 许可证](LICENSE)。界面使用 Kubai Icons，见[图标许可](third_party/kubai-icons-LICENSE)和[第三方声明](third_party/kubai-icons-THIRD-PARTY-NOTICES.txt)。
+Limbri is available under the [MIT License](LICENSE). See the [Kubai Icons license](third_party/kubai-icons-LICENSE) and [third-party notices](third_party/kubai-icons-THIRD-PARTY-NOTICES.txt) for the icons.
