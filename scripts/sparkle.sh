@@ -13,7 +13,7 @@ if [[ ! -x "$SDK/bin/sign_update" || ! -d "$SDK/Sparkle.framework" ]]; then
     trap 'rm -rf "$WORK"' EXIT
     archive="${LIMBRI_SPARKLE_ARCHIVE:-$CACHE/$NAME}"
     if [[ -z "${LIMBRI_SPARKLE_ARCHIVE:-}" && ! -f "$archive" ]]; then
-        echo "Downloading Sparkle $VERSION…" >&2
+        echo "Downloading Sparkle ${VERSION}…" >&2
         options=(-fsSL --proto '=https' --connect-timeout 15 --speed-limit 256 --speed-time 60 --retry 2 -C -)
         curl "${options[@]}" "https://github.com/sparkle-project/Sparkle/releases/download/$VERSION/$NAME" -o "$archive.part" ||
             curl "${options[@]}" -H 'Accept: application/octet-stream' \
