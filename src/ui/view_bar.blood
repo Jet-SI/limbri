@@ -39,7 +39,7 @@ fn view_bar(mut s:App,x:f64,y:f64,w:f64) needs { Mac } {
     let pct=if s.cam.z<0.01 {"<1%"}else{"${(s.cam.z*100.0+0.5).to_u64()}%"}
     Mac.text(pct,pos,y+4.0,40.0,32.0,12.0,p.fg,false,true)
     chevron(pos+44.0,y+20.0,p.dim)
-    s.hits.push(Hit{key:"zoomMenu",rect:zoom,hint:tr("缩放","Zoom")})
+    s.hits.push(Hit{key:"zoomMenu",rect:zoom,radius:12.0,hint:tr("缩放","Zoom")})
     pos+=56.0
     if w>=384.0 {
         tool(mut s,pos,y+4.0,"plusZoom","plus",tr("放大  ⌘+","Zoom In  ⌘+"),true)

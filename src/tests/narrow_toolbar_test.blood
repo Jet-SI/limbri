@@ -1,0 +1,574 @@
+namespace limbri
+
+priv fn narrow_test_app(left:f64,right:f64,sheets:u64) -> App needs { Mac } {
+    let root=node(tr("中心主题","Central Topic"))
+    let branch=node(tr("灵感","Inspiration"))
+    branch.children=[node(tr("随手记录","Capture ideas")),node(tr("收集素材","Collect notes"))]
+    root.children=[move branch,node(tr("创作","Create")),node(tr("梳理","Organize")),node(tr("分享","Share"))]
+    let s=test_app(move root)
+    s.w=840.0;s.h=500.0;s.left=left;s.right=right
+    s.motion=Motion{reduced:true,now:2000}
+    s.now.doc.sheets[0].title=tr("画布 1","Sheet 1")
+    for i in 2..=sheets {
+        s.now.doc.sheets.push(sheet(tr("画布 $i","Sheet $i"),node(tr("主题 $i","Topic $i"))))
+    }
+    constrain_panels(mut s)
+    refresh(mut s,true)
+    move s
+}
+
+priv fn find_hit(s:App,key:str,arg:u64) -> Option<Hit> {
+    for h in s.hits {
+        if h.key==key && h.arg==arg {return .Some(h.clone())}
+    }
+    .None
+}
+
+priv fn require_hit(s:App,key:str,arg:u64) -> Hit {
+    if find_hit(s,key,arg) is .Some(h) {return move h}
+    assert false
+    Hit{key:"",rect:Rect{x:0.0,y:0.0,w:0.0,h:0.0}}
+}
+
+priv fn assert_inside(outer:Rect,inner:Rect) {
+    assert inner.w>0.0 && inner.h>0.0
+    assert inner.x>=outer.x-0.001 && inner.y>=outer.y-0.001
+    assert inner.x+inner.w<=outer.x+outer.w+0.001 && inner.y+inner.h<=outer.y+outer.h+0.001
+}
+
+priv fn assert_hit_reachable(s:App,h:Hit) {
+    let cx=h.rect.x+h.rect.w/2.0
+    let cy=h.rect.y+h.rect.h/2.0
+    assert hit_test(s,cx,cy) is .Some(hit) && hit.key==h.key && hit.arg==h.arg
+    let dx=low(h.rect.w/2.0-0.5,high(1.0,h.radius*0.35))
+    let dy=low(h.rect.h/2.0-0.5,high(1.0,h.radius*0.35))
+    if h.rect.w>4.0 && h.rect.h>4.0 {
+        assert hit_test(s,h.rect.x+dx,cy) is .Some(a) && a.key==h.key && a.arg==h.arg
+        assert hit_test(s,h.rect.x+h.rect.w-dx,cy) is .Some(b) && b.key==h.key && b.arg==h.arg
+        assert hit_test(s,cx,h.rect.y+dy) is .Some(c) && c.key==h.key && c.arg==h.arg
+        assert hit_test(s,cx,h.rect.y+h.rect.h-dy) is .Some(d) && d.key==h.key && d.arg==h.arg
+    }
+}
+
+priv fn row_trays(s:App,expected_y:f64) -> Vec<Rect> {
+    let out:Vec<Rect> = []
+    for h in s.hits {
+        if h.key=="tray" && norm(h.rect.y-expected_y)<0.01 {
+            assert norm(h.rect.h-40.0)<0.01 && norm(h.radius-20.0)<0.01
+            out.push(h.rect)
+        }
+    }
+    // Insertion sort by x so adjacent tray gap checks are order-independent.
+    for i in 1..out.len() {
+        let j=i
+        while j>0 && out[j].x<out[j-1].x {
+            let tmp=out[j]
+            out[j]=out[j-1]
+            out[j-1]=tmp
+            j-=1
+        }
+    }
+    move out
+}
+
+priv fn assert_row_spacing(trays:Vec<Rect>,canvas:Rect,min_left:f64,min_gap:f64) {
+    assert !trays.is_empty()
+    assert trays[0].x>=min_left-0.001
+    for i in 0..trays.len() {
+        assert_inside(canvas,trays[i])
+        assert trays[i].x+trays[i].w<=canvas.x+canvas.w-16.0+0.001
+        if i>0 {
+            assert !trays[i-1].crosses(trays[i])
+            assert trays[i].x-(trays[i-1].x+trays[i-1].w)>=min_gap-0.001
+        }
+    }
+}
+
+priv fn assert_tray_controls(s:App,tray:Rect,controls:Vec<Hit>) {
+    assert !controls.is_empty()
+    assert norm(controls[0].rect.x-(tray.x+4.0))<0.01
+    let last=controls[controls.len()-1]
+    assert norm((last.rect.x+last.rect.w)-(tray.x+tray.w-4.0))<0.01
+    for i in 0..controls.len() {
+        let h=controls[i]
+        assert norm(h.rect.y-(tray.y+4.0))<0.01 && norm(h.rect.h-32.0)<0.01
+        assert_inside(tray,h.rect)
+        assert_hit_reachable(s,h)
+        if h.radius>=8.0 {
+            // Rounded corner exterior inside the tray backing plate must hit "tray", not the control.
+            if h.rect.x>tray.x+4.5 {
+                let left_corner=hit_test(s,h.rect.x+0.5,h.rect.y+0.5)
+                assert left_corner is .Some(t) && t.key=="tray"
+            }
+            if h.rect.x+h.rect.w<tray.x+tray.w-4.5 {
+                let right_corner=hit_test(s,h.rect.x+h.rect.w-0.5,h.rect.y+0.5)
+                assert right_corner is .Some(t) && t.key=="tray"
+            }
+        }
+        if i>0 {
+            let prev=controls[i-1]
+            let gap=h.rect.x-(prev.rect.x+prev.rect.w)
+            assert norm(gap-4.0)<0.01
+            let mid=prev.rect.x+prev.rect.w+gap/2.0
+            assert hit_test(s,mid,tray.y+20.0) is .Some(bg) && bg.key=="tray"
+        }
+    }
+}
+
+priv fn tool_hit_in(s:App,tray:Rect,x:f64) -> Hit {
+    for h in s.hits {
+        if h.key!="tray" && norm(h.rect.x-x)<0.01 && norm(h.rect.y-(tray.y+4.0))<0.01 {
+            return h.clone()
+        }
+    }
+    assert false
+    Hit{key:"",rect:Rect{x:0.0,y:0.0,w:0.0,h:0.0}}
+}
+
+test "narrow 840x500 dual-sidebar top and bottom toolbars stay in bounds, spaced and clickable in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let layouts:Vec<(f64,f64)> = [
+            (280.0,268.0),
+            (184.0,240.0),
+            (208.0,216.0),
+            (184.0,216.0),
+            (176.0,216.0),
+            (168.0,216.0),
+            (0.0,360.0),
+            (360.0,0.0)
+        ]
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            for pair in layouts {
+                let s=narrow_test_app(pair.0,pair.1,2)
+                // Select a child so sibling/child/relation/plus are all enabled.
+                select_item(mut s,1,Selection{})
+                // Position the root node behind the right top/bottom trays to verify click shielding.
+                let r=canvas_rect(s)
+                assert r.w>=392.0
+                let root_rect=s.cam.project(s.map.items[0].rect)
+                s.cam.x+=(r.x+r.w-72.0)-(root_rect.x+root_rect.w/2.0)
+                s.cam.y+=(toolbar_center())-(root_rect.y+root_rect.h/2.0)
+                Mac.begin();paint(mut s);Mac.end()
+
+                // Verify top toolbar trays and controls.
+                let top_y=toolbar_center()-20.0
+                let top_trays=row_trays(s,top_y)
+                assert top_trays.len()==3
+                let min_left=if s.left==0.0 {96.0}else{r.x+16.0}
+                assert_row_spacing(top_trays,r,min_left,12.0)
+                let left_btns:Vec<Hit> = []
+                if s.left==0.0 {left_btns.push(require_hit(s,"left",0))}
+                left_btns.push(require_hit(s,"home",0))
+                assert_tray_controls(s,top_trays[0],left_btns)
+
+                let center_btns:Vec<Hit> = []
+                let n_tools:u64 = if top_trays[1].w>=148.0 {4}else{3}
+                center_btns.push(require_hit(s,"child",0))
+                center_btns.push(require_hit(s,"sibling",0))
+                if n_tools==4 {center_btns.push(require_hit(s,"relation",0))}
+                else {assert find_hit(s,"relation",0) is .None}
+                center_btns.push(require_hit(s,"plus",0))
+                assert_tray_controls(s,top_trays[1],center_btns)
+
+                let right_btns:Vec<Hit> = [
+                    require_hit(s,"fileActions",0),
+                    require_hit(s,"share",0),
+                    require_hit(s,"right",0)
+                ]
+                assert_tray_controls(s,top_trays[2],right_btns)
+
+                // Verify left sidebar toggle and right inspector tabs when expanded.
+                if s.left>0.0 {
+                    let toggle=require_hit(s,"left",0)
+                    assert_inside(Rect{x:0.0,y:0.0,w:s.left,h:s.h},toggle.rect)
+                    assert norm((toggle.rect.y+toggle.rect.h/2.0)-toolbar_center())<0.01
+                    assert !toggle.rect.crosses(require_hit(s,"resizeLeft",0).rect)
+                    assert_hit_reachable(s,toggle)
+                    // Left sidebar toggle must not overlap AI sidebar header buttons.
+                    let gear=require_hit(s,"aiSettings",0)
+                    assert gear.rect.x+gear.rect.w<=toggle.rect.x+0.001 || toggle.rect.y+toggle.rect.h<=gear.rect.y+0.001
+                    assert_hit_reachable(s,gear)
+                }
+                if s.right>0.0 {
+                    let ins=inspector_rect(s)
+                    let t0=require_hit(s,"panel",0)
+                    let t1=require_hit(s,"panel",1)
+                    assert_inside(ins,t0.rect)
+                    assert_inside(ins,t1.rect)
+                    assert norm(t0.rect.h-32.0)<0.01 && norm(t1.rect.h-32.0)<0.01
+                    assert t0.rect.x+t0.rect.w<=t1.rect.x+0.001
+                    assert_hit_reachable(s,t0)
+                    assert_hit_reachable(s,t1)
+                    assert !t0.rect.crosses(require_hit(s,"resizeRight",0).rect)
+                }
+
+                // Verify bottom toolbar trays and controls.
+                let bot_y=r.y+r.h-16.0-40.0
+                let bot_trays=row_trays(s,bot_y)
+                assert bot_trays.len()==2
+                assert_row_spacing(bot_trays,r,r.x+16.0,12.0)
+
+                let sheet_tray=bot_trays[0]
+                let sl=require_hit(s,"sheetList",0)
+                let sh0=require_hit(s,"sheet",0)
+                let ns=require_hit(s,"newSheet",0)
+                assert_inside(sheet_tray,sl.rect)
+                assert_inside(sheet_tray,sh0.rect)
+                assert_inside(sheet_tray,ns.rect)
+                assert !sl.rect.crosses(sh0.rect) && !sh0.rect.crosses(ns.rect)
+                assert norm(sh0.rect.x-(sl.rect.x+sl.rect.w+4.0))<0.01
+                assert norm(ns.rect.x-(s.tabs.track.x+s.tabs.track.w))<0.01
+                assert_hit_reachable(s,sl)
+                assert_hit_reachable(s,sh0)
+                assert_hit_reachable(s,ns)
+
+                let view_tray=bot_trays[1]
+                let view_btns:Vec<Hit> = [
+                    require_hit(s,"stats",0),
+                    require_hit(s,"zoomMenu",0),
+                    require_hit(s,"outline",0),
+                    require_hit(s,"focus",0),
+                    require_hit(s,"present",0)
+                ]
+                assert_tray_controls(s,view_tray,view_btns)
+            }
+
+            // Also verify 3-tab comparison inspector at minimum right sidebar width (216 pt).
+            let comp=narrow_test_app(208.0,216.0,1)
+            comp.now.doc.sheets[0].root.comparison=.Some(Compare{profile:"Location",weights:[3,3,3]})
+            comp.panel=2
+            Mac.begin();paint(mut comp);Mac.end()
+            let ins=inspector_rect(comp)
+            let tab_names:Vec<str> = [tr("样式","Style"),tr("画布","Canvas"),tr("比较","Compare")]
+            for i in 0..3u64 {
+                let h=require_hit(comp,"panel",i)
+                assert_inside(ins,h.rect)
+                assert norm(h.rect.h-32.0)<0.01
+                assert Mac.measure(tab_names[i],13.0,i==comp.panel)<=h.rect.w
+                assert_hit_reachable(comp,h)
+                if i>0 {
+                    let prev=require_hit(comp,"panel",i-1)
+                    assert prev.rect.x+prev.rect.w<=h.rect.x+0.001
+                }
+            }
+
+            // While editing a topic, center/right top trays and footer stay hidden cleanly.
+            let ed=narrow_test_app(168.0,256.0,2)
+            ed.editing=ed.now.doc.sheets[0].root.id.clone()
+            Mac.begin();paint(mut ed);Mac.end()
+            assert row_trays(ed,toolbar_center()-20.0).len()==1
+            assert row_trays(ed,canvas_rect(ed).y+canvas_rect(ed).h-56.0).is_empty()
+            assert find_hit(ed,"child",0) is .None && find_hit(ed,"sheet",0) is .None
+        }
+        Mac.language("")
+    }
+}
+
+test "narrow 840x500 header filename avoids lone ellipsis and preserves full status fallback in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            // 1. Wide joined-emoji filenames must never render as a lone ellipsis at room=40..48.
+            let emoji_paths:Vec<str> = [
+                "/tmp/👩🏽‍💻Roadmap👩🏽‍💻.limbri",
+                "/tmp/👩🏽‍💻产品路线图👩🏽‍💻.limbri",
+                "/tmp/👨‍👩‍👧‍👦标题👨‍👩‍👧‍👦.limbri",
+                "/tmp/👩🏽‍💻计划.limbri"
+            ]
+            for path in emoji_paths {
+                for left in [192.0f64,184.0f64] {
+                    // canvas.w = 408 (room=40) and 416 (room=48)
+                    let s=narrow_test_app(left,216.0,1)
+                    s.path=path.clone()
+                    Mac.begin();paint(mut s);Mac.end()
+                    let compact=file_label(path_name(path),true)
+                    let cw=Mac.measure(compact,13.0,false)
+                    let trays=row_trays(s,toolbar_center()-20.0)
+                    let room=trays[1].x-(trays[0].x+trays[0].w+12.0)-12.0
+                    if cw<=room {
+                        // Complete compact name fits without truncation.
+                        let fh=require_hit(s,"filename",0)
+                        assert norm(fh.rect.w-room)<0.01
+                        assert_hit_reachable(s,fh)
+                    }else{
+                        // Space below 52 pt hides the truncated caption so it never collapses to "...".
+                        assert find_hit(s,"filename",0) is .None
+                        let home=require_hit(s,"home",0)
+                        assert home.hint.contains(path_name(path))
+                    }
+                }
+            }
+
+            // 2. At canvas.w=420 (left=180, right=216 -> room=52), clean long emoji/CJK/EN names show with head+ellipsis+tail.
+            for path in ["/tmp/👩🏽‍💻Roadmap👩🏽‍💻.limbri","/tmp/产品路线图-2026-v2.limbri","/tmp/Q4-Roadmap-2026-v2.limbri"] {
+                let clean=narrow_test_app(180.0,216.0,1)
+                clean.path=path.clone()
+                Mac.begin();paint(mut clean);Mac.end()
+                let trays=row_trays(clean,toolbar_center()-20.0)
+                let fh=require_hit(clean,"filename",0)
+                assert norm(fh.rect.x-(trays[0].x+trays[0].w+12.0))<0.01
+                assert norm((fh.rect.x+fh.rect.w)-(trays[1].x-12.0))<0.01
+                assert fh.rect.w>=52.0 && fh.hint==path_name(path)
+                assert_hit_reachable(clean,fh)
+
+                // When dirty at room=52, reserving 12 pt for the dot leaves 40 pt (<52) -> hides title and falls back to Home/ellipsis hints.
+                let dirty_narrow=narrow_test_app(180.0,216.0,1)
+                dirty_narrow.path=path.clone();dirty_narrow.now.rev=1
+                Mac.begin();paint(mut dirty_narrow);Mac.end()
+                assert find_hit(dirty_narrow,"filename",0) is .None
+                assert require_hit(dirty_narrow,"home",0).hint.contains(path_name(path))
+                assert require_hit(dirty_narrow,"fileActions",0).hint.contains(path_name(path))
+            }
+
+            // 3. Unnamed document never displays a clipped placeholder; English "Untitled" fits at canvas.w=432 while Chinese "未命名导图" hides cleanly.
+            let unnamed=narrow_test_app(168.0,216.0,1)
+            Mac.begin();paint(mut unnamed);Mac.end()
+            let placeholder=tr("未命名导图","Untitled")
+            let pw=Mac.measure(placeholder,13.0,false)
+            let trays=row_trays(unnamed,toolbar_center()-20.0)
+            let room=trays[1].x-(trays[0].x+trays[0].w+12.0)-12.0
+            if room>=pw {
+                let fh=require_hit(unnamed,"filename",0)
+                assert fh.rect.w>=pw && fh.hint==""
+                assert_hit_reachable(unnamed,fh)
+            }else{
+                assert find_hit(unnamed,"filename",0) is .None
+                assert require_hit(unnamed,"home",0).hint.contains(placeholder)
+            }
+
+            // 4. Short filename "a.limbri" stays cleanly spaced even at canvas.w=392.
+            let short_doc=narrow_test_app(168.0,256.0,1)
+            short_doc.path="/tmp/a.limbri"
+            Mac.begin();paint(mut short_doc);Mac.end()
+            let trays_s=row_trays(short_doc,toolbar_center()-20.0)
+            let fh_s=require_hit(short_doc,"filename",0)
+            assert norm(fh_s.rect.x-(trays_s[0].x+trays_s[0].w+12.0))<0.01
+            assert norm((fh_s.rect.x+fh_s.rect.w)-(trays_s[1].x-12.0))<0.01
+            assert Mac.measure("a",13.0,false)<=fh_s.rect.w
+            assert_hit_reachable(short_doc,fh_s)
+        }
+        Mac.language("")
+    }
+}
+
+test "narrow 840x500 footer sheet strip fits default zh and en labels and clips scrolled hits to visible track" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            // Single sheet at minimum canvas width (392): no overflow list button, full title fits.
+            let one=narrow_test_app(168.0,256.0,1)
+            Mac.begin();paint(mut one);Mac.end()
+            assert find_hit(one,"sheetList",0) is .None
+            let sh_one=require_hit(one,"sheet",0)
+            let one_name=one.now.doc.sheets[0].title
+            assert Mac.measure(one_name,13.0,true)<=sh_one.rect.w-16.0
+            assert_hit_reachable(one,sh_one)
+
+            // 2 sheets and 15 sheets at canvas.w=392: overflow list button present, default Sheet 1..9 / 画布 1..15 fit without clipping.
+            let many=narrow_test_app(168.0,256.0,15)
+            for page in [0u64,7u64,8u64,14u64] {
+                many.now.page=page
+                Mac.begin();paint(mut many);Mac.end()
+                let r=canvas_rect(many)
+                let bot_trays=row_trays(many,r.y+r.h-56.0)
+                assert bot_trays.len()==2
+                assert_row_spacing(bot_trays,r,r.x+16.0,12.0)
+                let track=many.tabs.track
+                let sl=require_hit(many,"sheetList",0)
+                let ns=require_hit(many,"newSheet",0)
+                assert norm(track.x-(sl.rect.x+sl.rect.w+4.0))<0.01
+                assert norm(ns.rect.x-(track.x+track.w))<0.01
+                let active_hit=require_hit(many,"sheet",page)
+                assert_inside(track,active_hit.rect)
+                assert_hit_reachable(many,active_hit)
+                // Compact tab uses sheet_tab_pad so default Sheet 1..9 and 画布 1..15 fit completely.
+                if page<9 || !Mac.english() {
+                    let pad=sheet_tab_pad(active_hit.rect.w)
+                    let title=many.now.doc.sheets[page].title
+                    assert Mac.measure(title,13.0,true)<=active_hit.rect.w-pad*2.0
+                }
+            }
+
+            // Mid-scroll offsets clip visible sheet hits cleanly to track bounds with >=4 pt gap and zero spillover.
+            many.now.page=0
+            Mac.begin();paint(mut many);Mac.end()
+            let limit=many.tabs.limit
+            assert limit>0.0
+            for offset in [20.0f64,32.0f64,limit-20.0,limit] {
+                many.tabs.offset=offset
+                Mac.begin();paint(mut many);Mac.end()
+                let track=many.tabs.track
+                let sl=require_hit(many,"sheetList",0)
+                let ns=require_hit(many,"newSheet",0)
+                let visible:Vec<Hit> = []
+                for h in many.hits {
+                    if h.key=="sheet" {
+                        assert_inside(track,h.rect)
+                        assert h.rect.x>=sl.rect.x+sl.rect.w+4.0-0.001
+                        assert h.rect.x+h.rect.w<=ns.rect.x+0.001
+                        assert_hit_reachable(many,h)
+                        visible.push(h.clone())
+                    }
+                }
+                assert !visible.is_empty()
+                for i in 1..visible.len() {
+                    assert visible[i].rect.x-(visible[i-1].rect.x+visible[i-1].rect.w)>=4.0-0.001
+                }
+                assert_hit_reachable(many,sl)
+                assert_hit_reachable(many,ns)
+            }
+        }
+        Mac.language("")
+    }
+}
+
+test "narrow 840x500 view bar, popups and drawn SVG geometry match hit areas in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="../target/narrow-toolbar-test.svg"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let s=narrow_test_app(168.0,256.0,2)
+            // First paint initializes s.stats.sheet.
+            Mac.begin();paint(mut s);Mac.end()
+
+            // Verify zoom percentage text never collides with chevron across extreme zoom values.
+            for z in [0.005f64,0.46f64,1.0f64,2.0f64] {
+                let pct=if z<0.01 {"<1%"}else{"${(z*100.0+0.5).to_u64()}%"}
+                assert Mac.measure(pct,12.0,false)<=40.0
+            }
+
+            // Verify stats label fits inside count pill across 392/416/424 canvas widths and 1..1001 topics.
+            for pair in [(168.0f64,256.0f64),(184.0f64,216.0f64),(176.0f64,216.0f64)] {
+                let sv=narrow_test_app(pair.0,pair.1,2)
+                Mac.begin();paint(mut sv);Mac.end()
+                let st=require_hit(sv,"stats",0)
+                let zm=require_hit(sv,"zoomMenu",0)
+                assert norm(st.radius-16.0)<0.01 && norm(zm.radius-12.0)<0.01
+                assert norm(zm.rect.x-(st.rect.x+st.rect.w+4.0))<0.01
+                // Both stats and zoomMenu exclude exterior corners outside their drawn rounded pills.
+                assert hit_test(sv,st.rect.x+st.rect.w-0.5,st.rect.y+0.5) is .Some(t1) && t1.key=="tray"
+                assert hit_test(sv,zm.rect.x+0.5,zm.rect.y+0.5) is .Some(t2) && t2.key=="tray"
+                assert hit_test(sv,zm.rect.x+zm.rect.w-0.5,zm.rect.y+0.5) is .Some(t3) && t3.key=="tray"
+                for n in [1u64,13u64,100u64,1001u64] {
+                    let full=tr("主题 $n",if n==1 {"1 topic"}else{"$n topics"})
+                    let shown=if Mac.measure(full,12.0,false)>st.rect.w-8.0 {"$n"}else{full.clone()}
+                    assert Mac.measure(shown,12.0,false)<=st.rect.w-4.0
+                }
+            }
+
+            // Verify stats popup stays inside canvas, clear of bottom trays, with non-overlapping bilingual rows.
+            s.stats.open=true
+            Mac.begin();paint(mut s);Mac.end()
+            let r=canvas_rect(s)
+            let pop=require_hit(s,"statsBody",0)
+            let bot_trays=row_trays(s,r.y+r.h-56.0)
+            assert_inside(r,pop.rect)
+            for t in bot_trays {assert !pop.rect.crosses(t) && pop.rect.y+pop.rect.h<=t.y-8.0+0.001}
+            assert_hit_reachable(s,pop)
+            let labels:Vec<str> = [tr("主题","Topics"),tr("字数","Words"),tr("字符数","Characters")]
+            let vals=[s.stats.topics,s.stats.totals.words,s.stats.totals.characters]
+            for i in 0..3u64 {
+                let lw=Mac.measure(labels[i],12.0,false)
+                let vw=Mac.measure("${vals[i]}",12.0,false)+2.0
+                assert lw+vw+28.0<=pop.rect.w
+            }
+            s.stats.open=false
+
+            // Verify parentView back button and relationship connecting badge do not overlap each other or header trays.
+            select_item(mut s,1,Selection{})
+            enter_branch(mut s)
+            s.connecting=true
+            Mac.begin();paint(mut s);Mac.end()
+            let top_trays=row_trays(s,toolbar_center()-20.0)
+            let back=require_hit(s,"parentView",0)
+            assert_inside(r,back.rect)
+            assert_hit_reachable(s,back)
+            let badge=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
+            for h in s.hits {
+                if h.key=="tray" && norm(h.rect.h-24.0)<0.01 {badge=h.rect}
+            }
+            assert badge.w>0.0 && badge.w<=r.w
+            assert_inside(r,badge)
+            assert !back.rect.crosses(badge)
+            for t in top_trays {
+                assert !back.rect.crosses(t) && !badge.crosses(t)
+            }
+            exit_branch(mut s)
+
+            // Verify exact drawn SVG primitives align with registered hit rects for active/hovered controls.
+            s.connecting=true
+            s.outline_open=true
+            s.stats.sheet=s.now.doc.sheets[s.now.page].id.clone()
+            s.stats.open=true
+            s.hover="zoomMenu:0"
+            s.now.rev=1
+            s.cam.z=1.0
+            s.hits.clear()
+            Mac.begin();Mac.svg(s.w,s.h)
+            header(mut s,r)
+            footer(mut s,r)
+            assert Mac.render(svg_path,s.w,s.h)
+            let svg=take_text(Mac.read(svg_path))
+
+            let rel=require_hit(s,"relation",0)
+            let fa=require_hit(s,"fileActions",0)
+            let right=require_hit(s,"right",0)
+            let sh=require_hit(s,"sheet",0)
+            let st=require_hit(s,"stats",0)
+            let zm=require_hit(s,"zoomMenu",0)
+            let out_btn=require_hit(s,"outline",0)
+            let rel_box="<rect x='${rel.rect.x.to_u64()}' y='${rel.rect.y.to_u64()}' width='32' height='32' rx='16'"
+            let dirty_dot="<rect x='${(fa.rect.x+24.0).to_u64()}' y='${(fa.rect.y+4.0).to_u64()}' width='6' height='6' rx='3'"
+            let right_box="<rect x='${right.rect.x.to_u64()}' y='${right.rect.y.to_u64()}' width='32' height='32' rx='16'"
+            let sheet_box="<rect x='${sh.rect.x.to_u64()}' y='${sh.rect.y.to_u64()}' width='${sh.rect.w.to_u64()}' height='32' rx='16'"
+            let stats_box="<rect x='${st.rect.x.to_u64()}' y='${st.rect.y.to_u64()}' width='${st.rect.w.to_u64()}' height='32' rx='16'"
+            let zoom_box="<rect x='${zm.rect.x.to_u64()}' y='${zm.rect.y.to_u64()}' width='52' height='32' rx='12'"
+            let out_box="<rect x='${out_btn.rect.x.to_u64()}' y='${out_btn.rect.y.to_u64()}' width='32' height='32' rx='12'"
+            assert svg.contains(rel_box)
+            assert svg.contains(dirty_dot)
+            assert svg.contains(right_box)
+            assert svg.contains(sheet_box)
+            assert svg.contains(stats_box)
+            assert svg.contains(zoom_box)
+            assert svg.contains(out_box)
+            // Verify centered text anchors and zoom chevron lie inside their owning hit rects.
+            let sh_cx=(sh.rect.x+sh.rect.w/2.0).to_u64()
+            let st_cx=(st.rect.x+st.rect.w/2.0).to_u64()
+            let zm_cx=(zm.rect.x+20.0).to_u64()
+            let chev_left=(zm.rect.x+40.0).to_u64()
+            assert svg.contains("x='$sh_cx'") && svg.contains(tr("画布 1","Sheet 1"))
+            assert svg.contains("x='$st_cx'")
+            assert svg.contains("x='$zm_cx'") && svg.contains("100%")
+            assert svg.contains("M$chev_left,454")
+
+            // Verify filename dirty dot draw coordinates lie inside filename hit rect when shown.
+            let named=narrow_test_app(168.0,216.0,1)
+            named.path=tr("/tmp/计划.limbri","/tmp/Plan.limbri")
+            named.now.rev=1
+            let nr=canvas_rect(named)
+            named.hits.clear()
+            Mac.begin();Mac.svg(named.w,named.h)
+            header(mut named,nr)
+            assert Mac.render(svg_path,named.w,named.h)
+            let named_svg=take_text(Mac.read(svg_path))
+            let fh_dirty=require_hit(named,"filename",0)
+            let name_dot="<rect x='${(fh_dirty.rect.x+fh_dirty.rect.w-8.0).to_u64()}' y='${(fh_dirty.rect.y+17.0).to_u64()}' width='6' height='6' rx='3'"
+            assert named_svg.contains(name_dot)
+            assert named_svg.contains("x='${fh_dirty.rect.x.to_u64()}'")
+
+            // Verify disabled sibling tool still occupies its exact slot inside the center tray.
+            let disabled_app=narrow_test_app(168.0,256.0,1)
+            Mac.begin();paint(mut disabled_app);Mac.end()
+            let ctr=row_trays(disabled_app,toolbar_center()-20.0)[1]
+            let dis=tool_hit_in(disabled_app,ctr,ctr.x+40.0)
+            assert dis.key=="disabled" && dis.hint.contains(tr("同级主题","Sibling Topic"))
+            assert_hit_reachable(disabled_app,dis)
+        }
+        Mac.language("")
+    }
+}
