@@ -84,7 +84,45 @@ fn compact_navigation_smoke(mut s:App,output:str) needs { Mac } {
     assert s.views.len()==1 && s.minimap && !dirty(s)
 }
 
+fn ime_navigation_smoke(mut s:App) needs { Mac } {
+    s.folder=""
+    reset_selection(mut s)
+    let count=s.map.items.len()
+    let original=std.json.encode(s.now.doc)
+    keyboard(mut s,48,0)
+    let first=selected(s)
+    // Confirm the default twice. Tab descends, Return stays at the same level.
+    for key in [48u64,36u64] {
+        Mac.begin();paint(mut s);Mac.end()
+        assert s.pending && s.editing==selected(s)
+        let previous=selected(s)
+        assert Mac.input_test(if key==48 {"\t"}else{"\r"},true)
+        let e=Input{}
+        while e.kind!=7 && e.kind!=8 {Mac.poll(mut e)}
+        assert e.kind==7 && e.key==key
+        let _=event(mut s,e)
+        assert s.pending && s.editing==selected(s) && s.editing!=previous
+        assert location(s.now.doc.sheets[0].root,s.editing).0==first
+    }
+    assert s.map.items.len()==count+3 && s.past.len()==3
+    text_smoke(mut s,"中文主题",true)
+    assert !s.pending && s.map.items.len()==count+3 && s.past.len()==3
+    assert primary(s) is .Some(n) && n.title=="中文主题"
+    let saved=selected(s)
+    keyboard(mut s,36,0)
+    text_smoke(mut s,"",false)
+    assert selected(s)==saved && s.map.items.len()==count+3 && s.past.len()==3
+    for remaining in [2u64,1u64,0u64] {
+        keyboard(mut s,6,1)
+        assert s.map.items.len()==count+remaining && s.past.len()==remaining
+        assert !s.pending && s.editing=="" && valid(s.now.doc)
+    }
+    assert std.json.encode(s.now.doc)==original
+}
+
 fn navigation_smoke(mut s:App,output:str) needs { Mac } {
+    let ime=s.clone()
+    ime_navigation_smoke(mut ime)
     let compact=s.clone()
     compact_navigation_smoke(mut compact,output)
     let pan=s.clone()

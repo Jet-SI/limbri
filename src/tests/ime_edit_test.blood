@@ -1,0 +1,32 @@
+namespace limbri
+
+test "IME title confirmation commits once and ignores a late finish" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let s=test_app(node("原题"))
+        s.editing=selected(s)
+        finish(mut s,"中文输入 🌱",true)
+        finish(mut s,"zhongwen",true)
+        assert s.editing=="" && s.past.len()==1 && s.now.doc.sheets[0].root.title=="中文输入 🌱"
+        history(mut s,false)
+        assert !dirty(s) && s.now.doc.sheets[0].root.title=="原题"
+    }
+}
+
+test "IME cancel restores the pending topic's parent without an undo step" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let s=test_app(node("根"))
+        let parent=selected(s)
+        s.past.push(s.now.clone())
+        let child=node("临时")
+        s.editing=child.id.clone()
+        s.now.selected=[child.id.clone()]
+        s.now.doc.sheets[0].root.children.push(move child)
+        s.pending=true
+        finish(mut s,"zhongwen",false)
+        finish(mut s,"中文",true)
+        assert !s.pending && s.editing=="" && selected(s)==parent
+        assert s.now.doc.sheets[0].root.children.is_empty() && s.past.is_empty() && !dirty(s)
+    }
+}

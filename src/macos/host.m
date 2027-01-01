@@ -166,7 +166,7 @@ uint64_t lb_letter_case(SLICE(t),uint64_t a,uint64_t b,uint64_t mode) {
     return stringResult(out);
 }
 
-static void finishEdit(BOOL commit) {
+static void finishEditWithKey(BOOL commit,uint64_t key) {
     if (!field) return;
     NSTextField *f=field; field=nil;
     editValue = [f.currentEditor.string copy] ?: f.stringValue;
@@ -189,8 +189,9 @@ static void finishEdit(BOOL commit) {
     priorText=nil;
     [f removeFromSuperview];
     [window makeFirstResponder:window.initialFirstResponder];
-    post((Input){.kind=commit ? 7 : 8});
+    post((Input){.kind=commit ? 7 : 8,.key=key});
 }
+static void finishEdit(BOOL commit) {finishEditWithKey(commit,0);}
 // Keep the native title bar independent of the floating canvas controls.
 // AppKit positions the buttons even when the content view is flipped.
 static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
@@ -295,7 +296,10 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
     finishEdit(YES);action(item.tag%256,item.tag/256);
 }
 - (BOOL)control:(NSControl *)c textView:(NSTextView *)v doCommandBySelector:(SEL)s {
-    if (v.hasMarkedText) return NO;
+    // The input context has first refusal. Consume only fallback commands that
+    // would otherwise end single-line editing or traverse the key-view loop.
+    if (v.hasMarkedText) return c==field && v==field.currentEditor &&
+        (s==@selector(insertNewline:) || s==@selector(insertTab:) || s==@selector(insertBacktab:));
     if (c==findField) {
         if(s==@selector(insertNewline:)) {action(36,modifiers(NSApp.currentEvent.modifierFlags));return YES;}
         if(s==@selector(cancelOperation:)) {action(53,0);return YES;}
@@ -306,13 +310,11 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
         if(s==@selector(cancelOperation:)) {action(53,0);return YES;}
         return NO;
     }
+    // AppKit can reuse the field editor for the next topic.
+    if (!field || c!=field || v!=field.currentEditor) return NO;
     if (s==@selector(cancelOperation:)) {finishEdit(NO); return YES;}
     if (s==@selector(insertNewline:) || s==@selector(insertTab:)) {
-        finishEdit(YES);
-        if(queue.count) {
-            Input ev={.kind=7,.key=s==@selector(insertTab:)?48:36};
-            queue[queue.count-1]=[NSValue valueWithBytes:&ev objCType:@encode(Input)];
-        }
+        finishEditWithKey(YES,s==@selector(insertTab:)?48:36);
         return YES;
     }
     return NO;
@@ -3810,23 +3812,98 @@ bool lb_replace_test(void) {
     [editor insertText:@"!" replacementRange:NSMakeRange(editor.string.length,0)];
     return [surface control:field textView:editor doCommandBySelector:@selector(insertNewline:)];
 }
+static void topicTestKey(unsigned short code, NSString *chars, NSEventModifierFlags flags) {
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+        context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];
+    [window sendEvent:event];
+}
+
+static BOOL topicMarkedKeys(NSTextView *editor) {
+    NSTextField *source=field;
+    NSRange automatic=NSMakeRange(NSNotFound,0);
+    struct {unsigned short code; NSString *chars; NSEventModifierFlags flags;} keys[]={
+        {36,@"\r",0},{76,@"\x03",NSEventModifierFlagNumericPad},
+        {48,@"\t",0},{48,@"\x19",NSEventModifierFlagShift}
+    };
+    for(unsigned i=0;i<4;i++){
+        [editor selectAll:nil];
+        [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:automatic];
+        if(!editor.hasMarkedText)return NO;
+        topicTestKey(keys[i].code,keys[i].chars,keys[i].flags);
+        if(field!=source || window.firstResponder!=editor || !editor.hasMarkedText ||
+           ![editor.string isEqualToString:@"zhong"]){
+            NSLog(@"IME key %d flags %lu lost composition",keys[i].code,(unsigned long)keys[i].flags);
+            return NO;
+        }
+        // Simulate the input method cancelling its marked range, then resume typing.
+        [editor insertText:@"" replacementRange:automatic];
+        if(editor.hasMarkedText || editor.string.length)return NO;
+    }
+    [editor insertText:@"abcd" replacementRange:automatic];
+    [editor setSelectedRange:NSMakeRange(2,0)];
+    const NSUInteger positions[]={1,2,4,0};
+    const unichar arrows[]={NSLeftArrowFunctionKey,NSRightArrowFunctionKey,NSDownArrowFunctionKey,NSUpArrowFunctionKey};
+    for(unsigned i=0;i<4;i++){
+        topicTestKey(123+i,[NSString stringWithCharacters:&arrows[i] length:1],
+                     NSEventModifierFlagNumericPad|NSEventModifierFlagFunction);
+        if(window.firstResponder!=editor || field!=source ||
+           !NSEqualRanges(editor.selectedRange,NSMakeRange(positions[i],0))){
+            NSLog(@"IME arrow %d selection %@",123+i,NSStringFromRange(editor.selectedRange));
+            return NO;
+        }
+    }
+    [editor selectAll:nil];
+    return YES;
+}
+
 bool lb_input_test(SLICE(t),bool accept) {
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !field)return false;
     NSTextView *editor=(NSTextView *)field.currentEditor;
-    if(!editor)return false;
-    if(accept) {
-        // Exercise AppKit composition without depending on the runner's input source.
+    if(!editor || window.firstResponder!=editor)return false;
+    // A lone Tab or Return confirms the unchanged default title.
+    BOOL tab=accept && [TXT(t) isEqualToString:@"\t"];
+    BOOL unchanged=tab || (accept && [TXT(t) isEqualToString:@"\r"]);
+    static NSTextField *previousField;
+    static NSTextView *previousEditor;
+    NSUInteger start=queue.count;
+    NSTextField *source=field;
+    if(unchanged && !tab){
+        // The next topic reuses the same window field editor.
+        if(!previousField || previousField==source || previousEditor!=editor)return false;
+        [surface control:previousField textView:editor doCommandBySelector:@selector(cancelOperation:)];
+        [surface controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification
+                                                                        object:previousField]];
+        previousField=nil;
+        previousEditor=nil;
+        if(field!=source || window.firstResponder!=editor || queue.count!=start)return false;
+    }
+    if(!unchanged){
+        if(accept && !topicMarkedKeys(editor))return false;
         NSRange automatic=NSMakeRange(NSNotFound,0);
         [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:automatic];
         [editor setMarkedText:@"zhongwen" selectedRange:NSMakeRange(8,0) replacementRange:automatic];
         if(!editor.hasMarkedText ||
-           [surface control:field textView:editor doCommandBySelector:@selector(insertNewline:)] ||
-           [surface control:field textView:editor doCommandBySelector:@selector(insertTab:)] ||
            [surface control:field textView:editor doCommandBySelector:@selector(cancelOperation:)])return false;
-        [editor insertText:TXT(t) replacementRange:automatic];
-        if(editor.hasMarkedText || ![editor.string isEqualToString:TXT(t)])return false;
+        [editor insertText:(accept?TXT(t):@"") replacementRange:automatic];
+        if(editor.hasMarkedText || (accept && ![editor.string isEqualToString:TXT(t)]))return false;
     }
-    return [surface control:field textView:(NSTextView *)field.currentEditor doCommandBySelector:accept?@selector(insertNewline:):@selector(cancelOperation:)];
+    for(NSUInteger i=start;i<queue.count;i++){
+        Input ev;
+        [queue[i] getValue:&ev size:sizeof ev];
+        if(ev.kind==6 || ev.kind==7 || ev.kind==8 || ev.kind==14)return false;
+    }
+    if(tab){previousField=source;previousEditor=editor;}
+    if(accept)topicTestKey(tab?48:36,tab?@"\t":@"\r",0);
+    else [surface control:source textView:editor doCommandBySelector:@selector(cancelOperation:)];
+    if(field)return false;
+    // A late command from the detached field must leave the queued result intact.
+    NSValue *result=queue.lastObject;
+    [surface control:source textView:editor doCommandBySelector:@selector(insertTab:)];
+    if(!result || queue.lastObject!=result)return false;
+    Input ev;
+    [result getValue:&ev size:sizeof ev];
+    return ev.kind==(accept?7:8) && ev.key==(tab?48:accept?36:0);
 }
 
 #include <time.h>
