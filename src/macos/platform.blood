@@ -114,6 +114,8 @@ extern service Mac {
     fn clipboard_change() -> u64 = "lb_clipboard_change"
     fn clipboard(t:[u8]) = "lb_clipboard"
     fn arg(n:u64) -> u64 = "lb_arg"
+    fn recovery_path(folder:[u8],file:[u8]) -> bool = "lb_recovery_path"
+    fn storage_test_dir() -> u64 = "lb_storage_test_dir"
     fn path() -> u64 = "lb_path"
     fn read(file:[u8]) -> u64 = "lb_read"
     fn exists(file:[u8]) -> bool = "lb_exists"

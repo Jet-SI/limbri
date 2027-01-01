@@ -1,0 +1,120 @@
+namespace limbri
+
+test "storage opening the live recovery file never binds it as a save destination" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let folder=take_text(Mac.storage_test_dir())
+        assert folder!=""
+        let s=initial(folder)
+        let slot="$folder/recovery.limbri"
+        let content=encode_map(document(node("恢复稿")))
+        assert Mac.write(slot,content,false)
+        load_file(mut s,slot)
+        if s.path!="" {let _=save(mut s,false)}
+        assert take_text(Mac.read(slot))==content
+        assert dirty(s) && s.path=="" && s.original==""
+    }
+}
+
+fn storage_draft(folder:str,path:str,original:str) -> App needs { Mac } {
+    assert Mac.write(path,original,false)
+    let s=initial(folder)
+    load_file(mut s,path)
+    let before=s.now.clone()
+    s.now.doc.sheets[0].root.title="本地修改"
+    commit(mut s,move before)
+    Mac.flush()
+    move s
+}
+
+fn check_draft(s:App,path:str,original:str) needs { Mac } {
+    assert dirty(s) && s.path==path && s.original==original
+    Mac.flush()
+    let copy=take_text(Mac.read("${s.folder}/recovery.limbri"))
+    assert copy==std.json.encode(s.now.doc)
+    assert decode(copy) is .Some(_)
+}
+
+test "storage external replacement and deletion preserve the draft and allow retry" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let folder=take_text(Mac.storage_test_dir())
+        assert folder!=""
+        let path="$folder/v-test.limbri"
+        let original=encode_map(document(node("原稿")))
+        let newer=encode_map(document(node("外部")))
+        let s=storage_draft(folder,path,original)
+        assert Mac.write(path,newer,true)
+        assert save_to(mut s,path)!=""
+        assert take_text(Mac.read(path))==newer
+        check_draft(s,path,original)
+        assert Mac.trim(folder,"v-test.limbri")
+        assert save_to(mut s,path)!=""
+        assert !Mac.exists(path)
+        check_draft(s,path,original)
+        assert Mac.write(path,original,false)
+        assert save(mut s,false) && !dirty(s)
+        assert take_text(Mac.read(path))==encode_map(s.now.doc)
+        assert Mac.read("$folder/recovery.limbri")==0
+
+        let before=s.now.clone()
+        s.now.doc.sheets[0].root.title="另存修改"
+        commit(mut s,move before)
+        assert Mac.write(path,newer,true)
+        assert save_to(mut s,path)!=""
+        let other=take_text(Mac.storage_test_dir())
+        assert other!=""
+        let dest="$other/recovery.limbri"
+        assert save_to(mut s,dest)=="" && !dirty(s)
+        assert take_text(Mac.read(dest))==encode_map(s.now.doc)
+        assert take_text(Mac.read(path))==newer
+    }
+}
+
+test "storage backup failure and failed output preserve the original until Save As" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let folder=take_text(Mac.storage_test_dir())
+        assert folder!=""
+        let path="$folder/legacy.limbri"
+        let original="{\"title\":\"旧稿\",\"children\":[],\"collapsed\":false}"
+        let s=storage_draft(folder,path,original)
+        assert Mac.write("$path.bak","occupied",false)
+        assert save_to(mut s,path)!=""
+        assert take_text(Mac.read("$path.bak"))=="occupied"
+        assert take_text(Mac.read(path))==original
+        check_draft(s,path,original)
+        assert save_to(mut s,"$folder/missing/out.limbri")!=""
+        check_draft(s,path,original)
+        let dest="$folder/copy.limbri"
+        assert save_to(mut s,dest)=="" && !dirty(s) && s.path==dest
+        assert take_text(Mac.read(dest))==encode_map(s.now.doc)
+        assert take_text(Mac.read(path))==original
+    }
+}
+
+test "storage recovery stays detached from newer disk content and rejects saving over itself" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let folder=take_text(Mac.storage_test_dir())
+        assert folder!=""
+        let path="$folder/source.limbri"
+        let s=storage_draft(folder,path,encode_map(document(node("原稿"))))
+        let external=s.now.doc.clone()
+        external.sheets[0].root.title="磁盘新版"
+        let newer=encode_map(external)
+        assert Mac.write(path,newer,true)
+        let slot="$folder/recovery.limbri"
+        let copy=take_text(Mac.read(slot))
+        let restarted=initial(folder)
+        let .Some(doc)=decode(copy) else {assert false;return}
+        open_recovery(mut restarted,doc.clone())
+        assert save_to(mut restarted,"$folder/./recovery.limbri")!=""
+        check_draft(restarted,"","")
+        assert take_text(Mac.read(slot))==copy
+        let dest="$folder/restored.limbri"
+        assert save_to(mut restarted,dest)==""
+        assert take_text(Mac.read(dest))==encode_map(s.now.doc)
+        assert take_text(Mac.read(path))==newer
+    }
+}

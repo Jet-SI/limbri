@@ -47,7 +47,7 @@ fn main_app() -> u8 needs { Mac } {
     if recovery!="" {
         if decode(recovery) is .Some(doc) {
             if Mac.ask(tr("恢复未保存的导图？","Recover the unsaved map?"),"",tr("恢复|保留副本","Recover|Keep a Copy")) == 0 {
-                open_doc(mut s,doc.clone(),"","");s.now.rev=1;s.serial=1
+                open_recovery(mut s,doc.clone())
             }else {
                 if !Mac.write("${s.folder}/recovered-${uid()}.limbri",recovery,false) {alert(tr("无法备份恢复文件","Could not back up the recovery file."));return 1}
                 Mac.recover("${s.folder}/recovery.limbri","")

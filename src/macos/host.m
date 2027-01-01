@@ -2476,6 +2476,24 @@ uint64_t lb_arg(uint64_t n) {
     NSArray *args=NSProcessInfo.processInfo.arguments;
     return n<args.count?stringResult(args[n]):0;
 }
+// Clearing a successful save writes an empty recovery slot. Never target it,
+// including via a different spelling of the data directory.
+bool lb_recovery_path(SLICE(folder),SLICE(file)) {
+    if(!folderLen)return false;
+    NSString *path=TXT(file);
+    if([path.lastPathComponent caseInsensitiveCompare:@"recovery.limbri"]!=NSOrderedSame)return false;
+    NSString *parent=path.stringByDeletingLastPathComponent;
+    struct stat a,b;
+    return !stat(TXT(folder).fileSystemRepresentation,&a) &&
+        !stat(parent.length?parent.fileSystemRepresentation:".",&b) &&
+        a.st_dev==b.st_dev && a.st_ino==b.st_ino;
+}
+uint64_t lb_storage_test_dir(void) {
+    NSString *base=NSProcessInfo.processInfo.environment[@"LIMBRI_DATA_DIR"];
+    NSString *dir=[(base.length?base:NSTemporaryDirectory()) stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    if(![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil])return 0;
+    return stringResult(dir);
+}
 uint64_t lb_path(void) {
     NSString *base=NSProcessInfo.processInfo.environment[@"LIMBRI_DATA_DIR"];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || [NSProcessInfo.processInfo.arguments containsObject:@"--preview"] || [NSProcessInfo.processInfo.arguments containsObject:@"--bench"]){

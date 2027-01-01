@@ -137,34 +137,40 @@ fn save(mut s:App,save_as:bool) -> bool needs { Mac } {
     let path=s.path.clone()
     if save_as || path=="" {path=take_text(Mac.choose(true,"limbri",tr("导图.limbri","Map.limbri")))}
     if path=="" {return false}
+    let error=save_to(mut s,path)
+    if error!="" {alert(error);return false}
+    true
+}
+fn save_to(mut s:App,path:str) -> str needs { Mac } {
+    if Mac.recovery_path(s.folder,path) {
+        return tr("不能将导图保存到自动恢复文件，请另存为","The recovery file is reserved. Use Save As.")
+    }
     let exists=Mac.exists(path)
     let old=take_text(Mac.read(path))
     if path==s.path && (!exists || old!=s.original) {
-        alert(tr("原文件已被移动或更改，请另存为","The original file was moved or changed. Use Save As."))
-        return false
+        return tr("原文件已被移动或更改，请另存为","The original file was moved or changed. Use Save As.")
     }
-    if !valid(s.now.doc) {alert(tr("文档无效，未写入","The document is invalid and was not saved."));return false}
+    if !valid(s.now.doc) {return tr("文档无效，未写入","The document is invalid and was not saved.")}
     let data=encode_map(s.now.doc)
     if exists && old!=data {
-        if old=="" {alert(tr("无法备份目标文件，请另存为","Could not back up the destination. Use Save As."));return false}
-        if !backup(mut s,path,old) {alert(tr("历史备份写入失败","Could not save a version backup."));return false}
+        if old=="" {return tr("无法备份目标文件，请另存为","Could not back up the destination. Use Save As.")}
+        if !backup(mut s,path,old) {return tr("历史备份写入失败","Could not save a version backup.")}
         if (std.json.decode<Legacy>(old) ?? Legacy{title:"",children:[],collapsed:false}).title!="" || !old.contains("\"schema_version\"") {
-            if take_text(Mac.read("${path}.bak"))!=old && !Mac.write("${path}.bak",old,false) {alert(tr("旧版备份已存在，请另存为","A backup of the earlier format already exists. Use Save As."));return false}
+            if take_text(Mac.read("${path}.bak"))!=old && !Mac.write("${path}.bak",old,false) {return tr("旧版备份已存在，请另存为","A backup of the earlier format already exists. Use Save As.")}
         }
         if needs_new_reader(data) && !needs_new_reader(old) && old.contains("\"schema_version\"") {
             let copy="${path}.pre-style.bak"
             if !Mac.exists(copy) && !Mac.write(copy,old,false) {
-                alert(tr("无法保留原版副本，请另存为","Could not preserve the original map. Use Save As."))
-                return false
+                return tr("无法保留原版副本，请另存为","Could not preserve the original map. Use Save As.")
             }
         }
-        if take_text(Mac.read(path))!=old {alert(tr("文件已更改，请另存为","The file changed. Use Save As."));return false}
+        if take_text(Mac.read(path))!=old {return tr("文件已更改，请另存为","The file changed. Use Save As.")}
     }
-    if data.len>134217728 {alert(tr("导图超过 128 MB，请减少图片后保存","This map exceeds 128 MB. Remove some images before saving."));return false}
-    if !Mac.write(path,data,exists) {alert(tr("保存失败","Could not save the map."));return false}
-    s.path=move path;s.original=move data;s.saved=s.now.rev
+    if data.len>134217728 {return tr("导图超过 128 MB，请减少图片后保存","This map exceeds 128 MB. Remove some images before saving.")}
+    if !Mac.write(path,data,exists) {return tr("保存失败","Could not save the map.")}
+    s.path=path.clone();s.original=move data;s.saved=s.now.rev
     store_position(mut s);remember(s);trim_versions(s)
-    true
+    ""
 }
 fn leave(mut s:App) -> bool needs { Mac } {
     store_position(mut s)
@@ -179,7 +185,16 @@ fn load_file(mut s:App,file:str) needs { Mac } {
     if file=="" || (!s.home && file==s.path) {return}
     let text=take_text(Mac.read(file))
     let .Some(d)=decode(text) else {alert(tr("无法打开导图，请检查文件或版本","Could not open this map. Check the file and its format version."));return}
-    if leave(mut s) {open_doc(mut s,d.clone(),file,text)}
+    let live=Mac.recovery_path(s.folder,file)
+    let pending=dirty(s)
+    if !leave(mut s) {return}
+    if live {
+        open_recovery(mut s,d.clone())
+        // Saving or discarding the previous draft cleared this same slot.
+        if pending {remember(s)}
+        return
+    }
+    open_doc(mut s,d.clone(),file,text)
 }
 fn start_document(mut s:App,sk:str,example:bool) needs { Mac } {
     if !leave(mut s) {return}
