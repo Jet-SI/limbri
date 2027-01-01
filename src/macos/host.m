@@ -427,6 +427,12 @@ void lb_start(SLICE(folder)) {
 static NSDate *wakeDate;
 void lb_wake(uint64_t ms){wakeDate=ms?[NSDate dateWithTimeIntervalSinceNow:ms/1000.]:nil;}
 bool lb_reduced(void){return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;}
+// Leave marked text to AppKit. Consume repeats even after a fast reply.
+static BOOL handleComposerSend(NSEvent *e,NSTextView *input) {
+    if(input.hasMarkedText || (e.keyCode!=36 && e.keyCode!=76) || modifiers(e.modifierFlags)!=1)return NO;
+    if(!e.isARepeat)post((Input){.kind=26});
+    return YES;
+}
 void lb_poll(Input *out) {
     @autoreleasepool {
         while(!queue.count) {
@@ -437,13 +443,9 @@ void lb_poll(Input *out) {
                     continue;
                 }
                 if(e.type==NSEventTypeKeyDown && composingDraft()){
-                    BOOL marked=[(NSTextView *)composer.documentView hasMarkedText];
-                    if(!marked && (e.keyCode==36 || e.keyCode==76) && modifiers(e.modifierFlags)==1){
-                        // Holding the shortcut must not send another question.
-                        if(!e.isARepeat)post((Input){.kind=26});
-                        continue;
-                    }
-                    if(e.keyCode==53 && !marked){
+                    NSTextView *input=composer.documentView;
+                    if(handleComposerSend(e,input))continue;
+                    if(e.keyCode==53 && !input.hasMarkedText){
                         [window makeFirstResponder:surface];
                         post((Input){.kind=26,.key=53});continue;
                     }
@@ -3723,14 +3725,30 @@ bool lb_editor_test(SLICE(file),double cx,double cy) {
         writeToFile:TXT(file) options:NSDataWritingWithoutOverwriting error:nil];
 }
 // Exercise the actual key routing and first responder in the offline UI suite.
+static NSEvent *composerTestEvent(uint64_t key,BOOL repeat) {
+    NSString *chars=key==53?@"\x1b":@"\r";
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:key==53?0:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:window.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
+        isARepeat:repeat keyCode:(unsigned short)key];
+}
+bool lb_composer_guard_test(void) {
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !composingDraft())return false;
+    NSTextView *input=composer.documentView;
+    NSRange automatic=NSMakeRange(NSNotFound,0);
+    [input setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(0,input.string.length)];
+    NSUInteger before=queue.count;
+    if(!input.hasMarkedText || handleComposerSend(composerTestEvent(36,NO),input) || queue.count!=before)return false;
+    [input insertText:@"中" replacementRange:automatic];
+    before=queue.count;
+    return !input.hasMarkedText && [input.string isEqualToString:@"中"] &&
+        handleComposerSend(composerTestEvent(36,YES),input) &&
+        handleComposerSend(composerTestEvent(76,YES),input) && queue.count==before;
+}
 bool lb_composer_key_test(uint64_t key) {
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !composingDraft())return false;
     if(key!=36 && key!=53)return false;
-    NSString *chars=key==53?@"\x1b":@"\r";
-    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-        modifierFlags:key==53?0:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
-        windowNumber:window.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
-        isARepeat:NO keyCode:(unsigned short)key];
+    NSEvent *event=composerTestEvent(key,NO);
     if(!event)return false;
     [NSApp postEvent:event atStart:YES];
     return true;

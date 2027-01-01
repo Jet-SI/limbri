@@ -29,6 +29,7 @@ extern service Mac {
     fn name_before(a:[u8],b:[u8]) -> bool = "lb_name_before"
     fn match_text(text:[u8],q:[u8]) -> u64 = "lb_match_text"
     fn tag_entry(mode:u64,x:f64,y:f64) -> u64 = "lb_tag_entry"
+    fn composer_guard_test() -> bool = "lb_composer_guard_test"
     fn composer_key_test(key:u64) -> bool = "lb_composer_key_test"
     fn composer_test(text:[u8]) -> bool = "lb_composer_test"
     fn find_test(text:[u8]) -> bool = "lb_find_test"

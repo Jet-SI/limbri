@@ -331,6 +331,7 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     assert !ai_draft_ready(s) && field_bounds(s,"ai.prepare",0).w==0.0 && field_bounds(s,"ai.send",0).w==0.0
     composer_shortcut(mut s,36)
     assert s.ai.phase=="" && s.ai.token==0
+    assert Mac.composer_guard_test()
     assert Mac.composer_test("周末 🌱")
     click_control(mut s,"ai.quick",2,0)
     assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="周末 🌱\n$starter"
@@ -484,11 +485,25 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     Mac.begin();paint(mut s)
     assert Mac.render("$output-ai-followup.png",s.w,s.h)
     let changed=s.clone()
+    click_control(mut changed,"ai.send",0,0)
+    click_control(mut changed,"ai.edit",0,0)
+    assert ai_reply(changed.ai) && changed.ai.prompt==starter
+    assert take_text(Mac.composer(2,changed.now.doc.id,0.0,0.0,0.0,0.0))==followup
+    click_control(mut changed,"ai.pick",0,0)
+    click_control(mut changed,"ai.prepare",0,0)
     assert Mac.composer_test("edited question")
     click_control(mut changed,"ai.send",0,0)
     assert changed.ai.phase=="pending" && changed.ai.token!=0 && changed.ai.error==""
     assert changed.ai.prompt=="edited question" && ai_payload(changed.ai).contains("edited question")
+    let stopped=changed.ai.token
+    ai_delta(mut changed.ai,stopped,"正在回答")
+    assert Mac.composer_test("接下来呢？")
     click_control(mut changed,"ai.edit",0,0)
+    receive_ai(mut changed,stopped,0,reply)
+    assert ai_reply(changed.ai) && changed.ai.answer==answer && changed.ai.prompt==starter
+    assert changed.ai.chosen==1 && !changed.ai.preview.items.is_empty() && !dirty(changed)
+    assert changed.ai.turns.is_empty() && changed.ai.refs==s.ai.refs && changed.ai.target==target.id
+    assert take_text(Mac.composer(2,changed.now.doc.id,0.0,0.0,0.0,0.0))=="接下来呢？"
     assert Mac.composer_test(followup)
     assert s.ai.previous.contains(starter) && s.ai.previous.contains(answer) && s.ai.previous.contains(proposal)
     assert s.ai.turns.len()==1 && !s.ai.details && s.ai.token==0
@@ -526,14 +541,35 @@ fn discussion_smoke(mut s:App,output:str) needs { Mac } {
     let _=event(mut s,Input{kind:12,key:pending,count:429,w:s.w,h:s.h})
     assert s.ai.phase=="pending" && s.ai.error==""
     assert take_text(Mac.response())==std.json.encode(next)
+    // A second failure while drafting must allow both retry and a new send.
+    let retry_token=s.ai.token
+    ai_delta(mut s.ai,retry_token,"正在回答")
+    assert Mac.composer_test("Next draft")
+    composer_shortcut(mut s,36)
+    assert s.ai.token==retry_token && s.ai.partial=="正在回答"
+    receive_ai(mut s,retry_token,429,"")
+    Mac.begin();paint(mut s);Mac.end()
+    assert field_bounds(s,"ai.send",0).w>0.0
+    click_control(mut s,"ai.retry",0,0)
+    assert s.ai.phase=="pending" && s.ai.token!=retry_token && take_text(Mac.response())==std.json.encode(next)
     let day=tr("周五回顾","Friday review")
     let friday=simulated_discussion(BranchReply{answer:tr("周五回顾本周素材，周一再选出值得展开的想法。","Review the material on Friday and pick ideas to develop on Monday."),refs:[1],suggestions:[Suggestion{title:day.clone()},Suggestion{title:tr("周一筛选","Monday selection")}]})
-    assert Mac.composer_test("Next draft")
+    assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="Next draft"
     receive_ai(mut s,s.ai.token,0,friday)
     assert s.ai.chosen==0 && s.ai.phase=="review"
     Mac.begin();paint(mut s);Mac.end()
     assert take_text(Mac.composer(2,s.now.doc.id,0.0,0.0,0.0,0.0))=="Next draft"
     check_composer_layout(s)
+    // Send directly after the reply, without refocusing or replacing the draft.
+    let third=s.clone()
+    composer_shortcut(mut third,36)
+    assert third.ai.phase=="pending" && third.ai.target==target.id && third.ai.prompt=="Next draft"
+    assert third.ai.turns.len()==2 && third.ai.previous.contains(followup) && third.ai.previous.contains(starter)
+    receive_ai(mut third,third.ai.token,0,simulated_discussion(BranchReply{answer:"第三轮",refs:[2]}))
+    Mac.begin();paint(mut third);Mac.end()
+    assert ai_reply(third.ai) && third.ai.refs==[2] && third.ai.context.ids[1]==target.children[0].id
+    assert !dirty(third) && Mac.composer_guard_test()
+    assert Mac.composer_test("Next draft")
     let fresh=s.clone()
     click_control(mut fresh,"ai.clear",0,0)
     assert fresh.ai.turns.is_empty() && fresh.ai.previous=="" && fresh.ai.discuss && !fresh.ai.whole

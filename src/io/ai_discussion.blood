@@ -64,10 +64,11 @@ fn ai_parse_result(mut a:Assistant,content:str) -> Option<Suggestion> {
     .Some(Suggestion{title:"Answer",children:result.suggestions.clone()})
 }
 
-// Eviction is provisional until the user confirms. Restore the original
+// Eviction is provisional until the request finishes. Restore the original
 // window on Back even if adding this turn exceeded the count or byte limit.
 fn ai_cancel_followup(mut a:Assistant) -> bool {
-    if !a.discuss || a.phase!="confirm" || a.answer=="" || a.turns.is_empty() {return false}
+    let stopped=a.phase=="pending" && a.token==0 && !a.regenerating
+    if !a.discuss || (a.phase!="confirm" && !stopped) || a.answer=="" || a.turns.is_empty() {return false}
     let turn=a.turns.try_pop() ?? return false
     a.prompt=turn.question.clone();a.error=""
     if !a.deferred.is_empty() {
@@ -85,6 +86,11 @@ fn ai_back(mut s:App) needs { Mac } {
         s.ai.token=0
         ai_phase(mut s.ai,"review")
         return
+    }
+    if s.ai.phase=="pending" && s.ai.discuss && s.ai.answer!="" && ai_valid_target(s) {
+        let _=Mac.request("","")
+        s.ai.token=0
+        if !ai_has_draft(s) {s.ai.restore=s.ai.prompt.clone()}
     }
     if ai_cancel_followup(mut s.ai) {return}
     let restore=if s.ai.discuss && s.ai.phase!="note" && s.ai.phase!="confirm" && !ai_has_draft(s) {s.ai.prompt.clone()}else{""}

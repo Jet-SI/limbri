@@ -155,7 +155,8 @@ fn ai_phase(mut a:Assistant,phase:str) {
     a.preview_find=PreviewFind{}
     a.members=GroupDraft{}
     a.group_drag=GroupDrag{}
-    if phase!="review" && phase!="note" && !a.regenerating && !(phase=="confirm" && a.discuss && a.answer!="") {
+    let keep_reply=a.discuss && a.answer!="" && (phase=="confirm" || phase=="pending")
+    if phase!="review" && phase!="note" && !keep_reply {
         a.preview=Layout{};a.original=Layout{};a.affected=Set.new()
     }
 }
@@ -309,14 +310,14 @@ priv fn ai_dispatch(mut s:App) needs { Mac } {
     }
     s.ai.token=Mac.request(s.ai.endpoint,ai_request_body(s.ai))
     if s.ai.token==0 {ai_failure(mut s.ai,tr("请检查接口、模型和密钥。","Check the endpoint, model and API key."));return}
-    s.ai.deferred.clear();s.ai.error="";s.ai.retryable=false
-    // Keep the previous response until regeneration completes so Stop can restore it.
+    s.ai.error="";s.ai.retryable=false
+    // Stop can roll back either a follow-up or a regeneration until a result arrives.
     s.ai.regenerating=ai_reply(s.ai)
-    if !s.ai.regenerating {
+    if !s.ai.discuss || s.ai.answer=="" {
         s.ai.steps.clear();s.ai.skipped.clear()
         s.ai.answer="";s.ai.refs.clear();s.ai.proposal=.None;s.ai.chosen=0
     }
-    if s.ai.discuss {let _=Mac.composer(0,"",0.0,0.0,0.0,0.0)}
+    if s.ai.discuss && s.ai.phase=="confirm" {let _=Mac.composer(0,"",0.0,0.0,0.0,0.0)}
     s.ai.started=std.perf.now_ns()/1000000
     ai_phase(mut s.ai,"pending")
     s.ai.focus_input=s.ai.discuss
@@ -360,7 +361,8 @@ fn ai_request_error(code:u64) -> str needs { Mac } {
 fn receive_ai(mut s:App,token:u64,code:u64,data:str) needs { Mac } {
     if token==0 || s.ai.token!=token || s.ai.phase!="pending" {return}
     s.ai.token=0
-    if s.ai.regenerating {
+    s.ai.deferred.clear()
+    if s.ai.discuss && s.ai.answer!="" {
         s.ai.answer="";s.ai.refs.clear();s.ai.proposal=.None;s.ai.chosen=0
         s.ai.preview=Layout{}
     }
@@ -525,7 +527,7 @@ fn ai_action(mut s:App,key:str,i:u64) needs { Mac } {
         },
         "ai.send"=>send_ai(mut s),
         "ai.retry"=>if ai_can_retry(s.ai) && s.editing=="" {
-            if s.ai.discuss && ai_has_draft(s) {return}
+            if s.ai.discuss && s.ai.phase=="review" && ai_has_draft(s) {return}
             ai_dispatch(mut s)
         },
         "ai.edit"=>{

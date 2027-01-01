@@ -899,7 +899,9 @@ fn ai_welcome(mut s:App,p:Ink,r:Rect) needs { Mac } {
 fn ai_sidebar(mut s:App) needs { Mac } {
     let p=colors(s.dark)
     let editing_members=s.ai.members.step!=0
-    let retry=!s.ai.discuss && !editing_members && s.ai.phase=="review" && ai_can_retry(s.ai)
+    // With a draft the footer sends the next question. Keep retry in the existing toolbar slot.
+    let retry_failed=s.ai.discuss && s.ai.phase=="error" && ai_has_draft(s)
+    let retry=!editing_members && ai_can_retry(s.ai) && (retry_failed || (!s.ai.discuss && s.ai.phase=="review"))
     let new_chat=!editing_members && (s.ai.discuss || !ai_composing(s.ai) || !ai_has_draft(s)) && (ai_thread(s.ai) || s.ai.phase=="done" || s.ai.phase=="error" ||
         (s.ai.phase=="" && s.ai.previous!="") || retry)
     let heading=tr("AI 助手","AI Assistant")
@@ -911,7 +913,7 @@ fn ai_sidebar(mut s:App) needs { Mac } {
     let room=end-buttons-x
     Mac.text(if room<Mac.measure(heading,13.0,true) {"AI"}else{heading.clone()},x,y,room,32.0,13.0,p.fg,true,false)
     if new_chat {tool(mut s,end-buttons,y,"ai.clear","symbol:square.and.pencil",tr("新对话","New conversation"),true)}
-    if retry {tool(mut s,end-72.0,y,"ai.retry","symbol:arrow.clockwise",tr("重新生成","Regenerate"),true)}
+    if retry {tool(mut s,end-72.0,y,"ai.retry","symbol:arrow.clockwise",if retry_failed {tr("重试","Retry")}else{tr("重新生成","Regenerate")},true)}
     tool(mut s,end-36.0,y,"aiSettings","symbol:gearshape",tr("AI 设置","AI Settings"),true)
     let r=Rect{x:12.0,y:y+40.0,w:s.left-24.0,h:s.h-y-52.0}
     if editing_members {ai_member_picker(mut s,p,r);return}
