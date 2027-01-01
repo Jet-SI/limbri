@@ -150,12 +150,21 @@ fn header(mut s:App,r:Rect) needs { Mac } {
 // branch still has the Insert menu and the secondary-click menu.
 fn quick_rect(s:App,i:u64,w:f64) -> Option<Rect> {
     let a=area(s)
+    if a.w<w+24.0 || a.h<40.0 {return .None}
     let node=s.cam.project(s.map.items[i].rect)
-    if !node.crosses(a) {return .None}
-    let center=node.x+node.w/2.0
-    for x in [center-w/2.0,node.x,node.x+node.w-w] {
-        for y in [node.y-48.0,node.y+node.h+8.0] {
-            if y<a.y || y+40.0>a.y+a.h {continue}
+    let vx0=high(node.x,a.x)
+    let vx1=low(node.x+node.w,a.x+a.w)
+    let vy0=high(node.y,a.y)
+    let vy1=low(node.y+node.h,a.y+a.h)
+    if vx1<=vx0 || vy1<=vy0 || vx1<=a.x+12.0 || vx0>=a.x+a.w-12.0 {return .None}
+    if mini_visible(s) {
+        let m=mini_rect(s)
+        if m.has(vx0,vy0) && m.has(vx1,vy1) {return .None}
+    }
+    let center=(vx0+vx1)/2.0
+    for y in [node.y-48.0,node.y+node.h+8.0] {
+        if y<a.y || y+40.0>a.y+a.h {continue}
+        for x in [center-w/2.0,vx0,vx1-w] {
             let r=Rect{x:high(a.x+12.0,low(x,a.x+a.w-12.0-w)),y,w,h:40.0}
             let safe=r.grow(4.0)
             if mini_visible(s) && safe.crosses(mini_rect(s)) {continue}

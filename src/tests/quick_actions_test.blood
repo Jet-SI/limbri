@@ -1,0 +1,716 @@
+namespace limbri
+
+priv fn qa_synthetic_app(w:f64,h:f64,left:f64,right:f64) -> App needs { Mac } {
+    let root=node(tr("中心主题","Central Topic"))
+    let b1=node(tr("梳理","Plan"))
+    b1.children=[node(tr("边界检查","Boundary Check")),node(tr("点击命中","Hit Accuracy"))]
+    let b2=node(tr("视觉核对","Visual Review"))
+    b2.children=[node(tr("窄窗口布局","Narrow Layout")),node(tr("双侧栏组合","Dual Sidebars"))]
+    let b3=node(tr("长标题主题：用于测试窄窗口下被侧栏裁切后的浮动快捷栏定位行为","Long topic title for testing floating quick bar alignment under sidebar clipping"))
+    let b4=node(tr("独立主题","Isolated Topic"))
+    root.children=[move b1,move b2,move b3,move b4]
+    let s=test_app(move root)
+    s.w=w;s.h=h;s.left=left;s.right=right
+    s.motion=Motion{reduced:true,now:2000}
+    constrain_panels(mut s)
+    refresh(mut s,true)
+    move s
+}
+
+priv fn qa_single_node_app(w:f64,h:f64,left:f64,right:f64) -> App needs { Mac } {
+    let s=test_app(node(tr("独立主题","Isolated Topic")))
+    s.w=w;s.h=h;s.left=left;s.right=right
+    s.motion=Motion{reduced:true,now:2000}
+    constrain_panels(mut s)
+    refresh(mut s,true)
+    move s
+}
+
+priv fn qa_find_hit(s:App,key:str,arg:u64) -> Option<Hit> {
+    for h in s.hits {
+        if h.key==key && h.arg==arg {return .Some(h.clone())}
+    }
+    .None
+}
+
+priv fn qa_quick_tray(s:App) -> Option<Rect> {
+    let r=canvas_rect(s)
+    let top_y=toolbar_center()-20.0
+    let bot_y=r.y+r.h-56.0
+    for h in s.hits {
+        if h.key=="tray" && norm(h.rect.h-40.0)<0.01 &&
+            norm(h.rect.y-top_y)>0.01 && norm(h.rect.y-bot_y)>0.01 {
+            return .Some(h.rect)
+        }
+    }
+    .None
+}
+
+priv fn qa_quick_controls(s:App,tray:Rect) -> Vec<Hit> {
+    let out:Vec<Hit> = []
+    for h in s.hits {
+        if h.key!="tray" && norm(h.rect.y-(tray.y+4.0))<0.01 &&
+            h.rect.x>=tray.x-0.01 && h.rect.x+h.rect.w<=tray.x+tray.w+0.01 {
+            out.push(h.clone())
+        }
+    }
+    for i in 1..out.len() {
+        let j=i
+        while j>0 && out[j].x_less(out[j-1]) {
+            let tmp=out[j].clone()
+            out[j]=out[j-1].clone()
+            out[j-1]=move tmp
+            j-=1
+        }
+    }
+    move out
+}
+
+priv fn Hit.x_less(a:Hit,b:Hit) -> bool {a.rect.x<b.rect.x}
+
+priv fn qa_assert_inside(outer:Rect,inner:Rect) {
+    assert inner.w>0.0 && inner.h>0.0
+    assert inner.x>=outer.x-0.001 && inner.y>=outer.y-0.001
+    assert inner.x+inner.w<=outer.x+outer.w+0.001 && inner.y+inner.h<=outer.y+outer.h+0.001
+}
+
+priv fn qa_assert_hit_reachable(s:App,h:Hit) {
+    let cx=h.rect.x+h.rect.w/2.0
+    let cy=h.rect.y+h.rect.h/2.0
+    assert hit_test(s,cx,cy) is .Some(hit) && hit.key==h.key && hit.arg==h.arg
+    let dx=low(h.rect.w/2.0-0.5,high(1.0,h.radius*0.35))
+    let dy=low(h.rect.h/2.0-0.5,high(1.0,h.radius*0.35))
+    assert hit_test(s,h.rect.x+dx,cy) is .Some(a) && a.key==h.key && a.arg==h.arg
+    assert hit_test(s,h.rect.x+h.rect.w-dx,cy) is .Some(b) && b.key==h.key && b.arg==h.arg
+    assert hit_test(s,cx,h.rect.y+dy) is .Some(c) && c.key==h.key && c.arg==h.arg
+    assert hit_test(s,cx,h.rect.y+h.rect.h-dy) is .Some(d) && d.key==h.key && d.arg==h.arg
+}
+
+priv fn qa_assert_bar_clear_of_chrome(s:App,qt:Rect) {
+    let win=Rect{x:0.0,y:0.0,w:s.w,h:s.h}
+    let c=canvas_rect(s)
+    let a=area(s)
+    qa_assert_inside(win,qt)
+    qa_assert_inside(c,qt)
+    qa_assert_inside(a,qt)
+    assert qt.x>=a.x+12.0-0.001 && qt.x+qt.w<=a.x+a.w-12.0+0.001
+    assert norm(qt.h-40.0)<0.01
+    if s.left>0.0 {
+        assert qt.x>=s.left+gutter()+12.0-0.001
+        if qa_find_hit(s,"resizeLeft",0) is .Some(rl) {assert !qt.crosses(rl.rect)}
+    }
+    if s.right>0.0 {
+        let ins=inspector_rect(s)
+        assert qt.x+qt.w<=ins.x-gutter()-12.0+0.001
+        assert !qt.crosses(ins)
+        if qa_find_hit(s,"resizeRight",0) is .Some(rr) {assert !qt.crosses(rr.rect)}
+    }
+    let safe=qt.grow(4.0)
+    if mini_visible(s) {assert !safe.crosses(mini_rect(s))}
+    for h in s.hits {
+        if h.key=="tray" && norm(h.rect.x-qt.x)<0.01 && norm(h.rect.y-qt.y)<0.01 && norm(h.rect.w-qt.w)<0.01 {continue}
+        if h.key=="tray" || h.key=="filename" {assert !qt.crosses(h.rect)}
+        if canvas_hit(h.key) || h.key=="parentView" {assert !safe.crosses(h.rect)}
+    }
+}
+
+priv fn qa_assert_bar_geometry(s:App,qt:Rect,keys:Vec<str>,hints:Vec<str>) {
+    assert keys.len()==hints.len()
+    let expected_w=keys.len().to_f64()*36.0+4.0
+    assert norm(qt.w-expected_w)<0.01 && norm(qt.h-40.0)<0.01
+    let controls=qa_quick_controls(s,qt)
+    assert controls.len()==keys.len()
+    // Outer capsule corners lie outside the rounded tray plate (radius 20).
+    let outside=hit_test(s,qt.x+1.0,qt.y+1.0)
+    if outside is .Some(o) {assert o.key!="tray" && !keys.contains(o.key)}
+    // Top/bottom/left/right 4 pt tray padding intercepts clicks as "tray".
+    assert hit_test(s,qt.x+qt.w/2.0,qt.y+2.0) is .Some(tp) && tp.key=="tray"
+    assert hit_test(s,qt.x+qt.w/2.0,qt.y+qt.h-2.0) is .Some(bp) && bp.key=="tray"
+    assert hit_test(s,qt.x+2.0,qt.y+20.0) is .Some(lp) && lp.key=="tray"
+    assert hit_test(s,qt.x+qt.w-2.0,qt.y+20.0) is .Some(rp) && rp.key=="tray"
+    for i in 0..controls.len() {
+        let h=controls[i]
+        assert h.key==keys[i] && h.hint==hints[i] && h.icon
+        assert norm(h.rect.x-(qt.x+4.0+i.to_f64()*36.0))<0.01
+        assert norm(h.rect.y-(qt.y+4.0))<0.01
+        assert norm(h.rect.w-32.0)<0.01 && norm(h.rect.h-32.0)<0.01
+        assert norm(h.radius-12.0)<0.01
+        qa_assert_inside(qt,h.rect)
+        qa_assert_hit_reachable(s,h)
+        // Exterior corner of each 32x32 r=12 button falls back to the backing tray.
+        if i>0 {
+            let corner=hit_test(s,h.rect.x+0.5,h.rect.y+0.5)
+            assert corner is .Some(bg) && bg.key=="tray"
+            let prev=controls[i-1]
+            let gap=h.rect.x-(prev.rect.x+prev.rect.w)
+            assert norm(gap-4.0)<0.01
+            assert hit_test(s,prev.rect.x+prev.rect.w+2.0,qt.y+20.0) is .Some(g) && g.key=="tray"
+        }
+        if i+1<controls.len() {
+            let corner=hit_test(s,h.rect.x+h.rect.w-0.5,h.rect.y+0.5)
+            assert corner is .Some(bg) && bg.key=="tray"
+        }
+    }
+}
+
+priv fn qa_click_node(mut s:App,idx:u64,mods:u64) needs { Mac } {
+    let r=s.cam.project(s.map.items[idx].rect)
+    let x=r.x+r.w/2.0;let y=r.y+r.h/2.0
+    let _=event(mut s,Input{kind:2,x,y,mods,count:1,w:s.w,h:s.h})
+    let _=event(mut s,Input{kind:4,x,y,mods,count:1,w:s.w,h:s.h})
+    Mac.begin();paint(mut s);Mac.end()
+}
+
+priv fn qa_hover_at(mut s:App,x:f64,y:f64) needs { Mac } {
+    let _=event(mut s,Input{kind:11,x,y,w:s.w,h:s.h})
+    Mac.begin();paint(mut s);Mac.end()
+}
+
+test "quick actions positioning prefers shifted above over below and falls back cleanly" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let s=qa_synthetic_app(840.0,500.0,168.0,256.0)
+
+            // 1. Open space in narrow dual-sidebar window places bar centered above.
+            let iso=qa_single_node_app(840.0,500.0,168.0,256.0)
+            let a_iso=area(iso)
+            iso.cam.z=1.0
+            let r0=iso.cam.project(iso.map.items[0].rect)
+            iso.cam.x+=(a_iso.x+a_iso.w/2.0)-(r0.x+r0.w/2.0)
+            iso.cam.y+=(a_iso.y+a_iso.h/2.0)-(r0.y+r0.h/2.0)
+            Mac.begin();paint(mut iso);Mac.end()
+            qa_click_node(mut iso,0,0)
+            let n0=iso.cam.project(iso.map.items[0].rect)
+            let .Some(qt0)=qa_quick_tray(iso) else {assert false;return}
+            assert norm(qt0.y-(n0.y-48.0))<0.01
+            assert norm((qt0.x+qt0.w/2.0)-(n0.x+n0.w/2.0))<0.01
+            qa_assert_bar_clear_of_chrome(iso,qt0)
+
+            // 2. Centered-above blocked by parentView back button shifts horizontally ABOVE instead of jumping below.
+            select_item(mut s,1,Selection{})
+            enter_branch(mut s)
+            let a=area(s)
+            s.cam.z=1.0
+            let cur=s.cam.project(s.map.items[0].rect)
+            s.cam.x+=(a.x+64.0)-cur.x
+            s.cam.y+=(a.y+56.0)-cur.y
+            Mac.begin();paint(mut s);Mac.end()
+            qa_click_node(mut s,0,0)
+            let focused=s.cam.project(s.map.items[0].rect)
+            let .Some(qt1)=qa_quick_tray(s) else {assert false;return}
+            assert norm(qt1.y-(focused.y-48.0))<0.01
+            assert norm(qt1.x-focused.x)<0.01
+            qa_assert_bar_clear_of_chrome(s,qt1)
+            exit_branch(mut s)
+
+            // 2b. Centered-above and left-aligned-above blocked on the right by minimap -> uses right-aligned ABOVE (vx1 - w).
+            let beside_mini=qa_single_node_app(840.0,500.0,168.0,256.0)
+            beside_mini.minimap=true
+            let m=mini_rect(beside_mini)
+            beside_mini.cam.z=1.0
+            let rm=beside_mini.cam.project(beside_mini.map.items[0].rect)
+            beside_mini.cam.x+=(m.x-8.0)-(rm.x+rm.w)
+            beside_mini.cam.y+=(m.y+30.0)-rm.y
+            Mac.begin();paint(mut beside_mini);Mac.end()
+            qa_click_node(mut beside_mini,0,0)
+            let nm=beside_mini.cam.project(beside_mini.map.items[0].rect)
+            let .Some(qtm)=qa_quick_tray(beside_mini) else {assert false;return}
+            assert norm(qtm.y-(nm.y-48.0))<0.01
+            assert norm((qtm.x+qtm.w)-(nm.x+nm.w))<0.01
+            qa_assert_bar_clear_of_chrome(beside_mini,qtm)
+
+            // 3. Topic near top toolbar cannot fit above -> falls back cleanly BELOW.
+            let near_top=qa_single_node_app(840.0,500.0,168.0,256.0)
+            let at=area(near_top)
+            near_top.cam.z=1.0
+            let rt=near_top.cam.project(near_top.map.items[0].rect)
+            near_top.cam.x+=(at.x+at.w/2.0)-(rt.x+rt.w/2.0)
+            near_top.cam.y+=(at.y+8.0)-rt.y
+            Mac.begin();paint(mut near_top);Mac.end()
+            qa_click_node(mut near_top,0,0)
+            let nt=near_top.cam.project(near_top.map.items[0].rect)
+            let .Some(qtt)=qa_quick_tray(near_top) else {assert false;return}
+            assert norm(qtt.y-(nt.y+nt.h+8.0))<0.01
+            qa_assert_bar_clear_of_chrome(near_top,qtt)
+
+            // 4. Topic near bottom toolbar stays ABOVE and never collides with footer.
+            let near_bot=qa_single_node_app(840.0,500.0,168.0,256.0)
+            let ab=area(near_bot)
+            near_bot.cam.z=1.0
+            let rb=near_bot.cam.project(near_bot.map.items[0].rect)
+            near_bot.cam.x+=(ab.x+ab.w/2.0)-(rb.x+rb.w/2.0)
+            near_bot.cam.y+=(ab.y+ab.h-rb.h-4.0)-rb.y
+            Mac.begin();paint(mut near_bot);Mac.end()
+            qa_click_node(mut near_bot,0,0)
+            let nb=near_bot.cam.project(near_bot.map.items[0].rect)
+            let .Some(qtb)=qa_quick_tray(near_bot) else {assert false;return}
+            assert norm(qtb.y-(nb.y-48.0))<0.01
+            qa_assert_bar_clear_of_chrome(near_bot,qtb)
+
+            // 5. Tall topic with neither above nor below room inside area(s) hides cleanly.
+            let tall=qa_single_node_app(840.0,500.0,168.0,256.0)
+            tall.now.doc.sheets[0].root.title="L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11\nL12"
+            refresh(mut tall,false)
+            tall.cam.z=1.2
+            let atall=area(tall)
+            let rtall=tall.cam.project(tall.map.items[0].rect)
+            assert rtall.h>atall.h-72.0
+            tall.cam.x+=(atall.x+atall.w/2.0)-(rtall.x+rtall.w/2.0)
+            tall.cam.y+=(atall.y+atall.h/2.0)-(rtall.y+rtall.h/2.0)
+            tall.now.selected=[tall.map.items[0].id.clone()]
+            tall.quick_topic=tall.map.items[0].id.clone()
+            Mac.begin();paint(mut tall);Mac.end()
+            assert qa_quick_tray(tall) is .None
+            assert qa_find_hit(tall,"rename",0) is .None && qa_find_hit(tall,"tags",0) is .None
+
+            // 6. OrgUp vertical branch child with fold/add handles above falls back below without covering handles.
+            let org_root=node(tr("顶层","Top"))
+            let org_branch=node(tr("分支 A","Branch A"))
+            org_branch.children=[node(tr("叶节点 1","Leaf 1")),node(tr("叶节点 2","Leaf 2"))]
+            org_root.children=[move org_branch,node(tr("分支 B","Branch B"))]
+            let org=test_app(move org_root)
+            org.now.doc.sheets[0].canvas.skeleton="OrgUp"
+            org.w=840.0;org.h=500.0;org.left=168.0;org.right=256.0
+            org.motion=Motion{reduced:true,now:2000}
+            constrain_panels(mut org)
+            refresh(mut org,true)
+            let a_org=area(org)
+            org.cam.z=1.0
+            let ob=org.cam.project(org.map.items[1].rect)
+            org.cam.x+=(a_org.x+a_org.w/2.0)-(ob.x+ob.w/2.0)
+            org.cam.y+=(a_org.y+a_org.h/2.0)-(ob.y+ob.h/2.0)
+            Mac.begin();paint(mut org);Mac.end()
+            qa_click_node(mut org,1,0)
+            let org_node=org.cam.project(org.map.items[1].rect)
+            let .Some(qt_org)=qa_quick_tray(org) else {assert false;return}
+            assert norm(qt_org.y-(org_node.y+org_node.h+8.0))<0.01
+            qa_assert_bar_clear_of_chrome(org,qt_org)
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions avoids window, sidebar, minimap and off-area boundaries across narrow and dual-sidebar layouts" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let configs:Vec<(f64,f64,f64,f64)> = [
+            (1200.0,760.0,0.0,0.0),
+            (1200.0,760.0,280.0,0.0),
+            (1200.0,760.0,0.0,268.0),
+            (1200.0,760.0,280.0,268.0),
+            (1200.0,760.0,360.0,360.0),
+            (1024.0,640.0,280.0,0.0),
+            (1024.0,640.0,0.0,268.0),
+            (1024.0,640.0,216.0,240.0),
+            (840.0,500.0,0.0,0.0),
+            (840.0,500.0,280.0,0.0),
+            (840.0,500.0,360.0,0.0),
+            (840.0,500.0,0.0,268.0),
+            (840.0,500.0,0.0,360.0),
+            (840.0,500.0,168.0,256.0),
+            (840.0,500.0,208.0,216.0),
+            (840.0,500.0,184.0,216.0),
+            (840.0,500.0,168.0,216.0)
+        ]
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let single_keys:Vec<str> = ["expandTopic","rename","topicNote","topicLink","tags"]
+            let single_hints:Vec<str> = [
+                tr("用 AI 扩展主题","Expand Topic with AI"),
+                tr("改名  F2","Rename  F2"),
+                tr("备注","Note"),
+                tr("链接","Link"),
+                tr("标签","Tags")
+            ]
+            for cfg in configs {
+                let s=qa_single_node_app(cfg.0,cfg.1,cfg.2,cfg.3)
+                s.minimap=true
+                let a=area(s)
+                s.cam.z=1.0
+                let target=s.map.items[0].id.clone()
+                // Test near left edge, near right edge, near top-left, and near minimap corner.
+                let positions:Vec<(f64,f64)> = [
+                    (a.x+2.0,a.y+120.0),
+                    (a.x+a.w-s.map.items[0].rect.w-2.0,a.y+120.0),
+                    (a.x+4.0,a.y+8.0),
+                    (mini_rect(s).x-s.map.items[0].rect.w-8.0,mini_rect(s).y+20.0)
+                ]
+                for pos in positions {
+                    let cur=s.cam.project(s.map.items[0].rect)
+                    s.cam.x+=pos.0-cur.x
+                    s.cam.y+=pos.1-cur.y
+                    s.now.selected=[target.clone()]
+                    s.quick_topic=target.clone()
+                    Mac.begin();paint(mut s);Mac.end()
+                    let .Some(qt)=qa_quick_tray(s) else {assert false;return}
+                    qa_assert_bar_clear_of_chrome(s,qt)
+                    qa_assert_bar_geometry(s,qt,single_keys,single_hints)
+                }
+            }
+
+            // Off-area / boundary-touching / sliver-behind-sidebar / minimap-occluded topics must hide cleanly.
+            let edge=qa_single_node_app(840.0,500.0,168.0,256.0)
+            let a=area(edge)
+            edge.cam.z=1.0
+            let id=edge.map.items[0].id.clone()
+            edge.now.selected=[id.clone()]
+            edge.quick_topic=id.clone()
+
+            // Touching left sidebar (0 pt visible).
+            let c1=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=a.x-(c1.x+c1.w);edge.cam.y+=(a.y+120.0)-c1.y
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // 6 pt sliver peeking from behind left sidebar (detached from a.x+12 clamped bar).
+            let c2=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=(a.x+6.0)-(c2.x+c2.w)
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // Touching right inspector (0 pt visible).
+            let c3=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=(a.x+a.w)-c3.x
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // 6 pt sliver peeking from behind right inspector.
+            let c4=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=(a.x+a.w-6.0)-c4.x
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // Touching top safe area boundary (completely above area.y).
+            let c5=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=(a.x+120.0)-c5.x;edge.cam.y+=a.y-(c5.y+c5.h)
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // Touching bottom safe area boundary (completely below area bottom).
+            let c6=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.y+=(a.y+a.h)-c6.y
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // Completely occluded behind minimap.
+            edge.minimap=true;edge.cam.z=0.5
+            let m=mini_rect(edge)
+            let c7=edge.cam.project(edge.map.items[0].rect)
+            edge.cam.x+=(m.x+10.0)-c7.x;edge.cam.y+=(m.y+2.0)-c7.y
+            Mac.begin();paint(mut edge);Mac.end()
+            assert qa_quick_tray(edge) is .None
+
+            // Partially sidebar-clipped wide topic centers bar on its visible span.
+            let wide=qa_synthetic_app(840.0,500.0,168.0,256.0)
+            let aw=area(wide)
+            wide.cam.z=1.5
+            let idx=7u64
+            let cw=wide.cam.project(wide.map.items[idx].rect)
+            assert cw.w>320.0
+            wide.cam.x+=(aw.x+300.0)-(cw.x+cw.w)
+            wide.cam.y+=(aw.y+120.0)-cw.y
+            wide.now.selected=[wide.map.items[idx].id.clone()]
+            wide.quick_topic=wide.map.items[idx].id.clone()
+            Mac.begin();paint(mut wide);Mac.end()
+            let nw=wide.cam.project(wide.map.items[idx].rect)
+            let .Some(qtw)=qa_quick_tray(wide) else {assert false;return}
+            let vis_center=(aw.x+low(nw.x+nw.w,aw.x+aw.w))/2.0
+            assert norm((qtw.x+qtw.w/2.0)-vis_center)<1.0
+            qa_assert_bar_clear_of_chrome(wide,qtw)
+
+            // Ultra-narrow canvas (< w + 24 pt) hides cleanly instead of overflowing clip.
+            let tiny=qa_single_node_app(840.0,500.0,168.0,256.0)
+            tiny.w=600.0;tiny.left=200.0;tiny.right=200.0
+            let atiny=area(tiny)
+            assert atiny.w<208.0
+            let ct=tiny.cam.project(tiny.map.items[0].rect)
+            tiny.cam.x+=(atiny.x+atiny.w/2.0)-(ct.x+ct.w/2.0)
+            tiny.cam.y+=(atiny.y+atiny.h/2.0)-(ct.y+ct.h/2.0)
+            tiny.now.selected=[tiny.map.items[0].id.clone()]
+            tiny.quick_topic=tiny.map.items[0].id.clone()
+            Mac.begin();paint(mut tiny);Mac.end()
+            assert qa_quick_tray(tiny) is .None
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions multi-select, AI state hints, click shielding and lifecycle work in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let s=qa_synthetic_app(840.0,500.0,168.0,256.0)
+            s.cam.z=1.0
+            let a=area(s)
+            // Center the isolated branch (index 8) in free space.
+            let leaf=s.map.items.len()-1
+            let rl=s.cam.project(s.map.items[leaf].rect)
+            s.cam.x+=(a.x+a.w/2.0)-(rl.x+rl.w/2.0)
+            s.cam.y+=(a.y+a.h/2.0)-(rl.y+rl.h/2.0)
+            Mac.begin();paint(mut s);Mac.end()
+
+            // 1. Single-select with active AI history switches first button to showAssistant.
+            s.ai.previous="prior question"
+            s.left=0.0
+            qa_click_node(mut s,leaf,0)
+            let .Some(qt_ai)=qa_quick_tray(s) else {assert false;return}
+            let ai_keys:Vec<str> = ["showAssistant","rename","topicNote","topicLink","tags"]
+            let ai_hints:Vec<str> = [
+                tr("查看 AI 助手","Show AI Assistant"),
+                tr("改名  F2","Rename  F2"),
+                tr("备注","Note"),
+                tr("链接","Link"),
+                tr("标签","Tags")
+            ]
+            qa_assert_bar_geometry(s,qt_ai,ai_keys,ai_hints)
+            assert qa_find_hit(s,"expandTopic",0) is .None
+            // Clicking showAssistant opens left AI sidebar without clearing AI history.
+            let .Some(show_btn)=qa_find_hit(s,"showAssistant",0) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:show_btn.rect.x+16.0,y:show_btn.rect.y+16.0,w:s.w,h:s.h})
+            assert s.left>0.0 && s.ai.previous=="prior question"
+            s.ai.previous=""
+            s.left=0.0
+            constrain_panels(mut s)
+            Mac.begin();paint(mut s);Mac.end()
+
+            // Fresh AI state shows expandTopic; clicking it opens AI sidebar in expand mode.
+            qa_click_node(mut s,leaf,0)
+            let .Some(exp_btn)=qa_find_hit(s,"expandTopic",0) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:exp_btn.rect.x+16.0,y:exp_btn.rect.y+16.0,w:s.w,h:s.h})
+            assert s.left>0.0 && !s.ai.discuss && !s.ai.rewrite && !s.ai.organize && !s.ai.new_map
+            s.left=168.0;s.right=256.0
+            constrain_panels(mut s)
+            let rl2=s.cam.project(s.map.items[leaf].rect)
+            s.cam.x+=(a.x+a.w/2.0)-(rl2.x+rl2.w/2.0)
+            s.cam.y+=(a.y+a.h/2.0)-(rl2.y+rl2.h/2.0)
+            Mac.begin();paint(mut s);Mac.end()
+
+            // Clicking the 4 pt gap between quick buttons must not start marquee or lose selection.
+            qa_click_node(mut s,leaf,0)
+            let .Some(qt_gap)=qa_quick_tray(s) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:qt_gap.x+38.0,y:qt_gap.y+20.0,w:s.w,h:s.h})
+            assert s.drag=="" && s.now.selected.len()==1 && selected(s)==s.map.items[leaf].id
+
+            // Clicking rename starts inline editing and hides quick actions.
+            qa_click_node(mut s,leaf,0)
+            let .Some(ren_btn)=qa_find_hit(s,"rename",0) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:ren_btn.rect.x+16.0,y:ren_btn.rect.y+16.0,w:s.w,h:s.h})
+            Mac.begin();paint(mut s);Mac.end()
+            assert s.editing==s.map.items[leaf].id && qa_quick_tray(s) is .None
+            finish(mut s,"",false)
+            Mac.begin();paint(mut s);Mac.end()
+
+            // Clicking an already-selected node in a multi-selection without dragging isolates single-select 5-button bar.
+            s.now.selected=[s.map.items[leaf-1].id.clone(),s.map.items[leaf].id.clone()]
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            let .Some(qt_pre)=qa_quick_tray(s) else {assert false;return}
+            assert norm(qt_pre.w-112.0)<0.01
+            qa_click_node(mut s,leaf,0)
+            let .Some(qt_post)=qa_quick_tray(s) else {assert false;return}
+            assert s.now.selected.len()==1 && norm(qt_post.w-184.0)<0.01
+
+            // 2. Multi-select without root (contiguous siblings): summary, boundary and tags all enabled & clickable.
+            let prev_sib=s.map.items[leaf-1].id.clone()
+            s.now.selected=[move prev_sib,s.map.items[leaf].id.clone()]
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            let .Some(qt_multi)=qa_quick_tray(s) else {assert false;return}
+            let multi_keys:Vec<str> = ["summary","boundary","tags"]
+            let multi_hints:Vec<str> = [
+                tr("概要","Summary"),
+                tr("外框  ⇧⌘B","Boundary  ⇧⌘B"),
+                tr("标签","Tags")
+            ]
+            qa_assert_bar_clear_of_chrome(s,qt_multi)
+            qa_assert_bar_geometry(s,qt_multi,multi_keys,multi_hints)
+
+            // Clicking boundary creates boundary annotation and dismisses quick bar.
+            let bnd=qa_find_hit(s,"boundary",0)
+            assert bnd is .Some(_)
+            if bnd is .Some(bh) {
+                let bx=bh.rect.x+16.0;let by=bh.rect.y+16.0
+                let _=event(mut s,Input{kind:2,x:bx,y:by,w:s.w,h:s.h})
+                let _=event(mut s,Input{kind:4,x:bx,y:by,w:s.w,h:s.h})
+                Mac.begin();paint(mut s);Mac.end()
+            }
+            assert s.now.doc.sheets[0].root.annotations.len()==1 && s.quick_topic==""
+            assert qa_quick_tray(s) is .None
+            history(mut s,false)
+            assert s.now.doc.sheets[0].root.annotations.is_empty()
+
+            // Clicking summary creates summary annotation and dismisses quick bar.
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            let .Some(sum_btn)=qa_find_hit(s,"summary",0) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:sum_btn.rect.x+16.0,y:sum_btn.rect.y+16.0,w:s.w,h:s.h})
+            Mac.begin();paint(mut s);Mac.end()
+            assert s.now.doc.sheets[0].root.annotations.len()==1 && s.quick_topic==""
+            history(mut s,false)
+            assert s.now.doc.sheets[0].root.annotations.is_empty()
+
+            // 3. Multi-select WITH root: summary & boundary are disabled with distinct hints, tags stays enabled.
+            let root_id=s.map.items[0].id.clone()
+            s.now.selected=[move root_id,s.map.items[leaf].id.clone()]
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            let .Some(qt_root)=qa_quick_tray(s) else {assert false;return}
+            let dis_keys:Vec<str> = ["disabled","disabled","tags"]
+            qa_assert_bar_geometry(s,qt_root,dis_keys,multi_hints)
+            let ctrls=qa_quick_controls(s,qt_root)
+            assert ctrls[0].arg!=ctrls[1].arg
+            // Clicking disabled summary must not mutate the document or select underneath.
+            let sx=ctrls[0].rect.x+16.0;let sy=ctrls[0].rect.y+16.0
+            let _=event(mut s,Input{kind:2,x:sx,y:sy,w:s.w,h:s.h})
+            assert s.now.doc.sheets[0].root.annotations.is_empty() && s.now.selected.len()==2
+
+            // Clicking tags opens tag picker and hides quick bar.
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            let .Some(tag_btn)=qa_find_hit(s,"tags",0) else {assert false;return}
+            let _=event(mut s,Input{kind:2,x:tag_btn.rect.x+16.0,y:tag_btn.rect.y+16.0,w:s.w,h:s.h})
+            Mac.begin();paint(mut s);Mac.end()
+            assert s.picker.open && qa_quick_tray(s) is .None
+            close_tags(mut s)
+
+            // 4. Lifecycle: overlay modes, editing, focus mode, drag and keyboard navigation hide quick bar.
+            s.now.selected=[s.map.items[leaf].id.clone()]
+            s.quick_topic=s.map.items[leaf].id.clone()
+            Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .Some(_)
+
+            s.outline_open=true;Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .None
+            s.outline_open=false
+
+            s.stats.open=true;Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .None
+            s.stats.open=false
+
+            s.connecting=true;Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .None
+            s.connecting=false
+
+            s.focus=true;Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .None
+            s.focus=false
+
+            s.editing=s.map.items[leaf].id.clone();Mac.begin();paint(mut s);Mac.end()
+            assert qa_quick_tray(s) is .None
+            s.editing=""
+
+            // Window resize from 1200x760 dual-sidebar to 840x500 keeps quick bar valid and in bounds.
+            let res=qa_single_node_app(1200.0,760.0,280.0,268.0)
+            res.prefer_left=false
+            Mac.begin();paint(mut res);Mac.end()
+            qa_click_node(mut res,0,0)
+            assert qa_quick_tray(res) is .Some(_)
+            let _=event(mut res,Input{kind:1,w:840.0,h:500.0})
+            Mac.begin();paint(mut res);Mac.end()
+            assert res.left==0.0 && res.right==268.0 && res.folded_side=="left"
+            if qa_quick_tray(res) is .Some(qt_res) {qa_assert_bar_clear_of_chrome(res,qt_res)}
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions bilingual tooltips warm across same tray and match drawn SVG hover and caption geometry" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="/tmp/limbri-quick-actions-${uid()}.svg"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let s=qa_single_node_app(840.0,500.0,168.0,256.0)
+            let a=area(s)
+            s.cam.z=1.0
+            let r0=s.cam.project(s.map.items[0].rect)
+            // Anchor on integer canvas coordinates so drawn SVG rects match exact integer coordinates.
+            s.cam.x+=(a.x+196.0)-(r0.x+r0.w/2.0)
+            s.cam.y+=(a.y+160.0)-r0.y
+            Mac.begin();paint(mut s);Mac.end()
+            qa_click_node(mut s,0,0)
+
+            let .Some(qt)=qa_quick_tray(s) else {assert false;return}
+            let ctrls=qa_quick_controls(s,qt)
+            assert ctrls.len()==5
+
+            // Hover first button (expandTopic): waits 360 ms before tooltip appears.
+            s.motion.now=1000
+            qa_hover_at(mut s,ctrls[0].rect.x+16.0,ctrls[0].rect.y+16.0)
+            assert s.hover=="expandTopic:0" && s.hint==tr("用 AI 扩展主题","Expand Topic with AI")
+            assert !tip_ready(s) && s.motion.tip_due==1360
+
+            // Once 360 ms elapses, render SVG and confirm hover box and tooltip text match hit geometry.
+            s.motion.now=1360
+            Mac.begin();Mac.svg(s.w,s.h);paint(mut s)
+            assert Mac.render(svg_path,s.w,s.h)
+            let svg0=take_text(Mac.read(svg_path))
+            let b0=ctrls[0].rect
+            let hover_rect0="<rect x='${b0.x.to_u64()}' y='${b0.y.to_u64()}' width='32' height='32' rx='12'"
+            assert svg0.contains(hover_rect0)
+            assert svg0.contains(tr("用 AI 扩展主题","Expand Topic with AI"))
+            assert tip_ready(s) && s.motion.tip_tray is .Some(_)
+            // Tooltip width stays strictly inside window bounds in both zh and en.
+            let tip_w0=Mac.measure(s.hint,12.0,false)+24.0
+            assert tip_w0<s.w-8.0
+
+            // Moving horizontally to adjacent buttons in the same quick tray switches tooltip immediately.
+            let expected:Vec<str> = [
+                tr("用 AI 扩展主题","Expand Topic with AI"),
+                tr("改名  F2","Rename  F2"),
+                tr("备注","Note"),
+                tr("链接","Link"),
+                tr("标签","Tags")
+            ]
+            for i in 1..ctrls.len() {
+                s.motion.now=1360+i*60
+                let b=ctrls[i].rect
+                qa_hover_at(mut s,b.x+16.0,b.y+16.0)
+                // Tooltip switches immediately across the same tray while hover plate waits 45 ms.
+                assert s.hint==expected[i] && tip_ready(s)
+                assert s.motion.hover_due==s.motion.now+45
+                s.motion.now+=45
+                Mac.begin();Mac.svg(s.w,s.h);paint(mut s)
+                assert Mac.render(svg_path,s.w,s.h)
+                let svg=take_text(Mac.read(svg_path))
+                let hover_rect="<rect x='${b.x.to_u64()}' y='${b.y.to_u64()}' width='32' height='32' rx='12'"
+                assert svg.contains(hover_rect)
+                assert svg.contains(expected[i])
+            }
+
+            // Moving to a different tray (top toolbar) resets the 360 ms delay.
+            let .Some(child_btn)=qa_find_hit(s,"child",0) else {assert false;return}
+            s.motion.now=1700
+            qa_hover_at(mut s,child_btn.rect.x+16.0,child_btn.rect.y+16.0)
+            assert !tip_ready(s) && s.motion.tip_due==2060
+
+            // Also verify disabled multi-select buttons switch distinct bilingual tooltips cleanly.
+            let multi=qa_synthetic_app(840.0,500.0,168.0,256.0)
+            let leaf=multi.map.items.len()-1
+            let am=area(multi)
+            multi.cam.z=1.0
+            let rm=multi.cam.project(multi.map.items[leaf].rect)
+            multi.cam.x+=(am.x+am.w/2.0)-(rm.x+rm.w/2.0)
+            multi.cam.y+=(am.y+am.h/2.0)-(rm.y+rm.h/2.0)
+            multi.now.selected=[multi.map.items[0].id.clone(),multi.map.items[leaf].id.clone()]
+            multi.quick_topic=multi.map.items[leaf].id.clone()
+            Mac.begin();paint(mut multi);Mac.end()
+            let .Some(qtm)=qa_quick_tray(multi) else {assert false;return}
+            let mctrls=qa_quick_controls(multi,qtm)
+            assert mctrls.len()==3
+            multi.motion.now=2000
+            qa_hover_at(mut multi,mctrls[0].rect.x+16.0,mctrls[0].rect.y+16.0)
+            assert multi.hint==tr("概要","Summary") && !tip_ready(multi)
+            multi.motion.now=2360
+            Mac.begin();paint(mut multi);Mac.end()
+            assert tip_ready(multi)
+            multi.motion.now=2370
+            qa_hover_at(mut multi,mctrls[1].rect.x+16.0,mctrls[1].rect.y+16.0)
+            assert multi.hint==tr("外框  ⇧⌘B","Boundary  ⇧⌘B") && tip_ready(multi)
+        }
+        Mac.language("")
+    }
+}
