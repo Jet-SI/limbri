@@ -25,9 +25,9 @@
 
 ## 快速开始
 
-**[下载 v0.0.3 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.3/Limbri-0.0.3-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
+**[下载 v0.0.4 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.4/Limbri-0.0.4-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
 
-打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3)
+打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.4)
 
 界面默认跟随系统。按 <kbd>⌘,</kbd> 打开「设置 → 常规 → 语言」，可切换简体中文和 English。切换语言不会改动已有导图。
 
@@ -64,7 +64,7 @@
 
 ## 用键盘写，用画布整理
 
-**v0.0.3 新功能**　多选后可整组移动或复制，也可以直接粘贴带缩进的 Markdown 大纲。按 <kbd>⌘1</kbd> 打开大纲浮层，<kbd>⌘3</kbd> 打开迷你地图，<kbd>⌘4</kbd> 聚焦分支，<kbd>⌘5</kbd> 切换左侧 AI 助手。双击标题可单独设置几个字的格式，还能在不同导图间复用配色和风格。[查看操作说明](docs/guide.md#样式与模板)
+**分支编辑**　多选后可整组移动或复制，也可以直接粘贴带缩进的 Markdown 大纲。按 <kbd>⌘1</kbd> 打开大纲浮层，<kbd>⌘3</kbd> 打开迷你地图，<kbd>⌘4</kbd> 聚焦分支，<kbd>⌘5</kbd> 切换左侧 AI 助手。双击标题可单独设置几个字的格式，还能在不同导图间复用配色和风格。[查看操作说明](docs/guide.md#样式与模板)
 
 从 v0.0.3 起支持[应用内更新](docs/guide.md#应用内更新)。在「设置 → 关于」手动检查或开启自动检查（启动时及每 24 小时），在「设置 → 更新日志」离线查看版本变化。v0.0.2 及更早版本需先手动升级一次。
 

@@ -2,6 +2,14 @@
 
 [项目主页](README.md) · [简体中文](README.zh-CN.md) · [路线图](docs/roadmap.md)
 
+## [v0.0.4](https://github.com/Jet-SI/limbri/releases/tag/v0.0.4) · 保存与恢复、AI 对话和窄窗口 · 2027-01-01
+
+- 自动恢复文件保留给应用使用。直接打开恢复文件时按未保存导图处理，另存时不会因清理恢复记录而丢失内容。
+- 停止 AI 回复后保留讨论上下文，重试时保留输入框中的新草稿。
+- 窄窗口根据首尾字符宽度显示文件名，改善两位数画布标签和缩放按钮的点击范围。
+- 从源码安装时，若服务器拒绝断点续传，下次尝试会从头下载 Blood SDK。
+- 仍为 Apple Silicon 预览版，需 macOS 15 或更新版本。应用使用临时签名，尚未经过 Apple 公证。
+
 ## [v0.0.3](https://github.com/Jet-SI/limbri/releases/tag/v0.0.3) · AI 连续对话、分支编辑与应用内更新 · 2026-12-30
 
 - 中文名改为「枝序」，英文名 Limbri 和 `.limbri` 文件格式保持不变。

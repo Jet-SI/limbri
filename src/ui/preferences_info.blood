@@ -2,7 +2,7 @@ namespace limbri
 
 // Keep the three most recent versions available offline. The release archive
 // links to the full history, including versions newer than this installation.
-fn release_versions() -> Vec<str> {["0.0.3","0.0.2","0.0.1"]}
+fn release_versions() -> Vec<str> {["0.0.4","0.0.3","0.0.2"]}
 
 fn display_version() -> str needs { Mac } {
     let version=take_text(Mac.app_version())
@@ -13,23 +13,23 @@ fn display_version() -> str needs { Mac } {
 fn release_details(i:u64) -> Vec<str> needs { Mac } {
     match i {
         0=>[
+            tr("停止 AI 回复后保留对话，重试时保留草稿。","Keep chats on stop and drafts on retry."),
+            tr("保护自动恢复副本，避免被普通保存覆盖。","Protect recovery files from accidental overwrites."),
+            tr("窄窗口下改进文件名和画布标签的显示。","Improve file and sheet labels in narrow windows."),
+            tr("修复 SDK 无法断点续传时的重试。","Retry SDK downloads when resume is unavailable.")
+        ],
+        1=>[
             tr("用 AI 连续追问、改写标题或整理分支。","Ask follow-ups, rewrite titles or organize branches with AI."),
             tr("成组移动主题，粘贴 Markdown 大纲时保留层级。","Move topic groups and paste nested Markdown outlines."),
             tr("新增主题形状、局部文字样式和自由布局。","Try new shapes, rich text and free branch positioning."),
             tr("右键拖动画布，用迷你地图快速定位。","Pan with a right drag and navigate with the minimap."),
             tr("在「关于」里开启启动时及每日检查。","Enable checks at launch and daily in About.")
         ],
-        1=>[
+        2=>[
             tr("界面可跟随系统，或手动切换中英文。","Follow the system language or choose Chinese or English."),
             tr("示例导图和内置模板提供英文版本。","Use the sample map and built-in templates in English."),
             tr("优化窄窗口下的文字和控件间距。","Improved labels and spacing in narrow windows."),
             tr("提供适用于 Apple Silicon 的 DMG 安装包。","Install on Apple Silicon with the new disk image.")
-        ],
-        2=>[
-            tr("离线编辑导图，支持大纲、多画布和历史恢复。","Edit offline with outlines, multiple sheets and history."),
-            tr("内置 18 种布局和 8 套配色。","Choose from 18 layouts and 8 color palettes."),
-            tr("导入 Markdown、OPML 和导图压缩包。","Import Markdown, OPML and mind map archives."),
-            tr("导出 PNG、PDF、SVG 和 Markdown 大纲。","Export PNG, PDF, SVG and Markdown outlines.")
         ],
         _=>[]
     }
@@ -38,7 +38,7 @@ fn release_details(i:u64) -> Vec<str> needs { Mac } {
 fn pref_releases_tab(mut s:App,p:Ink) needs { Mac } {
     let versions=release_versions()
     let version=display_version()
-    let dates:Vec<str> = ["2026-12-30","2026-12-29","2026-12-29"]
+    let dates:Vec<str> = ["2027-01-01","2026-12-30","2026-12-29"]
     let details=release_details(s.release_open)
     let extra=if details.is_empty() {0.0}else{details.len().to_f64()*28.0+16.0}
     let height=versions.len().to_f64()*52.0+extra
