@@ -1,0 +1,163 @@
+namespace limbri
+
+priv fn begin_selection_drag(mut s:App,id:str) needs { Mac } {
+    ft_populate_hits(mut s)
+    let p=ft_center(s.cam.project(s.map.items[index_of(s.map,id)].rect))
+    down(mut s,Input{kind:2,x:p.0,y:p.1,count:1})
+    assert s.drag=="node" && s.source==id
+}
+
+test "drag_selection inserts outer branches in document order and undoes the entire gesture" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for slot in 0..3u64 {
+            let root=node("Root")
+            let a=node("A")
+            a.children=[node("Leaf")]
+            let leaf=a.children[0].id.clone()
+            let b=node("B")
+            b.children=[node("First"),node("Target"),node("Last")]
+            let target=b.children[1].id.clone()
+            let c=node("C")
+            let picked:Vec<str> = [c.id.clone(),leaf.clone(),a.id.clone()]
+            root.children=[move a,move b,move c]
+            let s=ft_app(move root)
+            s.now.selected=picked.clone()
+            let before=std.json.encode(s.now.doc)
+            begin_selection_drag(mut s,leaf)
+            let i=index_of(s.map,target)
+            let r=s.cam.project(s.map.items[i].rect)
+            let x=r.x+r.w/2.0
+            let y=if slot==1 {r.y+2.0}else if slot==2 {r.y+r.h-2.0}else{r.y+r.h/2.0}
+            let _=event(mut s,Input{kind:3,x,y,w:s.w,h:s.h})
+            assert s.px==x && s.py==y
+            assert hit_test(s,x,y) is .Some(h) && h.arg==i
+            let .Some(d)=drop_at(s,s.px,s.py) else {assert false;return}
+            assert d.index==i && d.slot==slot && !d.across
+            let _=event(mut s,Input{kind:4,x,y,w:s.w,h:s.h})
+            assert s.drag=="" && s.past.len()==1
+            let tree=s.now.doc.sheets[0].root
+            assert tree.children.len()==1 && tree.children[0].title=="B"
+            let siblings=tree.children[0].children
+            assert siblings.len()==if slot==0 {3u64}else{5u64}
+            assert siblings[0].title=="First" && siblings[siblings.len()-1].title=="Last"
+            assert siblings[if slot==1 {3u64}else{1u64}].id==target
+            let group=if slot==0 {siblings[1].children.clone()}else{siblings.clone()}
+            if slot==0 {assert group.len()==2}
+            assert group[slot].id==picked[2] && group[slot+1].id==picked[0]
+            assert group[slot].children.len()==1 && group[slot].children[0].id==leaf
+            assert valid(s.now.doc) && std.json.encode(s.now.selected)==std.json.encode(picked)
+            let after=std.json.encode(s.now.doc)
+            history(mut s,false)
+            assert s.past.is_empty() && std.json.encode(s.now.doc)==before
+            assert valid(s.now.doc) && std.json.encode(s.now.selected)==std.json.encode(picked)
+            history(mut s,true)
+            assert valid(s.now.doc) && std.json.encode(s.now.doc)==after
+            assert s.past.len()==1 && s.future.is_empty()
+            assert std.json.encode(s.now.selected)==std.json.encode(picked)
+        }
+    }
+}
+
+test "drag_selection never previews a mixed group containing a bound summary" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B"),node("Target")]
+        let a=root.children[0].id.clone()
+        let target=root.children[2].id.clone()
+        assert annotate(mut root,[a.clone(),root.children[1].id.clone()],"summary")
+        let summary=node("Summary")
+        summary.children=[node("Detail")]
+        let bound=[summary.id.clone(),summary.children[0].id.clone()]
+        root.annotations[0].summary_topic=.Some(move summary)
+        let s=ft_app(move root)
+        let p=ft_center(s.cam.project(s.map.items[index_of(s.map,target)].rect))
+        for id in bound {
+            s.now.selected=[a.clone(),id.clone()]
+            expect_stationary_drop(mut s,a,target)
+        }
+        s.now.selected=[a.clone(),s.now.doc.sheets[0].root.children[1].id.clone()]
+        begin_selection_drag(mut s,a)
+        assert drop_at(s,p.0,p.1) is .Some(d) && d.slot==0
+    }
+}
+
+// Leave a real redo entry pending so a rejected gesture must preserve it.
+priv fn expect_stationary_drop(mut s:App,source:str,target:str) needs { Mac } {
+    let before=s.now.clone()
+    s.now.doc.sheets[0].root.title="Renamed"
+    commit(mut s,before.clone())
+    let renamed=std.json.encode(s.now.doc)
+    history(mut s,false)
+    let serial=s.serial
+    begin_selection_drag(mut s,source)
+    let i=index_of(s.map,target)
+    let p=ft_center(s.cam.project(s.map.items[i].rect))
+    let _=event(mut s,Input{kind:3,x:p.0,y:p.1,w:s.w,h:s.h})
+    assert hit_test(s,s.px,s.py) is .Some(h) && h.key=="node" && h.arg==i
+    assert norm(s.px-s.start_x)+norm(s.py-s.start_y)>5.0
+    let preview=drop_at(s,s.px,s.py)
+    let _=event(mut s,Input{kind:4,x:p.0,y:p.1,w:s.w,h:s.h})
+    assert s.drag=="" && valid(s.now.doc)
+    assert std.json.encode(s.now.doc)==std.json.encode(before.doc)
+    assert std.json.encode(s.now.selected)==std.json.encode(before.selected)
+    assert s.now.rev==before.rev && s.serial==serial && s.past.is_empty() && s.future.len()==1
+    history(mut s,true)
+    assert valid(s.now.doc) && std.json.encode(s.now.doc)==renamed
+    assert std.json.encode(s.now.selected)==std.json.encode(before.selected)
+    history(mut s,false)
+    assert valid(s.now.doc) && std.json.encode(s.now.doc)==std.json.encode(before.doc)
+    assert std.json.encode(s.now.selected)==std.json.encode(before.selected)
+    assert preview is .None
+}
+
+test "drag_selection rejects ordinary groups targeting a summary or its child" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B"),node("C"),node("D")]
+        let a=root.children[0].id.clone()
+        let b=root.children[1].id.clone()
+        assert annotate(mut root,[root.children[2].id.clone(),root.children[3].id.clone()],"summary")
+        let summary=node("Summary")
+        summary.children=[node("Detail")]
+        let bound=[summary.id.clone(),summary.children[0].id.clone()]
+        root.annotations[0].summary_topic=.Some(move summary)
+        let s=ft_app(move root)
+        s.now.selected=[a.clone(),b]
+        for id in bound {expect_stationary_drop(mut s,a,id)}
+    }
+}
+
+test "drag_selection preserves floating position when a mixed summary group hits root" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B"),node("Float")]
+        root.children[2].floating=.Some(FloatPos{x:280.0,y:-180.0,detached:true})
+        let f=root.children[2].id.clone()
+        let target=root.id.clone()
+        assert annotate(mut root,[root.children[0].id.clone(),root.children[1].id.clone()],"summary")
+        let .Some(summary)=root.annotations[0].summary_topic else {assert false;return}
+        let id=summary.id.clone()
+        let s=ft_app(move root)
+        s.now.selected=[f.clone(),id]
+        expect_stationary_drop(mut s,f,target)
+    }
+}
+
+test "drag_selection ignores a trailing group dropped on root after a floating sibling" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("Float"),node("A"),node("B")]
+        root.children[0].floating=.Some(FloatPos{x:280.0,y:-180.0,detached:true})
+        let a=root.children[1].id.clone()
+        let b=root.children[2].id.clone()
+        let target=root.id.clone()
+        let s=ft_app(move root)
+        s.now.selected=[b,a.clone()]
+        expect_stationary_drop(mut s,a,target)
+    }
+}

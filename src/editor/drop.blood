@@ -16,6 +16,10 @@ fn changes_order(s:App,index:u64,slot:u64) -> bool {
         let item=s.map.items[i]
         return item.parent!=parent || edge!=item.ordinal+if slot==2 {0}else{1}
     }
+    // Root layout omits positioned children, but ordinals include them.
+    if index==0 && slot==0 && s.views.is_empty() {
+        edge=s.now.doc.sheets[s.now.page].root.children.len()
+    }
     let first=s.map.items.len()
     let end=0u64
     let count=0u64
@@ -50,12 +54,24 @@ fn drop_at(s:App,x:f64,y:f64) -> Option<DropTarget> {
     if h.key!="node" || h.arg>=s.map.items.len() {return .None}
     let src=index_of(s.map,s.source)
     if src>=s.map.items.len() || s.map.items[src].parent==src {return .None}
+    // Group moves only collect ordinary branches. Summary trees have their
+    // own layout roots, so check every pick before changes_order can exit early.
+    if s.now.selected.len()>1 && !s.now.doc.sheets[s.now.page].root.annotations.is_empty() {
+        for id in s.now.selected {
+            let top=index_of(s.map,id)
+            if top>=s.map.items.len() {return .None}
+            while s.map.items[top].parent!=top {top=s.map.items[top].parent}
+            if top!=0 {return .None}
+        }
+    }
     let k=h.arg
     while true {
         if s.now.selected.contains(s.map.items[k].id) {return .None}
         if s.map.items[k].parent==k {break}
         k=s.map.items[k].parent
     }
+    // The same ordinary-tree restriction applies to the destination.
+    if s.now.selected.len()>1 && k!=0 {return .None}
     let target=s.map.items[h.arg]
     let across=target.vertical
     let part=if across {(x-h.rect.x)/h.rect.w}else{(y-h.rect.y)/h.rect.h}

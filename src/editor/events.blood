@@ -332,7 +332,8 @@ fn drag(mut s:App,e:Input) needs { Mac } {
                     }else {s.now=move before}
                 }else if can_free_drop_at(s,e.x,e.y) {
                     let _=drop_on_blank_canvas(mut s,dx,dy)
-                }else if hit_test(s,e.x,e.y) is .Some(h) && h.key=="node" {
+                // A rejected group must not reattach a floating subset on mouse-up.
+                }else if s.now.selected.len()==1 && hit_test(s,e.x,e.y) is .Some(h) && h.key=="node" {
                     let _=reattach_floating_on_node(mut s,h.arg)
                 }
             }
