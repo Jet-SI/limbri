@@ -288,13 +288,13 @@ test "narrow 840x500 header filename avoids lone ellipsis and preserves full sta
                     let cw=Mac.measure(compact,13.0,false)
                     let trays=row_trays(s,toolbar_center()-20.0)
                     let room=trays[1].x-(trays[0].x+trays[0].w+12.0)-12.0
-                    if cw<=room {
-                        // Complete compact name fits without truncation.
+                    if low(cw,Mac.caption_min(compact,13.0))<=room {
+                        // A full or middle-truncated caption fits.
                         let fh=require_hit(s,"filename",0)
                         assert norm(fh.rect.w-room)<0.01
                         assert_hit_reachable(s,fh)
                     }else{
-                        // Space below 52 pt hides the truncated caption so it never collapses to "...".
+                        // Not enough room for both outer characters.
                         assert find_hit(s,"filename",0) is .None
                         let home=require_hit(s,"home",0)
                         assert home.hint.contains(path_name(path))
@@ -314,14 +314,18 @@ test "narrow 840x500 header filename avoids lone ellipsis and preserves full sta
                 assert fh.rect.w>=52.0 && fh.hint==path_name(path)
                 assert_hit_reachable(clean,fh)
 
-                // When dirty at room=52, reserving 12 pt for the dot leaves 40 pt (<52) -> hides title and falls back to Home/ellipsis hints.
-                let dirty_narrow=narrow_test_app(180.0,216.0,1)
-                dirty_narrow.path=path.clone();dirty_narrow.now.rev=1
-                Mac.begin();paint(mut dirty_narrow);Mac.end()
-                assert find_hit(dirty_narrow,"filename",0) is .None
-                assert require_hit(dirty_narrow,"home",0).hint.contains(path_name(path))
-                assert require_hit(dirty_narrow,"fileActions",0).hint.contains(path_name(path))
             }
+            for unsaved in [false,true] {
+                let narrow=narrow_test_app(184.0,216.0,1)
+                narrow.path="/tmp/Roadmap2027.limbri"
+                if unsaved {narrow.now.rev=1}
+                Mac.begin();paint(mut narrow);Mac.end()
+                let hit=require_hit(narrow,"filename",0)
+                assert norm(hit.rect.w-48.0)<0.01
+                assert hit.hint.contains("Roadmap2027.limbri")
+                assert Mac.measure("R…7",13.0,false)<=hit.rect.w-12.0
+            }
+            assert Mac.caption_min("👩🏽‍💻Roadmap👩🏽‍💻",13.0)>=Mac.measure("👩🏽‍💻…👩🏽‍💻",13.0,false)
 
             // 3. Unnamed document never displays a clipped placeholder; English "Untitled" fits at canvas.w=432 while Chinese "未命名导图" hides cleanly.
             let unnamed=narrow_test_app(168.0,216.0,1)
@@ -368,9 +372,9 @@ test "narrow 840x500 footer sheet strip fits default zh and en labels and clips 
             assert Mac.measure(one_name,13.0,true)<=sh_one.rect.w-16.0
             assert_hit_reachable(one,sh_one)
 
-            // 2 sheets and 15 sheets at canvas.w=392: overflow list button present, default Sheet 1..9 / 画布 1..15 fit without clipping.
+            // 2 sheets and 15 sheets at canvas.w=392: overflow list button present, default Sheet 1..15 / 画布 1..15 fit without clipping.
             let many=narrow_test_app(168.0,256.0,15)
-            for page in [0u64,7u64,8u64,14u64] {
+            for page in 0..many.now.doc.sheets.len() {
                 many.now.page=page
                 Mac.begin();paint(mut many);Mac.end()
                 let r=canvas_rect(many)
@@ -385,12 +389,11 @@ test "narrow 840x500 footer sheet strip fits default zh and en labels and clips 
                 let active_hit=require_hit(many,"sheet",page)
                 assert_inside(track,active_hit.rect)
                 assert_hit_reachable(many,active_hit)
-                // Compact tab uses sheet_tab_pad so default Sheet 1..9 and 画布 1..15 fit completely.
-                if page<9 || !Mac.english() {
-                    let pad=sheet_tab_pad(active_hit.rect.w)
-                    let title=many.now.doc.sheets[page].title
-                    assert Mac.measure(title,13.0,true)<=active_hit.rect.w-pad*2.0
-                }
+                // Compact tab uses sheet_tab_pad so default Sheet 1..15 and 画布 1..15 fit completely.
+                let pad=sheet_tab_pad(active_hit.rect.w)
+                let title=many.now.doc.sheets[page].title
+                let size=if active_hit.rect.w<68.0 {12.0}else{13.0}
+                assert Mac.measure(title,size,true)<=active_hit.rect.w-pad*2.0
             }
 
             // Mid-scroll offsets clip visible sheet hits cleanly to track bounds with >=4 pt gap and zero spillover.
@@ -429,7 +432,7 @@ test "narrow 840x500 footer sheet strip fits default zh and en labels and clips 
 test "narrow 840x500 view bar, popups and drawn SVG geometry match hit areas in zh and en" {
     provide { Mac } {
         Mac.prepare("../assets")
-        let svg_path="../target/narrow-toolbar-test.svg"
+        let svg_path="../target/narrow-toolbar-${uid()}.svg"
         for lang in ["zh-Hans","en"] {
             Mac.language(lang)
             let s=narrow_test_app(168.0,256.0,2)

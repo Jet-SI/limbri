@@ -106,9 +106,12 @@ fn header(mut s:App,r:Rect) needs { Mac } {
     let status=if dirty(s) {tr("$name · 未保存","$name · Unsaved")}else{name.clone()}
     // A clipped placeholder or a lone ellipsis identifies no document.
     let name_width=Mac.measure(name,13.0,false)
-    let compact_width=Mac.measure(file_label(name,true),13.0,false)
-    let min_name=if s.path=="" {name_width}else{low(compact_width,52.0)}
-    let show_name=room>=min_name+if dirty(s) {12.0}else{0.0}
+    let available=room-if dirty(s) {12.0}else{0.0}
+    let min_name=if s.path=="" || name_width<=available {name_width}else{
+        let compact=file_label(name,true)
+        low(Mac.measure(compact,13.0,false),Mac.caption_min(compact,13.0))
+    }
+    let show_name=available>=min_name
     if show_name {
         let complete=Mac.measure(status,13.0,false)<=room
         let dot=if !complete && dirty(s) {12.0f64}else{0.0f64}
@@ -191,7 +194,7 @@ struct SheetStrip {
     active:str="",offset:f64=0.0,limit:f64=0.0,
     track:Rect=Rect{x:0.0,y:0.0,w:0.0,h:0.0}
 }
-fn sheet_tab_pad(w:f64) -> f64 {if w<68.0 {5.0}else{8.0}}
+fn sheet_tab_pad(w:f64) -> f64 {if w<68.0 {3.0}else{8.0}}
 fn footer(mut s:App,r:Rect) needs { Mac } {
     let p=colors(s.dark)
     let y=r.y+r.h-16.0-40.0
@@ -224,7 +227,7 @@ fn footer(mut s:App,r:Rect) needs { Mac } {
         if i==s.now.page || s.hover=="sheet:$i" {solid(rect,16.0,p.selected)}
         let name=s.now.doc.sheets[i].title
         let pad=sheet_tab_pad(rect.w)
-        Mac.caption(name,x+pad,rect.y,rect.w-pad*2.0,32.0,13.0,p.fg,i==s.now.page,true)
+        Mac.caption(name,x+pad,rect.y,rect.w-pad*2.0,32.0,if rect.w<68.0 {12.0}else{13.0},p.fg,i==s.now.page,true)
         let begin=high(pos,x)
         let end=low(pos+track.w,x+rect.w)
         if end>begin {

@@ -1685,6 +1685,17 @@ static double measureString(NSString *s,double size,bool bold) {
     if(tfFamilyLen>tfPrimaryLen)return styledText(s,attrs,size,bold).size.width;
     return [s sizeWithAttributes:attrs].width;
 }
+// Keep the outer grapheme clusters intact, including joined emoji.
+double lb_caption_min(SLICE(t),double size) {
+    NSString *name=TXT(t);
+    if(!name.length)return 0;
+    NSRange first=[name rangeOfComposedCharacterSequenceAtIndex:0];
+    NSRange last=[name rangeOfComposedCharacterSequenceAtIndex:name.length-1];
+    NSString *sample=name;
+    if(NSMaxRange(first)<last.location)
+        sample=[NSString stringWithFormat:@"%@…%@",[name substringWithRange:first],[name substringWithRange:last]];
+    return ceil([sample sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:size]}].width);
+}
 double lb_measure(SLICE(t), double size,bool bold) {
     if(!tLen)return 0;
     if(tLen<=256){

@@ -96,6 +96,7 @@ extern service Mac {
     fn typeface(family:[u8],flags:u64) = "lb_typeface"
     fn pick_color(initial:[u8],palette:[u8],recent:[u8],tag:bool,alpha:bool,x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_pick_color"
     fn inspector_font(initial:[u8],east_asian:bool,x:f64,y:f64,w:f64,h:f64) -> u64 = "lb_inspector_font"
+    fn caption_min(t:[u8],size:f64) -> f64 = "lb_caption_min"
     fn measure(t:[u8],size:f64,bold:bool) -> f64 = "lb_measure"
     fn text(t:[u8],x:f64,y:f64,w:f64,h:f64,size:f64,c:u32,bold:bool,center:bool) = "lb_text"
     fn image(t:[u8],x:f64,y:f64,w:f64,h:f64,c:u32,data:bool) = "lb_image"
