@@ -714,3 +714,662 @@ test "quick actions bilingual tooltips warm across same tray and match drawn SVG
         Mac.language("")
     }
 }
+
+priv fn qa_parse_f64(raw:str) -> f64 {
+    let neg=raw.starts_with("-")
+    let body=if neg {raw[1..raw.len].clone()}else{raw.clone()}
+    if body.contains("e") || body.contains("E") {return 0.0}
+    let parts=body.split(".")
+    let whole=(std.num.parse_u64(parts[0]) ?? 0u64).to_f64()
+    let frac=0.0f64
+    if parts.len()>1 && parts[1].len>0 {
+        let scale=1.0f64
+        for _ in 0..parts[1].len {scale*=10.0}
+        frac=(std.num.parse_u64(parts[1]) ?? 0u64).to_f64()/scale
+    }
+    if neg {-(whole+frac)}else{whole+frac}
+}
+
+priv fn qa_extract_tip_rect(svg:str,dark:bool) -> Option<Rect> {
+    let marker=if dark {"' height='24' rx='8' fill='#f2f2f5'"}else{"' height='24' rx='8' fill='#1d1d21'"}
+    let chunks=svg.split("<rect x='")
+    for j in 0..chunks.len() {
+        let seg=chunks[chunks.len()-1-j]
+        if seg.contains(marker) {
+            let fields=seg.split("'")
+            if fields.len()>=7 {
+                return .Some(Rect{
+                    x:qa_parse_f64(fields[0]),
+                    y:qa_parse_f64(fields[2]),
+                    w:qa_parse_f64(fields[4]),
+                    h:qa_parse_f64(fields[6])
+                })
+            }
+        }
+    }
+    .None
+}
+
+priv fn qa_render_tip_rect(mut s:App,svg_path:str) -> Rect needs { Mac } {
+    Mac.begin();Mac.svg(s.w,s.h);paint(mut s)
+    assert Mac.render(svg_path,s.w,s.h)
+    let svg=take_text(Mac.read(svg_path))
+    assert svg.contains(s.hint)
+    let .Some(r)=qa_extract_tip_rect(svg,s.dark) else {assert false;return Rect{x:0.0,y:0.0,w:0.0,h:0.0}}
+    r
+}
+
+priv fn qa_assert_tip_in_window(s:App,tip:Rect) {
+    assert norm(tip.h-24.0)<0.01 && tip.w>0.0
+    assert tip.x>=4.0-0.01 && tip.x+tip.w<=s.w-4.0+0.01
+    assert tip.y>=4.0-0.01 && tip.y+tip.h<=s.h-4.0+0.01
+}
+
+priv fn qa_assert_tip_clear_of_chrome(s:App,tip:Rect) {
+    qa_assert_tip_in_window(s,tip)
+    let safe=tip.grow(3.95)
+    if s.find.active && !s.home && !s.settings && !s.ai.enlarged && s.show.topics.is_empty() {
+        let a=area(s)
+        let fw=low(456.0,a.w-16.0)
+        if fw>0.0 {
+            let fh=if s.find.matches.is_empty() {40.0}else{64.0}
+            let fb=Rect{x:a.x+(a.w-fw)/2.0,y:a.y-64.0,w:fw,h:fh}
+            assert !safe.crosses(fb)
+        }
+    }
+    for h in s.hits {
+        let chrome=(h.key=="tray" && h.rect.h<=48.0) || h.key=="filename" || h.key=="panel" || (h.icon && h.rect.h<=48.0)
+        if chrome {assert !safe.crosses(h.rect)}
+    }
+}
+
+priv fn qa_show_tip_at(mut s:App,x:f64,y:f64,svg_path:str) -> Rect needs { Mac } {
+    s.motion.now+=500
+    qa_hover_at(mut s,x,y)
+    s.motion.now+=400
+    assert tip_ready(s)
+    qa_render_tip_rect(mut s,svg_path)
+}
+
+priv fn qa_org_up_app(w:f64,h:f64,left:f64,right:f64) -> App needs { Mac } {
+    let org_root=node(tr("顶层","Top"))
+    let org_branch=node(tr("分支","Branch"))
+    org_branch.children=[node(tr("子项","Child"))]
+    org_root.children=[move org_branch]
+    let s=test_app(move org_root)
+    s.now.doc.sheets[0].canvas.skeleton="OrgUp"
+    s.w=w;s.h=h;s.left=left;s.right=right
+    s.motion=Motion{reduced:true,now:2000}
+    constrain_panels(mut s);refresh(mut s,true)
+    move s
+}
+
+test "quick actions tooltips avoid controls at upper edge, middle, lower edge and bottom-edge hover in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="/tmp/limbri-qa-tip-bounds-${uid()}.svg"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            for dims in [(168.0f64,256.0f64),(184.0f64,216.0f64)] {
+                let s=qa_single_node_app(840.0,500.0,dims.0,dims.1)
+                let a=area(s)
+                s.cam.z=1.0
+                let r0=s.cam.project(s.map.items[0].rect)
+
+                // 1. Floating quick actions bar flush with top edge of area(s) (y = 72..112):
+                // hovering bottom edge, center, or top edge of every button must flip below without occluding controls or top chrome.
+                s.cam.x+=(a.x+a.w/2.0)-(r0.x+r0.w/2.0)
+                s.cam.y+=(a.y+48.0)-r0.y
+                Mac.begin();paint(mut s);Mac.end()
+                qa_click_node(mut s,0,0)
+                let .Some(qt_top)=qa_quick_tray(s) else {assert false;return}
+                assert norm(qt_top.y-a.y)<0.01
+                let top_ctrls=qa_quick_controls(s,qt_top)
+                assert top_ctrls.len()==5
+                for i in 0..top_ctrls.len() {
+                    let b=top_ctrls[i].rect
+                    for py in [b.y+b.h-2.0,b.y+b.h/2.0,b.y+2.0] {
+                        let tip=qa_show_tip_at(mut s,b.x+b.w/2.0,py,svg_path)
+                        qa_assert_tip_clear_of_chrome(s,tip)
+                        assert !tip.crosses(b) && !tip.crosses(qt_top)
+                        assert tip.y>=qt_top.y+qt_top.h+7.99
+                    }
+                }
+
+                // 2. Floating quick actions bar in middle of canvas (qt.y ~ 200):
+                // hovering bottom edge or top edge must stay cleanly above without overlapping bar or button.
+                let r1=s.cam.project(s.map.items[0].rect)
+                s.cam.y+=(a.y+176.0)-r1.y
+                Mac.begin();paint(mut s);Mac.end()
+                qa_click_node(mut s,0,0)
+                let .Some(qt_mid)=qa_quick_tray(s) else {assert false;return}
+                let mid_ctrls=qa_quick_controls(s,qt_mid)
+                for py in [mid_ctrls[0].rect.y+mid_ctrls[0].rect.h-2.0,mid_ctrls[0].rect.y+2.0] {
+                    let tip=qa_show_tip_at(mut s,mid_ctrls[0].rect.x+16.0,py,svg_path)
+                    qa_assert_tip_clear_of_chrome(s,tip)
+                    assert !tip.crosses(mid_ctrls[0].rect) && !tip.crosses(qt_mid)
+                    assert tip.y+tip.h<=qt_mid.y-7.99
+                }
+
+                // 3. Floating quick actions bar near lower edge of area(s) (above bottom-aligned topic & flush OrgUp bar right above footer):
+                // hovering bottom edge or top edge stays cleanly above without hitting bar or footer.
+                let r2=s.cam.project(s.map.items[0].rect)
+                s.cam.y+=(a.y+a.h-r2.h-2.0)-r2.y
+                Mac.begin();paint(mut s);Mac.end()
+                qa_click_node(mut s,0,0)
+                let .Some(qt_bot)=qa_quick_tray(s) else {assert false;return}
+                assert qt_bot.y+qt_bot.h<=a.y+a.h+0.01 && qt_bot.y>=a.y+a.h-120.0
+                let bot_ctrls=qa_quick_controls(s,qt_bot)
+                for i in [0u64,4u64] {
+                    let b=bot_ctrls[i].rect
+                    for py in [b.y+b.h-2.0,b.y+2.0] {
+                        let tip=qa_show_tip_at(mut s,b.x+16.0,py,svg_path)
+                        qa_assert_tip_clear_of_chrome(s,tip)
+                        assert !tip.crosses(b) && !tip.crosses(qt_bot)
+                        assert tip.y+tip.h<=qt_bot.y-7.99
+                    }
+                }
+                // Flush at exact lower edge of area(s) (qt.y = a.y + a.h - 40 = 388, 8 pt above footer 436..476) via OrgUp below-node placement.
+                let flush_bot=qa_org_up_app(840.0,500.0,dims.0,dims.1)
+                let afb=area(flush_bot)
+                flush_bot.cam.z=1.0
+                let ob=flush_bot.cam.project(flush_bot.map.items[1].rect)
+                flush_bot.cam.x+=(afb.x+afb.w/2.0)-(ob.x+ob.w/2.0)
+                flush_bot.cam.y+=(afb.y+afb.h-48.0-ob.h)-ob.y
+                Mac.begin();paint(mut flush_bot);Mac.end()
+                qa_click_node(mut flush_bot,1,0)
+                let .Some(qt_flush)=qa_quick_tray(flush_bot) else {assert false;return}
+                assert norm(qt_flush.y+qt_flush.h-(afb.y+afb.h))<0.01
+                let fb_ctrls=qa_quick_controls(flush_bot,qt_flush)
+                for py in [fb_ctrls[0].rect.y+fb_ctrls[0].rect.h-2.0,fb_ctrls[0].rect.y+2.0] {
+                    let tip_flush=qa_show_tip_at(mut flush_bot,fb_ctrls[0].rect.x+16.0,py,svg_path)
+                    qa_assert_tip_clear_of_chrome(flush_bot,tip_flush)
+                    assert !tip_flush.crosses(fb_ctrls[0].rect) && !tip_flush.crosses(qt_flush)
+                    assert tip_flush.y+tip_flush.h<=qt_flush.y-7.99
+                }
+            }
+
+            // 4. Multi-select bar flush with top edge (with disabled summary/boundary): bottom-edge hover avoids bar & top chrome.
+            let mroot=node(tr("中心主题","Central Topic"))
+            mroot.children=[node(tr("顶部节点","Top Node"))]
+            let multi=test_app(move mroot)
+            multi.w=840.0;multi.h=500.0;multi.left=168.0;multi.right=256.0
+            multi.motion=Motion{reduced:true,now:2000}
+            constrain_panels(mut multi);refresh(mut multi,true)
+            let am=area(multi)
+            multi.cam.z=1.0
+            let rl=multi.cam.project(multi.map.items[1].rect)
+            multi.cam.x+=(am.x+am.w/2.0)-(rl.x+rl.w/2.0)
+            multi.cam.y+=(am.y+48.0)-rl.y
+            multi.now.selected=[multi.map.items[0].id.clone(),multi.map.items[1].id.clone()]
+            multi.quick_topic=multi.map.items[1].id.clone()
+            Mac.begin();paint(mut multi);Mac.end()
+            let .Some(qt_m)=qa_quick_tray(multi) else {assert false;return}
+            assert norm(qt_m.y-am.y)<0.01
+            let mctrls=qa_quick_controls(multi,qt_m)
+            assert mctrls.len()==3
+            for i in 0..mctrls.len() {
+                let b=mctrls[i].rect
+                let tip=qa_show_tip_at(mut multi,b.x+16.0,b.y+b.h-2.0,svg_path)
+                qa_assert_tip_clear_of_chrome(multi,tip)
+                assert !tip.crosses(b) && !tip.crosses(qt_m)
+                assert tip.y>=qt_m.y+qt_m.h+7.99
+            }
+
+            // 5. Focused branch: parentView back button avoids top nav tray, and quick bar right below parentView avoids parentView.
+            let froot=node(tr("根","Root"))
+            let fbranch=node(tr("子分支","Subbranch"))
+            fbranch.children=[node(tr("叶","Leaf"))]
+            froot.children=[move fbranch]
+            let foc=test_app(move froot)
+            foc.w=840.0;foc.h=500.0;foc.left=168.0;foc.right=256.0
+            foc.motion=Motion{reduced:true,now:2000}
+            constrain_panels(mut foc);refresh(mut foc,true)
+            select_item(mut foc,1,Selection{})
+            enter_branch(mut foc)
+            Mac.begin();paint(mut foc);Mac.end()
+            let .Some(back)=qa_find_hit(foc,"parentView",0) else {assert false;return}
+            for py in [back.rect.y+2.0,back.rect.y+back.rect.h-2.0] {
+                let tip=qa_show_tip_at(mut foc,back.rect.x+16.0,py,svg_path)
+                qa_assert_tip_clear_of_chrome(foc,tip)
+                assert !tip.crosses(back.rect) && tip.y>=back.rect.y+back.rect.h+7.99
+            }
+            let af=area(foc)
+            foc.cam.z=1.0
+            let rf=foc.cam.project(foc.map.items[1].rect)
+            foc.cam.x+=(af.x+20.0)-rf.x
+            foc.cam.y+=(af.y+84.0)-rf.y
+            Mac.begin();paint(mut foc);Mac.end()
+            qa_click_node(mut foc,1,0)
+            let .Some(qt_f)=qa_quick_tray(foc) else {assert false;return}
+            assert norm(qt_f.y-(af.y+36.0))<0.01
+            let fctrls=qa_quick_controls(foc,qt_f)
+            let tip_f=qa_show_tip_at(mut foc,fctrls[0].rect.x+16.0,fctrls[0].rect.y+fctrls[0].rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(foc,tip_f)
+            assert !tip_f.crosses(back.rect) && !tip_f.crosses(qt_f)
+            assert tip_f.y>=qt_f.y+qt_f.h+7.99
+
+            // 6. Dark mode top-edge quick bar bottom-edge hover avoids bar & top chrome cleanly.
+            let dark=qa_single_node_app(840.0,500.0,168.0,256.0)
+            dark.dark=true
+            let ad=area(dark)
+            dark.cam.z=1.0
+            let rd=dark.cam.project(dark.map.items[0].rect)
+            dark.cam.x+=(ad.x+ad.w/2.0)-(rd.x+rd.w/2.0)
+            dark.cam.y+=(ad.y+48.0)-rd.y
+            Mac.begin();paint(mut dark);Mac.end()
+            qa_click_node(mut dark,0,0)
+            let .Some(qt_d)=qa_quick_tray(dark) else {assert false;return}
+            let dctrls=qa_quick_controls(dark,qt_d)
+            let tip_d=qa_show_tip_at(mut dark,dctrls[0].rect.x+16.0,dctrls[0].rect.y+dctrls[0].rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(dark,tip_d)
+            assert tip_d.y>=qt_d.y+qt_d.h+7.99
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions and adjacent top or bottom toolbars avoid overlap on reverse hover in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="/tmp/limbri-qa-tip-reverse-${uid()}.svg"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            for dims in [(168.0f64,256.0f64),(184.0f64,216.0f64)] {
+                // 1. Quick bar centered & flush at top (y = 72..112) while hovering top header buttons (especially Insert "plus"):
+                // tooltip must never drop onto y = 64..88 overlapping the quick bar; it clears below quick bar (y >= 120).
+                let top_s=qa_single_node_app(840.0,500.0,dims.0,dims.1)
+                let at=area(top_s)
+                top_s.cam.z=1.0
+                let rt=top_s.cam.project(top_s.map.items[0].rect)
+                top_s.cam.x+=(at.x+at.w/2.0)-(rt.x+rt.w/2.0)
+                top_s.cam.y+=(at.y+48.0)-rt.y
+                Mac.begin();paint(mut top_s);Mac.end()
+                qa_click_node(mut top_s,0,0)
+                let .Some(qt_top)=qa_quick_tray(top_s) else {assert false;return}
+                assert norm(qt_top.y-at.y)<0.01
+                for key in ["home","child","relation","plus","fileActions","share","right"] {
+                    let .Some(h)=qa_find_hit(top_s,key,0) else {assert false;return}
+                    for py in [h.rect.y+2.0,h.rect.y+h.rect.h-2.0] {
+                        let tip=qa_show_tip_at(mut top_s,h.rect.x+h.rect.w/2.0,py,svg_path)
+                        assert qa_quick_tray(top_s) is .Some(_)
+                        qa_assert_tip_clear_of_chrome(top_s,tip)
+                        assert !tip.crosses(h.rect) && !tip.crosses(qt_top)
+                        if key=="plus" || key=="child" || key=="relation" {
+                            assert tip.y>=qt_top.y+qt_top.h+7.99
+                        }
+                    }
+                }
+                // Also test disabled sibling button in the top center tray above the flush-top quick bar.
+                let .Some(child_h)=qa_find_hit(top_s,"child",0) else {assert false;return}
+                let tip_sib=qa_show_tip_at(mut top_s,child_h.rect.x+36.0+16.0,child_h.rect.y+child_h.rect.h-2.0,svg_path)
+                qa_assert_tip_clear_of_chrome(top_s,tip_sib)
+                assert !tip_sib.crosses(qt_top) && tip_sib.y>=qt_top.y+qt_top.h+7.99
+
+                // 2. Quick bar left-clamped and right-clamped flush at top while hovering outer header controls.
+                let rt_l=top_s.cam.project(top_s.map.items[0].rect)
+                top_s.cam.x+=(at.x+16.0)-rt_l.x
+                Mac.begin();paint(mut top_s);Mac.end()
+                qa_click_node(mut top_s,0,0)
+                let .Some(qt_tl)=qa_quick_tray(top_s) else {assert false;return}
+                assert norm(qt_tl.y-at.y)<0.01 && norm(qt_tl.x-(at.x+12.0))<0.01
+                for key in ["home","child"] {
+                    let .Some(h)=qa_find_hit(top_s,key,0) else {assert false;return}
+                    let tip=qa_show_tip_at(mut top_s,h.rect.x+16.0,h.rect.y+h.rect.h-2.0,svg_path)
+                    qa_assert_tip_clear_of_chrome(top_s,tip)
+                    assert !tip.crosses(qt_tl) && tip.y>=qt_tl.y+qt_tl.h+7.99
+                }
+
+                let rt_r=top_s.cam.project(top_s.map.items[0].rect)
+                top_s.cam.x+=(at.x+at.w-16.0)-(rt_r.x+rt_r.w)
+                Mac.begin();paint(mut top_s);Mac.end()
+                qa_click_node(mut top_s,0,0)
+                let .Some(qt_tr)=qa_quick_tray(top_s) else {assert false;return}
+                assert norm(qt_tr.y-at.y)<0.01 && norm(qt_tr.x+qt_tr.w-(at.x+at.w-12.0))<0.01
+                for key in ["plus","fileActions","share","right"] {
+                    let .Some(h)=qa_find_hit(top_s,key,0) else {assert false;return}
+                    let tip=qa_show_tip_at(mut top_s,h.rect.x+16.0,h.rect.y+h.rect.h-2.0,svg_path)
+                    qa_assert_tip_clear_of_chrome(top_s,tip)
+                    assert !tip.crosses(qt_tr) && tip.y>=qt_tr.y+qt_tr.h+7.99
+                }
+
+                // 3. Quick bar flush at bottom (y = 388..428) via OrgUp while hovering bottom footer & view bar controls:
+                // tooltip must never pop onto y = 404..428 overlapping the quick bar; it clears above quick bar (y + h <= 380).
+                let bot_s=qa_org_up_app(840.0,500.0,dims.0,dims.1)
+                let ab=area(bot_s)
+                bot_s.cam.z=1.0
+                let ob=bot_s.cam.project(bot_s.map.items[1].rect)
+                bot_s.cam.x+=(ab.x+ab.w/2.0)-(ob.x+ob.w/2.0)
+                bot_s.cam.y+=(ab.y+ab.h-48.0-ob.h)-ob.y
+                Mac.begin();paint(mut bot_s);Mac.end()
+                qa_click_node(mut bot_s,1,0)
+                let .Some(qt_bc)=qa_quick_tray(bot_s) else {assert false;return}
+                assert norm(qt_bc.y+qt_bc.h-(ab.y+ab.h))<0.01
+                for key in ["sheet","newSheet","zoomMenu","outline","focus","present"] {
+                    let .Some(h)=qa_find_hit(bot_s,key,0) else {assert false;return}
+                    for py in [h.rect.y+h.rect.h-2.0,h.rect.y+2.0] {
+                        let tip=qa_show_tip_at(mut bot_s,h.rect.x+h.rect.w/2.0,py,svg_path)
+                        assert qa_quick_tray(bot_s) is .Some(_)
+                        qa_assert_tip_clear_of_chrome(bot_s,tip)
+                        assert !tip.crosses(h.rect) && !tip.crosses(qt_bc)
+                        if key=="zoomMenu" || key=="outline" {
+                            assert tip.y+tip.h<=qt_bc.y-7.99
+                        }
+                    }
+                }
+
+                // Bottom left-clamped (over sheet & newSheet) and right-clamped (over zoomMenu, outline, focus, present).
+                let ob_l=bot_s.cam.project(bot_s.map.items[1].rect)
+                bot_s.cam.x+=(ab.x+16.0)-ob_l.x
+                Mac.begin();paint(mut bot_s);Mac.end()
+                qa_click_node(mut bot_s,1,0)
+                let .Some(qt_bl)=qa_quick_tray(bot_s) else {assert false;return}
+                assert norm(qt_bl.y+qt_bl.h-(ab.y+ab.h))<0.01 && norm(qt_bl.x-(ab.x+12.0))<0.01
+                for key in ["sheet","newSheet"] {
+                    let .Some(h)=qa_find_hit(bot_s,key,0) else {assert false;return}
+                    let tip=qa_show_tip_at(mut bot_s,h.rect.x+h.rect.w/2.0,h.rect.y+2.0,svg_path)
+                    qa_assert_tip_clear_of_chrome(bot_s,tip)
+                    assert !tip.crosses(qt_bl) && tip.y+tip.h<=qt_bl.y-7.99
+                }
+
+                let ob_r=bot_s.cam.project(bot_s.map.items[1].rect)
+                bot_s.cam.x+=(ab.x+ab.w-16.0)-(ob_r.x+ob_r.w)
+                Mac.begin();paint(mut bot_s);Mac.end()
+                qa_click_node(mut bot_s,1,0)
+                let .Some(qt_br)=qa_quick_tray(bot_s) else {assert false;return}
+                assert norm(qt_br.y+qt_br.h-(ab.y+ab.h))<0.01 && norm(qt_br.x+qt_br.w-(ab.x+ab.w-12.0))<0.01
+                for key in ["zoomMenu","outline","focus","present"] {
+                    let .Some(h)=qa_find_hit(bot_s,key,0) else {assert false;return}
+                    let tip=qa_show_tip_at(mut bot_s,h.rect.x+h.rect.w/2.0,h.rect.y+2.0,svg_path)
+                    qa_assert_tip_clear_of_chrome(bot_s,tip)
+                    assert !tip.crosses(qt_br) && tip.y+tip.h<=qt_br.y-7.99
+                }
+            }
+
+            // 4. Stacked chrome (header home -> parentView -> quick bar below parentView):
+            // hovering home or parentView clears all stacked controls without overlap.
+            let froot=node(tr("根","Root"))
+            let fbranch=node(tr("子分支","Subbranch"))
+            fbranch.children=[node(tr("叶","Leaf"))]
+            froot.children=[move fbranch]
+            let st=test_app(move froot)
+            st.w=840.0;st.h=500.0;st.left=168.0;st.right=256.0
+            st.motion=Motion{reduced:true,now:2000}
+            constrain_panels(mut st);refresh(mut st,true)
+            select_item(mut st,1,Selection{})
+            enter_branch(mut st)
+            let ast=area(st)
+            st.cam.z=1.0
+            let rst=st.cam.project(st.map.items[1].rect)
+            st.cam.x+=(ast.x+20.0)-rst.x
+            st.cam.y+=(ast.y+84.0)-rst.y
+            Mac.begin();paint(mut st);Mac.end()
+            qa_click_node(mut st,1,0)
+            let .Some(qt_st)=qa_quick_tray(st) else {assert false;return}
+            let .Some(back_st)=qa_find_hit(st,"parentView",0) else {assert false;return}
+            let .Some(home_st)=qa_find_hit(st,"home",0) else {assert false;return}
+            let back_r=back_st.rect
+            for h in [home_st,back_st] {
+                let tip=qa_show_tip_at(mut st,h.rect.x+16.0,h.rect.y+h.rect.h-2.0,svg_path)
+                qa_assert_tip_clear_of_chrome(st,tip)
+                assert !tip.crosses(back_r) && !tip.crosses(qt_st)
+                assert tip.y>=qt_st.y+qt_st.h+7.99
+            }
+
+            // 5. Active Find bar under top header (840x500 dual-sidebar, zh and en):
+            // empty matches occupy 40 pt (y = 72..112); non-empty matches add a 24 pt preview line (y = 112..136, total 64 pt).
+            for dims in [(168.0f64,256.0f64),(184.0f64,216.0f64)] {
+                let fs=qa_synthetic_app(840.0,500.0,dims.0,dims.1)
+                fs.search=""
+                begin_find(mut fs,false)
+                assert fs.find.active && fs.find.matches.is_empty()
+                Mac.begin();paint(mut fs);Mac.end()
+                let af_empty=area(fs)
+                let fy=af_empty.y-64.0
+                let fw=low(456.0,af_empty.w-16.0)
+                let fx=af_empty.x+(af_empty.w-fw)/2.0
+                let find_tray=Rect{x:fx,y:fy,w:fw,h:40.0}
+                let find_preview=Rect{x:fx+8.0,y:fy+40.0,w:fw-16.0,h:24.0}
+
+                // 5a. Empty matches: tooltip clears 40 pt find tray cleanly at y = 120..144.
+                let .Some(plus_empty)=qa_find_hit(fs,"plus",0) else {assert false;return}
+                let tip_empty=qa_show_tip_at(mut fs,plus_empty.rect.x+16.0,plus_empty.rect.y+plus_empty.rect.h-2.0,svg_path)
+                qa_assert_tip_clear_of_chrome(fs,tip_empty)
+                assert !tip_empty.crosses(find_tray)
+                assert norm(tip_empty.y-(fy+48.0))<0.01
+
+                // 5b. Non-empty matches (current sheet): preview text renders at y = 112..136;
+                // hovering top Insert and adjacent header buttons must clear the full 64 pt span (y >= 144).
+                fs.search=tr("边界检查","Boundary Check")
+                begin_find(mut fs,false)
+                assert fs.find.active && !fs.find.matches.is_empty()
+                Mac.begin();paint(mut fs);Mac.end()
+                let preview_text=fs.find.matches[fs.find.index].preview.clone()
+                for key in ["home","child","relation","plus","fileActions","share","right"] {
+                    let .Some(h)=qa_find_hit(fs,key,0) else {assert false;return}
+                    for py in [h.rect.y+2.0,h.rect.y+h.rect.h-2.0] {
+                        let tip_m=qa_show_tip_at(mut fs,h.rect.x+h.rect.w/2.0,py,svg_path)
+                        let svg_m=take_text(Mac.read(svg_path))
+                        assert svg_m.contains(preview_text)
+                        qa_assert_tip_clear_of_chrome(fs,tip_m)
+                        assert !tip_m.crosses(h.rect) && !tip_m.crosses(find_tray) && !tip_m.crosses(find_preview)
+                        assert tip_m.y>=fy+64.0+7.99
+                    }
+                }
+
+                // 5c. Non-empty matches (all sheets): sheet-prefixed preview also spans y = 112..136 and is avoided cleanly.
+                begin_find(mut fs,true)
+                assert fs.find.active && fs.find.all && !fs.find.matches.is_empty()
+                Mac.begin();paint(mut fs);Mac.end()
+                let m_all=fs.find.matches[fs.find.index]
+                let all_preview="${fs.now.doc.sheets[m_all.page].title} · ${m_all.preview}"
+                let .Some(plus_all)=qa_find_hit(fs,"plus",0) else {assert false;return}
+                let tip_all=qa_show_tip_at(mut fs,plus_all.rect.x+16.0,plus_all.rect.y+plus_all.rect.h-2.0,svg_path)
+                let svg_all=take_text(Mac.read(svg_path))
+                assert svg_all.contains(all_preview)
+                qa_assert_tip_clear_of_chrome(fs,tip_all)
+                assert !tip_all.crosses(find_tray) && !tip_all.crosses(find_preview)
+                assert tip_all.y>=fy+64.0+7.99
+
+                // 5d. Non-matching query drops preview line -> avoidance shrinks back to 40 pt tray (y = 120).
+                fs.search=tr("不存在的关键词","NoSuchMatchToken")
+                begin_find(mut fs,false)
+                assert fs.find.active && fs.find.matches.is_empty()
+                Mac.begin();paint(mut fs);Mac.end()
+                let .Some(plus_none)=qa_find_hit(fs,"plus",0) else {assert false;return}
+                let tip_none=qa_show_tip_at(mut fs,plus_none.rect.x+16.0,plus_none.rect.y+plus_none.rect.h-2.0,svg_path)
+                qa_assert_tip_clear_of_chrome(fs,tip_none)
+                assert !tip_none.crosses(find_tray)
+                assert norm(tip_none.y-(fy+48.0))<0.01
+                end_find(mut fs,false)
+            }
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions and toolbar tooltips clamp horizontally and respect top and bottom window edges in zh and en" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="/tmp/limbri-qa-tip-edges-${uid()}.svg"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            let s=qa_single_node_app(840.0,500.0,168.0,256.0)
+            Mac.begin();paint(mut s);Mac.end()
+
+            // 1. Top header toolbar buttons hovered at top & bottom edges always open cleanly below header tray.
+            let top_tray_bottom=toolbar_center()+20.0
+            for key in ["home","child","fileActions","right"] {
+                let .Some(h)=qa_find_hit(s,key,0) else {assert false;return}
+                for py in [h.rect.y+2.0,h.rect.y+h.rect.h-2.0] {
+                    let tip=qa_show_tip_at(mut s,h.rect.x+h.rect.w/2.0,py,svg_path)
+                    qa_assert_tip_clear_of_chrome(s,tip)
+                    assert !tip.crosses(h.rect) && tip.y>=top_tray_bottom+7.99
+                }
+            }
+
+            // 2. Bottom footer & view bar controls hovered at bottom & top edges always open cleanly above footer tray.
+            let bot_tray_top=canvas_rect(s).y+canvas_rect(s).h-56.0
+            for key in ["newSheet","zoomMenu","outline","present"] {
+                let .Some(h)=qa_find_hit(s,key,0) else {assert false;return}
+                for py in [h.rect.y+h.rect.h-2.0,h.rect.y+2.0] {
+                    let tip=qa_show_tip_at(mut s,h.rect.x+h.rect.w/2.0,py,svg_path)
+                    qa_assert_tip_clear_of_chrome(s,tip)
+                    assert !tip.crosses(h.rect) && tip.y+tip.h<=bot_tray_top-7.99
+                }
+            }
+
+            // 3. Standalone sidebar buttons at narrow width (s.left = 168):
+            // top collapse clears aiSettings directly beneath it, aiSettings clears collapse, bottom send stays above.
+            let .Some(col)=qa_find_hit(s,"left",0) else {assert false;return}
+            let .Some(ais)=qa_find_hit(s,"aiSettings",0) else {assert false;return}
+            let tip_col=qa_show_tip_at(mut s,col.rect.x+16.0,col.rect.y+2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(s,tip_col)
+            assert !tip_col.crosses(col.rect) && !tip_col.crosses(ais.rect)
+            assert tip_col.y>=ais.rect.y+ais.rect.h+7.99
+
+            let tip_ais=qa_show_tip_at(mut s,ais.rect.x+16.0,ais.rect.y+ais.rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(s,tip_ais)
+            assert !tip_ais.crosses(ais.rect) && !tip_ais.crosses(col.rect)
+            assert tip_ais.y>=ais.rect.y+ais.rect.h+7.99
+
+            let .Some(conn)=qa_find_hit(s,"ai.connect",0) else {assert false;return}
+            let tip_conn=qa_show_tip_at(mut s,conn.rect.x+conn.rect.w/2.0,conn.rect.y+conn.rect.h-2.0,svg_path)
+            qa_assert_tip_in_window(s,tip_conn)
+            assert !tip_conn.crosses(conn.rect) && tip_conn.y+tip_conn.h<=conn.rect.y-7.99
+
+            // 4. Horizontal clamping at left and right window edges with long zh/en tooltips.
+            let full=qa_single_node_app(840.0,500.0,0.0,0.0)
+            let af=area(full)
+            full.cam.z=1.0
+            for target_x in [af.x+14.0,af.x+af.w-14.0] {
+                let r=full.cam.project(full.map.items[0].rect)
+                full.cam.x+=target_x-(r.x+r.w/2.0)
+                full.cam.y+=(af.y+48.0)-r.y
+                Mac.begin();paint(mut full);Mac.end()
+                qa_click_node(mut full,0,0)
+                let .Some(qt)=qa_quick_tray(full) else {assert false;return}
+                let ctrls=qa_quick_controls(full,qt)
+                for idx in [0u64,4u64] {
+                    let b=ctrls[idx].rect
+                    let tip=qa_show_tip_at(mut full,b.x+16.0,b.y+b.h-2.0,svg_path)
+                    qa_assert_tip_clear_of_chrome(full,tip)
+                    assert !tip.crosses(b) && !tip.crosses(qt)
+                }
+            }
+        }
+        Mac.language("")
+    }
+}
+
+test "quick actions fallback tooltips preserve behavior across outline, presentation, home cards and pointer-only hints" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let svg_path="/tmp/limbri-qa-tip-fallback-${uid()}.svg"
+        let recent_path="/tmp/超长思维导图名称用于验证主页卡片悬停提示回退定位-2026-final.limbri"
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+
+            // 1. Outline popup: truncated wide jump row avoids the row vertically and tracks pointer X cleanly inside window.
+            let out=qa_synthetic_app(840.0,500.0,168.0,256.0)
+            out.outline_open=true
+            Mac.begin();paint(mut out);Mac.end()
+            let .Some(close_btn)=qa_find_hit(out,"closeOutline",0) else {assert false;return}
+            let tip_close=qa_show_tip_at(mut out,close_btn.rect.x+16.0,close_btn.rect.y+close_btn.rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(out,tip_close)
+            assert !tip_close.crosses(close_btn.rect)
+
+            let .Some(long_row)=qa_find_hit(out,"jump",7) else {assert false;return}
+            let tip_row=qa_show_tip_at(mut out,long_row.rect.x+24.0,long_row.rect.y+long_row.rect.h-2.0,svg_path)
+            qa_assert_tip_in_window(out,tip_row)
+            assert !tip_row.crosses(long_row.rect)
+
+            // 2. Presentation slide bar: bottom tray buttons open tooltips cleanly above the bar.
+            let pres=qa_synthetic_app(840.0,500.0,0.0,0.0)
+            start_slides(mut pres)
+            Mac.begin();paint(mut pres);Mac.end()
+            let .Some(exit_btn)=qa_find_hit(pres,"exitShow",0) else {assert false;return}
+            let tip_pres=qa_show_tip_at(mut pres,exit_btn.rect.x+16.0,exit_btn.rect.y+exit_btn.rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(pres,tip_pres)
+            assert !tip_pres.crosses(exit_btn.rect) && tip_pres.y+tip_pres.h<=pres.h-56.0-7.99
+
+            // 3. Home screen: large grid card (h = 160 > 64) falls back to pointer-relative placement rather than jumping to card edge.
+            let hm=qa_single_node_app(840.0,500.0,0.0,0.0)
+            hm.home=true;hm.section=0;hm.prefs.grid=true
+            hm.prefs.recent=[recent_path.clone()]
+            Mac.begin();paint(mut hm);Mac.end()
+            let .Some(grid_btn)=qa_find_hit(hm,"grid",0) else {assert false;return}
+            let tip_grid=qa_show_tip_at(mut hm,grid_btn.rect.x+16.0,grid_btn.rect.y+grid_btn.rect.h-2.0,svg_path)
+            qa_assert_tip_clear_of_chrome(hm,tip_grid)
+            assert !tip_grid.crosses(grid_btn.rect)
+
+            let .Some(card)=qa_find_hit(hm,"recent",1) else {assert false;return}
+            assert card.rect.h>100.0
+            let card_px=card.rect.x+card.rect.w/2.0
+            let card_py=card.rect.y+card.rect.h/2.0
+            let tip_card=qa_show_tip_at(mut hm,card_px,card_py,svg_path)
+            qa_assert_tip_in_window(hm,tip_card)
+            assert tip_card.y+tip_card.h<card_py && tip_card.y>card.rect.y
+
+            // 4. Pointer-only fallback (no matching hit in s.hits): top edge flips below, middle & bottom stay above, chrome avoided.
+            let fb=qa_single_node_app(840.0,500.0,168.0,256.0)
+            fb.hits.clear()
+            fb.hover="synthetic:0"
+            fb.hint=tr("合成提示回退","Synthetic fallback tip")
+            fb.motion.tip_due=0
+
+            // Top edge -> below pointer, inside window.
+            fb.px=420.0;fb.py=24.0
+            Mac.begin();Mac.svg(fb.w,fb.h);hover_tip(fb,colors(fb.dark))
+            assert Mac.render(svg_path,fb.w,fb.h)
+            let .Some(ft)=qa_extract_tip_rect(take_text(Mac.read(svg_path)),fb.dark) else {assert false;return}
+            qa_assert_tip_in_window(fb,ft)
+            assert ft.y>fb.py
+
+            // Middle -> above pointer, inside window.
+            fb.px=420.0;fb.py=250.0
+            Mac.begin();Mac.svg(fb.w,fb.h);hover_tip(fb,colors(fb.dark))
+            assert Mac.render(svg_path,fb.w,fb.h)
+            let .Some(fm)=qa_extract_tip_rect(take_text(Mac.read(svg_path)),fb.dark) else {assert false;return}
+            qa_assert_tip_in_window(fb,fm)
+            assert fm.y+fm.h<fb.py
+
+            // Bottom edge -> above pointer, inside window.
+            fb.px=420.0;fb.py=490.0
+            Mac.begin();Mac.svg(fb.w,fb.h);hover_tip(fb,colors(fb.dark))
+            assert Mac.render(svg_path,fb.w,fb.h)
+            let .Some(fb_bot)=qa_extract_tip_rect(take_text(Mac.read(svg_path)),fb.dark) else {assert false;return}
+            qa_assert_tip_in_window(fb,fb_bot)
+            assert fb_bot.y+fb_bot.h<fb.py
+
+            // Pointer near top toolbar & flush-top quick bar -> avoids both toolbars cleanly.
+            let afb=area(fb)
+            fb.cam.z=1.0
+            let rfb=fb.cam.project(fb.map.items[0].rect)
+            fb.cam.x+=(afb.x+afb.w/2.0)-(rfb.x+rfb.w/2.0)
+            fb.cam.y+=(afb.y+48.0)-rfb.y
+            fb.now.selected=[fb.map.items[0].id.clone()]
+            fb.quick_topic=fb.map.items[0].id.clone()
+            Mac.begin();paint(mut fb);Mac.end()
+            assert qa_quick_tray(fb) is .Some(_)
+            fb.hover="synthetic:0"
+            fb.hint=tr("避让相邻工具栏","Avoid stacked toolbars")
+            fb.motion.tip_due=0
+            fb.px=400.0;fb.py=80.0
+            Mac.begin();Mac.svg(fb.w,fb.h);hover_tip(fb,colors(fb.dark))
+            assert Mac.render(svg_path,fb.w,fb.h)
+            let .Some(fc)=qa_extract_tip_rect(take_text(Mac.read(svg_path)),fb.dark) else {assert false;return}
+            qa_assert_tip_clear_of_chrome(fb,fc)
+            assert fc.y>=112.0+7.99
+
+            // Degenerate tiny window still clamps cleanly inside [4, h - 4].
+            fb.hits.clear()
+            fb.h=48.0;fb.px=420.0;fb.py=24.0
+            Mac.begin();Mac.svg(fb.w,fb.h);hover_tip(fb,colors(fb.dark))
+            assert Mac.render(svg_path,fb.w,fb.h)
+            let .Some(ftiny)=qa_extract_tip_rect(take_text(Mac.read(svg_path)),fb.dark) else {assert false;return}
+            qa_assert_tip_in_window(fb,ftiny)
+        }
+        Mac.language("")
+    }
+}

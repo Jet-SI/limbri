@@ -63,12 +63,134 @@ fn toolbar_tip(mut s:App,p:Ink) needs { Mac } {
         if t.key=="tray" && t.rect.has(s.px,s.py) {s.motion.tip_tray=.Some(t.rect);return}
     }
 }
+priv fn tip_target(s:App) -> Option<Hit> {
+    if hit_test(s,s.px,s.py) is .Some(h) && ("${h.key}:${h.arg}"==s.hover || (h.hint!="" && h.hint==s.hint)) {
+        return .Some(h)
+    }
+    if s.hover!="" {
+        for j in 0..s.hits.len() {
+            let h=s.hits[s.hits.len()-1-j]
+            if "${h.key}:${h.arg}"==s.hover {return .Some(h.clone())}
+        }
+    }
+    .None
+}
+priv fn tip_tray_of(s:App,h:Hit) -> Option<Rect> {
+    let cx=h.rect.x+h.rect.w/2.0
+    let cy=h.rect.y+h.rect.h/2.0
+    for j in 0..s.hits.len() {
+        let t=s.hits[s.hits.len()-1-j]
+        if t.key=="tray" && t.rect.h<=48.0 && t.rect.has(cx,cy) &&
+            t.rect.y<=h.rect.y+0.01 && t.rect.y+t.rect.h>=h.rect.y+h.rect.h-0.01 {
+            return .Some(t.rect)
+        }
+    }
+    .None
+}
+priv fn tip_chrome_hit(h:Hit) -> bool {
+    if h.key=="tray" {return h.rect.h<=48.0}
+    if h.key=="filename" || h.key=="panel" {return true}
+    h.icon && h.rect.h<=48.0
+}
+priv fn tip_find_tray(s:App) -> Option<Rect> {
+    if !s.find.active || s.home || s.settings || s.ai.enlarged || !s.show.topics.is_empty() {return .None}
+    let a=area(s)
+    let w=low(456.0,a.w-16.0)
+    if w<=0.0 {return .None}
+    let h=if s.find.matches.is_empty() {40.0}else{64.0}
+    .Some(Rect{x:a.x+(a.w-w)/2.0,y:a.y-64.0,w,h})
+}
+priv fn tip_overlaps(cand:Rect,b:Rect) -> bool {
+    cand.x-4.0<b.x+b.w && cand.y-4.0<b.y+b.h && cand.x+cand.w+4.0>b.x && cand.y+cand.h+4.0>b.y
+}
+priv fn tip_clear(s:App,cand:Rect) -> bool {
+    if tip_find_tray(s) is .Some(fb) && tip_overlaps(cand,fb) {return false}
+    for h in s.hits {
+        if tip_chrome_hit(h) && tip_overlaps(cand,h.rect) {return false}
+    }
+    true
+}
+priv fn tip_fits(s:App,y:f64) -> bool {y>=4.0 && y+24.0<=s.h-4.0}
+priv fn tip_push_y(s:App,x:f64,start:f64,w:f64,down:bool) -> Option<f64> {
+    let y=start
+    for _ in 0..s.hits.len()+2 {
+        if !tip_fits(s,y) {return .None}
+        let cand=Rect{x,y,w,h:24.0}
+        let blocked=false
+        let next=y
+        if tip_find_tray(s) is .Some(fb) && tip_overlaps(cand,fb) {
+            next=if down {fb.y+fb.h+8.0}else{fb.y-32.0}
+            blocked=true
+        }
+        for h in s.hits {
+            if !tip_chrome_hit(h) || !tip_overlaps(cand,h.rect) {continue}
+            let edge=if down {h.rect.y+h.rect.h+8.0}else{h.rect.y-32.0}
+            if !blocked {next=edge;blocked=true}
+            else if down {next=high(next,edge)}
+            else {next=low(next,edge)}
+        }
+        if !blocked {return .Some(y)}
+        if down && next<=y+0.01 {return .None}
+        if !down && next>=y-0.01 {return .None}
+        y=next
+    }
+    .None
+}
+priv fn tip_avoid_y(s:App,x:f64,above:f64,below:f64,w:f64) -> Option<Rect> {
+    let up=tip_push_y(s,x,above,w,false)
+    let dn=tip_push_y(s,x,below,w,true)
+    if up is .Some(yu) && dn is .Some(yd) {
+        let y=if above-yu<=yd-below+0.01 {yu}else{yd}
+        return .Some(Rect{x,y,w,h:24.0})
+    }
+    if up is .Some(yu) {return .Some(Rect{x,y:yu,w,h:24.0})}
+    if dn is .Some(yd) {return .Some(Rect{x,y:yd,w,h:24.0})}
+    .None
+}
+priv fn tip_rect(s:App) -> Rect needs { Mac } {
+    let w=high(0.0,low(s.w-8.0,Mac.measure(s.hint,12.0,false)+24.0))
+    let cx=s.px
+    let above=s.py-44.0
+    let below=s.py+28.0
+    let align_x:Option<(f64,f64)> = .None
+    if tip_target(s) is .Some(h) && h.rect.h<=64.0 {
+        let a=if tip_tray_of(s,h) is .Some(t) {t}else{h.rect}
+        cx=if h.rect.w<=96.0 {h.rect.x+h.rect.w/2.0}else{high(h.rect.x,low(s.px,h.rect.x+h.rect.w))}
+        above=a.y-32.0
+        below=a.y+a.h+8.0
+        align_x=.Some((h.rect.x,h.rect.x+h.rect.w))
+    }
+    let x0=high(4.0,low(s.w-w-4.0,cx-w/2.0))
+    for y in [above,below] {
+        let cand=Rect{x:x0,y,w,h:24.0}
+        if tip_fits(s,y) && tip_clear(s,cand) {return cand}
+    }
+    if align_x is .Some(span) {
+        for y in [above,below] {
+            if !tip_fits(s,y) {continue}
+            for raw_x in [span.0,span.1-w] {
+                let cand=Rect{x:high(4.0,low(s.w-w-4.0,raw_x)),y,w,h:24.0}
+                if tip_clear(s,cand) {return cand}
+            }
+        }
+    }
+    if tip_avoid_y(s,x0,above,below,w) is .Some(cand) {return cand}
+    if align_x is .Some(span) {
+        for raw_x in [span.0,span.1-w] {
+            let x=high(4.0,low(s.w-w-4.0,raw_x))
+            if tip_avoid_y(s,x,above,below,w) is .Some(cand) {return cand}
+        }
+    }
+    for y in [above,below] {
+        if tip_fits(s,y) {return Rect{x:x0,y,w,h:24.0}}
+    }
+    let y=high(4.0,low(high(4.0,s.h-28.0),if above>=4.0 {above}else{below}))
+    Rect{x:x0,y,w,h:24.0}
+}
 fn hover_tip(s:App,p:Ink) needs { Mac } {
-    let w=low(s.w-8.0,Mac.measure(s.hint,12.0,false)+24.0)
-    let x=low(s.w-w-4.0,high(4.0,s.px-w/2.0))
-    let y=if s.py>100.0 {s.py-44.0}else{s.py+28.0}
-    solid(Rect{x,y,w,h:24.0},8.0,p.fg)
-    Mac.caption(s.hint,x+8.0,y,w-16.0,24.0,12.0,p.bg,false,true)
+    let r=tip_rect(s)
+    solid(r,8.0,p.fg)
+    Mac.caption(s.hint,r.x+8.0,r.y,r.w-16.0,r.h,12.0,p.bg,false,true)
 }
 fn tip_ready(s:App) -> bool {!s.picker.open && s.hint!="" && s.motion.now>=s.motion.tip_due && s.drag==""}
 fn pane_alpha(m:Motion,left:bool) -> f64 {
