@@ -10,30 +10,45 @@ priv fn begin_selection_drag(mut s:App,id:str) needs { Mac } {
 test "drag_selection inserts outer branches in document order and undoes the entire gesture" {
     provide { Mac } {
         Mac.prepare("../assets")
-        for slot in 0..3u64 {
+        let cases:Vec<(str,u64)> = [
+            ("normal",0),("normal",1),("normal",2),
+            ("reverse",1),("reverse",2),("OrgDown",1),("OrgDown",2),
+            ("reverseUp",1),("reverseUp",2)
+        ]
+        for scenario in cases {
+            let slot=scenario.1
+            let reverse=scenario.0=="reverse" || scenario.0=="reverseUp"
+            let vertical=scenario.0=="OrgDown" || scenario.0=="reverseUp"
             let root=node("Root")
             let a=node("A")
             a.children=[node("Leaf")]
             let leaf=a.children[0].id.clone()
             let b=node("B")
+            if scenario.0=="reverseUp" {b.style.structure="Up"}
+            if reverse {b.style.reverse_children=.Some(true)}
             b.children=[node("First"),node("Target"),node("Last")]
             let target=b.children[1].id.clone()
             let c=node("C")
             let picked:Vec<str> = [c.id.clone(),leaf.clone(),a.id.clone()]
             root.children=[move a,move b,move c]
             let s=ft_app(move root)
+            if scenario.0=="OrgDown" {
+                s.now.doc.sheets[0].canvas.skeleton="OrgDown"
+                refresh(mut s,true)
+            }
             s.now.selected=picked.clone()
             let before=std.json.encode(s.now.doc)
             begin_selection_drag(mut s,leaf)
             let i=index_of(s.map,target)
             let r=s.cam.project(s.map.items[i].rect)
-            let x=r.x+r.w/2.0
-            let y=if slot==1 {r.y+2.0}else if slot==2 {r.y+r.h-2.0}else{r.y+r.h/2.0}
+            let edge=if reverse {3-slot}else{slot}
+            let x=if !vertical {r.x+r.w/2.0}else if edge==1 {r.x+2.0}else{r.x+r.w-2.0}
+            let y=if vertical || edge==0 {r.y+r.h/2.0}else if edge==1 {r.y+2.0}else{r.y+r.h-2.0}
             let _=event(mut s,Input{kind:3,x,y,w:s.w,h:s.h})
             assert s.px==x && s.py==y
             assert hit_test(s,x,y) is .Some(h) && h.arg==i
             let .Some(d)=drop_at(s,s.px,s.py) else {assert false;return}
-            assert d.index==i && d.slot==slot && !d.across
+            assert d.index==i && d.slot==slot && d.across==vertical
             let _=event(mut s,Input{kind:4,x,y,w:s.w,h:s.h})
             assert s.drag=="" && s.past.len()==1
             let tree=s.now.doc.sheets[0].root
@@ -159,5 +174,75 @@ test "drag_selection ignores a trailing group dropped on root after a floating s
         let s=ft_app(move root)
         s.now.selected=[b,a.clone()]
         expect_stationary_drop(mut s,a,target)
+    }
+}
+
+test "drag_selection rejects groups inside a focused summary and its nested branch" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        assert annotate(mut root,[root.children[0].id.clone(),root.children[1].id.clone()],"summary")
+        let summary=node("Summary")
+        let branch=node("Branch")
+        branch.children=[node("One"),node("Two"),node("Target")]
+        let a=branch.children[0].id.clone()
+        let b=branch.children[1].id.clone()
+        let target=branch.children[2].id.clone()
+        let views=[summary.id.clone(),branch.id.clone()]
+        summary.children=[move branch]
+        root.annotations[0].summary_topic=.Some(move summary)
+        let s=ft_app(move root)
+        for id in views {
+            s.now.selected=[id.clone()]
+            enter_branch(mut s)
+            assert s.map.items[0].id==id
+            s.now.selected=[a.clone(),b.clone()]
+            expect_stationary_drop(mut s,a,target)
+            assert s.map.items[0].id==id
+        }
+    }
+}
+
+test "drag_selection ignores the last ordinary child on root after an interleaved float" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("Float"),node("B")]
+        root.children[1].floating=.Some(FloatPos{x:280.0,y:-180.0,detached:true})
+        let b=root.children[2].id.clone()
+        let target=root.id.clone()
+        let s=ft_app(move root)
+        s.now.selected=[b.clone()]
+        expect_stationary_drop(mut s,b,target)
+    }
+}
+
+test "drag_selection appends past a floating sibling and reattaches a trailing float" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for source in 1..3u64 {
+            let root=node("Root")
+            root.children=[node("A"),node("B"),node("Float")]
+            root.children[2].floating=.Some(FloatPos{x:280.0,y:-180.0,detached:true})
+            let id=root.children[source].id.clone()
+            let s=ft_app(move root)
+            s.now.selected=[id.clone()]
+            let before=std.json.encode(s.now.doc)
+            begin_selection_drag(mut s,id)
+            let p=ft_center(s.cam.project(s.map.items[0].rect))
+            let _=event(mut s,Input{kind:3,x:p.0,y:p.1,w:s.w,h:s.h})
+            assert drop_at(s,s.px,s.py) is .Some(d) && d.index==0 && d.slot==0
+            let _=event(mut s,Input{kind:4,x:p.0,y:p.1,w:s.w,h:s.h})
+            let items=s.now.doc.sheets[0].root.children
+            assert items[2].id==id && items[2].floating is .None
+            if source==1 {assert items[1].floating is .Some(pos) && pos.detached}
+            assert s.drag=="" && valid(s.now.doc) && s.past.len()==1
+            let after=std.json.encode(s.now.doc)
+            history(mut s,false)
+            assert std.json.encode(s.now.doc)==before && s.past.is_empty()
+            history(mut s,true)
+            assert std.json.encode(s.now.doc)==after && s.future.is_empty()
+        }
     }
 }

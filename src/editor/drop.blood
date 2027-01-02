@@ -10,15 +10,15 @@ fn changes_order(s:App,index:u64,slot:u64) -> bool {
     let target=s.map.items[index]
     let parent=if slot==0 {index}else{target.parent}
     let edge=if slot==0 {target.children.len()}else{target.ordinal+slot-1}
+    // Root layout omits positioned children, but ordinals include them.
+    if index==0 && slot==0 && s.views.is_empty() {
+        edge=s.now.doc.sheets[s.now.page].root.children.len()
+    }
     if s.now.selected.len()==1 {
         let i=index_of(s.map,s.now.selected[0])
         if i>=s.map.items.len() {return false}
         let item=s.map.items[i]
         return item.parent!=parent || edge!=item.ordinal+if slot==2 {0}else{1}
-    }
-    // Root layout omits positioned children, but ordinals include them.
-    if index==0 && slot==0 && s.views.is_empty() {
-        edge=s.now.doc.sheets[s.now.page].root.children.len()
     }
     let first=s.map.items.len()
     let end=0u64
@@ -57,6 +57,8 @@ fn drop_at(s:App,x:f64,y:f64) -> Option<DropTarget> {
     // Group moves only collect ordinary branches. Summary trees have their
     // own layout roots, so check every pick before changes_order can exit early.
     if s.now.selected.len()>1 && !s.now.doc.sheets[s.now.page].root.annotations.is_empty() {
+        // Focusing a summary or its descendants makes it layout root 0.
+        if !s.views.is_empty() && !contains_node(s.now.doc.sheets[s.now.page].root,s.map.items[0].id) {return .None}
         for id in s.now.selected {
             let top=index_of(s.map,id)
             if top>=s.map.items.len() {return .None}
