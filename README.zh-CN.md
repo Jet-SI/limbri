@@ -25,9 +25,9 @@
 
 ## 快速开始
 
-**[下载 v0.0.5 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.5/Limbri-0.0.5-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
+**[下载 v0.0.6 预览版（DMG）](https://github.com/Jet-SI/limbri/releases/download/v0.0.6/Limbri-0.0.6-macOS-arm64.dmg)** · Apple Silicon · macOS 15 或更高版本
 
-打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.5)
+打开 DMG，将 Limbri 拖到「应用程序」，推出镜像后启动。预览版使用临时签名，未经 Apple 公证，macOS 可能阻止打开。[查看发布说明](https://github.com/Jet-SI/limbri/releases/tag/v0.0.6)
 
 界面默认跟随系统。按 <kbd>⌘,</kbd> 打开「设置 → 常规 → 语言」，可切换简体中文和 English。切换语言不会改动已有导图。
 

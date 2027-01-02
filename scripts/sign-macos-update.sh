@@ -24,6 +24,9 @@ cp "$DIR/$NAME" "$work/$NAME"
 "$ROOT/scripts/verify-macos-dmg.sh" "$work/$NAME"
 "$sdk/bin/generate_appcast" --account "$account" --download-url-prefix "$url" "$work"
 feed="$work/appcast.xml"
+python3 "$ROOT/scripts/embed-update-notes.py" "$feed"
+"$sdk/bin/sign_update" --account "$account" "$feed"
+"$sdk/bin/sign_update" --account "$account" --verify "$feed"
 python3 - "$feed" "$url$NAME" "$version" "$work/$NAME" <<'PY'
 from pathlib import Path
 import sys

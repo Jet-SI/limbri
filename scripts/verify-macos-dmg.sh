@@ -32,7 +32,7 @@ test "$(plutil -extract CFBundleIdentifier raw "$plist")" = app.limbri.blood
 test -f "$app/Contents/Frameworks/Sparkle.framework/Sparkle"
 test "$(plutil -extract SUPublicEDKey raw "$plist")" = "$(cat "$ROOT/scripts/sparkle-ed25519.pub")"
 test "$(plutil -extract SUFeedURL raw "$plist")" = "https://github.com/Jet-SI/limbri/releases/download/updates/appcast.xml"
-for flag in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
+for flag in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction SUShowReleaseNotes; do
     test "$(plutil -extract "$flag" raw "$plist")" = true
 done
 for flag in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUAutomaticallyUpdate; do

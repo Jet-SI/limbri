@@ -25,9 +25,9 @@
 
 ## Quick start
 
-**[Download v0.0.5 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.5/Limbri-0.0.5-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
+**[Download v0.0.6 preview (DMG)](https://github.com/Jet-SI/limbri/releases/download/v0.0.6/Limbri-0.0.6-macOS-arm64.dmg)** · Apple Silicon · macOS 15 or later
 
-Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.5)
+Open the DMG, drag Limbri to Applications, then eject the disk image and launch Limbri. This preview is ad hoc signed and has not been notarized by Apple. macOS may block it from opening. [Release notes](https://github.com/Jet-SI/limbri/releases/tag/v0.0.6)
 
 Limbri follows your Mac’s language by default. Press <kbd>⌘,</kbd> and choose **General → Language → English**. In the Chinese interface, choose **常规 → 语言 → English**. Switching languages leaves existing maps unchanged.
 

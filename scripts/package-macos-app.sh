@@ -69,7 +69,7 @@ cat > "$DIR/Info.plist" <<PLIST
 <key>SUScheduledCheckInterval</key><integer>86400</integer>
 <key>SUAllowsAutomaticUpdates</key><false/>
 <key>SUAutomaticallyUpdate</key><false/>
-<key>SUShowReleaseNotes</key><false/>
+<key>SUShowReleaseNotes</key><true/>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
