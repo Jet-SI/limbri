@@ -147,7 +147,7 @@ priv fn tip_avoid_y(s:App,x:f64,above:f64,below:f64,w:f64) -> Option<Rect> {
     if dn is .Some(yd) {return .Some(Rect{x,y:yd,w,h:24.0})}
     .None
 }
-priv fn tip_rect(s:App) -> Rect needs { Mac } {
+priv fn tip_rect(s:App) -> Option<Rect> needs { Mac } {
     let w=high(0.0,low(s.w-8.0,Mac.measure(s.hint,12.0,false)+24.0))
     let cx=s.px
     let above=s.py-44.0
@@ -163,32 +163,32 @@ priv fn tip_rect(s:App) -> Rect needs { Mac } {
     let x0=high(4.0,low(s.w-w-4.0,cx-w/2.0))
     for y in [above,below] {
         let cand=Rect{x:x0,y,w,h:24.0}
-        if tip_fits(s,y) && tip_clear(s,cand) {return cand}
+        if tip_fits(s,y) && tip_clear(s,cand) {return .Some(cand)}
     }
     if align_x is .Some(span) {
         for y in [above,below] {
             if !tip_fits(s,y) {continue}
             for raw_x in [span.0,span.1-w] {
                 let cand=Rect{x:high(4.0,low(s.w-w-4.0,raw_x)),y,w,h:24.0}
-                if tip_clear(s,cand) {return cand}
+                if tip_clear(s,cand) {return .Some(cand)}
             }
         }
     }
-    if tip_avoid_y(s,x0,above,below,w) is .Some(cand) {return cand}
+    if tip_avoid_y(s,x0,above,below,w) is .Some(cand) {return .Some(cand)}
     if align_x is .Some(span) {
         for raw_x in [span.0,span.1-w] {
             let x=high(4.0,low(s.w-w-4.0,raw_x))
-            if tip_avoid_y(s,x,above,below,w) is .Some(cand) {return cand}
+            if tip_avoid_y(s,x,above,below,w) is .Some(cand) {return .Some(cand)}
         }
     }
-    for y in [above,below] {
-        if tip_fits(s,y) {return Rect{x:x0,y,w,h:24.0}}
-    }
-    let y=high(4.0,low(high(4.0,s.h-28.0),if above>=4.0 {above}else{below}))
-    Rect{x:x0,y,w,h:24.0}
+    // A tiny window may only fit a clamped hint. Never cover a control.
+    let y=high(4.0,low(s.h-28.0,if above>=4.0 {above}else{below}))
+    let clamped=Rect{x:x0,y,w,h:24.0}
+    if tip_fits(s,y) && tip_clear(s,clamped) {return .Some(clamped)}
+    .None
 }
 fn hover_tip(s:App,p:Ink) needs { Mac } {
-    let r=tip_rect(s)
+    let .Some(r)=tip_rect(s) else {return}
     solid(r,8.0,p.fg)
     Mac.caption(s.hint,r.x+8.0,r.y,r.w-16.0,r.h,12.0,p.bg,false,true)
 }

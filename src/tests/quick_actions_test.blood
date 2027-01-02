@@ -1373,3 +1373,28 @@ test "quick actions fallback tooltips preserve behavior across outline, presenta
         Mac.language("")
     }
 }
+
+test "dense trays suppress blocked tooltip until a gap opens" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let s=qa_single_node_app(840.0,500.0,168.0,256.0)
+        s.px=420.0;s.py=240.0;s.hint="Blocked"
+        s.hits.clear()
+        let path="/tmp/limbri-dense-${uid()}.svg"
+        for blocked in [true,false] {
+            if blocked {
+                for i in 0..13 {
+                    s.hits.push(Hit{key:"tray",rect:Rect{x:0.0,y:i.to_f64()*40.0,w:s.w,h:40.0}})
+                }
+            }else{s.hits.clear()}
+            Mac.begin();Mac.svg(s.w,s.h)
+            solid(Rect{x:0.0,y:0.0,w:s.w,h:s.h},0.0,colors(s.dark).bg)
+            hover_tip(s,colors(s.dark))
+            assert Mac.render(path,s.w,s.h)
+            let svg=take_text(Mac.read(path))
+            assert svg.contains("<svg")
+            let tip=qa_extract_tip_rect(svg,s.dark)
+            if blocked {assert tip is .None}else{assert tip is .Some(_)}
+        }
+    }
+}
