@@ -49,7 +49,7 @@ typedef struct {
 } DrawList;
 
 static DrawList frameList, nextList, previousList;
-static void drawListReplay(const DrawList *list, CGContextRef ctx, BOOL toScreen, BOOL isPDF);
+static void drawListReplay(const DrawList *list, CGContextRef ctx, BOOL toScreen, BOOL isPDF, BOOL interactive);
 static void drawListReset(DrawList *list);
 static void drawListMove(DrawList *dst, DrawList *src);
 static void drawListCopy(DrawList *dst, const DrawList *src);
@@ -222,7 +222,7 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
 - (BOOL)acceptsFirstResponder {return YES;}
 - (void)drawRect:(NSRect)r {
     NSGraphicsContext *gc=NSGraphicsContext.currentContext;
-    if(gc)drawListReplay(settings && self.window==window ? &previousList : &frameList, gc.CGContext, gc.drawingToScreen, NO);
+    if(gc)drawListReplay(settings && self.window==window ? &previousList : &frameList, gc.CGContext, gc.drawingToScreen, NO, YES);
 }
 - (void)viewDidChangeEffectiveAppearance { post((Input){.kind=1}); }
 - (void)windowDidResize:(NSNotification *)n { post((Input){.kind=1}); }
@@ -317,6 +317,9 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
     }
     // AppKit can reuse the field editor for the next topic.
     if (!field || c!=field || v!=field.currentEditor) return NO;
+    // Shift-Tab has no topic action. AppKit's default focus traversal would
+    // end the edit and commit the pending topic before the user confirms it.
+    if (s==@selector(insertBacktab:)) return YES;
     if (s==@selector(cancelOperation:)) {finishEdit(NO); return YES;}
     if (s==@selector(insertNewline:) || s==@selector(insertTab:)) {
         finishEditWithKey(YES,s==@selector(insertTab:)?48:36);
@@ -1181,7 +1184,40 @@ static size_t branchDash(uint64_t pattern, CGFloat width, CGFloat dash[4]) {
     return 4;
 }
 
-static void drawListReplay(const DrawList *list, CGContextRef ctx, BOOL toScreen, BOOL isPDF) {
+static bool monotoneAxis(double a,double b,double c,double d) {
+    return (a<=b && b<=c && c<=d) || (a>=b && b>=c && c>=d);
+}
+
+// Long solid branches fan out from one visible parent to many offscreen
+// children. Subdivide only the visible part. The control points stay inside
+// the endpoint box, so each monotone half can be culled independently.
+static void addBranchCurve(CGContextRef ctx, CGRect clip, CGPoint a, CGPoint b, CGPoint c, CGPoint d, int depth) {
+    if((a.x<CGRectGetMinX(clip) && d.x<CGRectGetMinX(clip)) ||
+       (a.x>CGRectGetMaxX(clip) && d.x>CGRectGetMaxX(clip)) ||
+       (a.y<CGRectGetMinY(clip) && d.y<CGRectGetMinY(clip)) ||
+       (a.y>CGRectGetMaxY(clip) && d.y>CGRectGetMaxY(clip))){
+        CGContextMoveToPoint(ctx,d.x,d.y);
+        return;
+    }
+    // Replace a segment with its chord only within 0.1 pt of both controls.
+    double x=d.x-a.x, y=d.y-a.y;
+    double dist=fmax(fabs(x*(b.y-a.y)-y*(b.x-a.x)),fabs(x*(c.y-a.y)-y*(c.x-a.x)));
+    if(dist*dist<=0.01*(x*x+y*y)){
+        CGContextAddLineToPoint(ctx,d.x,d.y);
+        return;
+    }
+    if(!depth){
+        CGContextAddCurveToPoint(ctx,b.x,b.y,c.x,c.y,d.x,d.y);
+        return;
+    }
+    CGPoint mid={(a.x+3*b.x+3*c.x+d.x)/8,(a.y+3*b.y+3*c.y+d.y)/8};
+    addBranchCurve(ctx,clip,a,CGPointMake((a.x+b.x)/2,(a.y+b.y)/2),
+                   CGPointMake((a.x+2*b.x+c.x)/4,(a.y+2*b.y+c.y)/4),mid,depth-1);
+    addBranchCurve(ctx,clip,mid,CGPointMake((b.x+2*c.x+d.x)/4,(b.y+2*c.y+d.y)/4),
+                   CGPointMake((c.x+d.x)/2,(c.y+d.y)/2),d,depth-1);
+}
+
+static void drawListReplay(const DrawList *list, CGContextRef ctx, BOOL toScreen, BOOL isPDF, BOOL interactive) {
     if(!list || !list->count || !ctx)return;
     // A layer-backed view can have an identity CTM on a Retina display.
     // Device conversion includes the backing transform and works offscreen too.
@@ -1336,10 +1372,18 @@ static void drawListReplay(const DrawList *list, CGContextRef ctx, BOOL toScreen
                 }
                 CGContextBeginPath(ctx);
                 CGContextMoveToPoint(ctx,cmd->a,cmd->b);
-                if(cmd->c==cmd->a && cmd->d==cmd->b && cmd->e==cmd->g && cmd->f==cmd->h)
+                if(cmd->c==cmd->a && cmd->d==cmd->b && cmd->e==cmd->g && cmd->f==cmd->h){
                     CGContextAddLineToPoint(ctx,cmd->g,cmd->h);
-                else
+                }else if(interactive && !dash &&
+                         (fabs(cmd->b-cmd->h)>1024 || fabs(cmd->a-cmd->g)>1024) &&
+                         monotoneAxis(cmd->a,cmd->c,cmd->e,cmd->g) &&
+                         monotoneAxis(cmd->b,cmd->d,cmd->f,cmd->h)){
+                    CGRect clip=CGRectInset(CGContextGetClipBoundingBox(ctx),-width-2,-width-2);
+                    addBranchCurve(ctx,clip,CGPointMake(cmd->a,cmd->b),CGPointMake(cmd->c,cmd->d),
+                                   CGPointMake(cmd->e,cmd->f),CGPointMake(cmd->g,cmd->h),12);
+                }else{
                     CGContextAddCurveToPoint(ctx,cmd->c,cmd->d,cmd->e,cmd->f,cmd->g,cmd->h);
+                }
                 CGContextStrokePath(ctx);
                 if(dash)CGContextSetLineDash(ctx,0,NULL,0);
                 break;
@@ -2590,7 +2634,7 @@ bool lb_render(SLICE(file),double w,double h) {
                 [NSGraphicsContext saveGraphicsState];
                 NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:pdf flipped:YES];
                 CGContextTranslateCTM(pdf,0,h); CGContextScaleCTM(pdf,1,-1);
-                drawListReplay(&nextList, pdf, NO, YES);
+                drawListReplay(&nextList, pdf, NO, YES, NO);
                 [NSGraphicsContext restoreGraphicsState];
                 CGPDFContextEndPage(pdf); CGPDFContextClose(pdf); CGContextRelease(pdf);
                 ok=[bytes writeToFile:TXT(file) atomically:YES];
@@ -2603,7 +2647,7 @@ bool lb_render(SLICE(file),double w,double h) {
             [NSGraphicsContext saveGraphicsState];
             NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx.CGContext flipped:YES];
             CGContextTranslateCTM(ctx.CGContext,0,ceil(h)); CGContextScaleCTM(ctx.CGContext,1,-1);
-            drawListReplay(&nextList, ctx.CGContext, NO, NO);
+            drawListReplay(&nextList, ctx.CGContext, NO, NO, NO);
             // Only diagnostic snapshots include the separate native text view.
             if(composer.superview && [NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] &&
                [TXT(file).lastPathComponent containsString:@"-ai-"]){
@@ -3632,7 +3676,7 @@ double lb_frame(double width,double height) {
     NSGraphicsContext.currentContext=bitmapCtx;
     CGContextSaveGState(cg);
     CGContextTranslateCTM(cg,0,height);CGContextScaleCTM(cg,1,-1);
-    drawListReplay(&nextList, cg, NO, NO);
+    drawListReplay(&nextList, cg, NO, NO, YES);
     CGContextRestoreGState(cg);
     [NSGraphicsContext restoreGraphicsState];
     drawListReset(&nextList);objc_autoreleasePoolPop(pool);pool=NULL;
@@ -3910,9 +3954,9 @@ static BOOL topicMarkedKeys(NSTextView *editor) {
     NSRange automatic=NSMakeRange(NSNotFound,0);
     struct {unsigned short code; NSString *chars; NSEventModifierFlags flags;} keys[]={
         {36,@"\r",0},{76,@"\x03",NSEventModifierFlagNumericPad},
-        {48,@"\t",0},{48,@"\x19",NSEventModifierFlagShift}
+        {48,@"\t",0},{48,@"\x19",NSEventModifierFlagShift},{53,@"\x1b",0}
     };
-    for(unsigned i=0;i<4;i++){
+    for(unsigned i=0;i<sizeof keys/sizeof keys[0];i++){
         [editor selectAll:nil];
         [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:automatic];
         if(!editor.hasMarkedText)return NO;
@@ -3979,10 +4023,15 @@ bool lb_input_test(SLICE(t),bool accept) {
         [queue[i] getValue:&ev size:sizeof ev];
         if(ev.kind==6 || ev.kind==7 || ev.kind==8 || ev.kind==14)return false;
     }
-    if(tab){previousField=source;previousEditor=editor;}
+    if(tab){
+        inputTestKey(48,@"\x19",NSEventModifierFlagShift);
+        if(field!=source || field.currentEditor!=editor || window.firstResponder!=editor ||
+           queue.count!=start)return false;
+        previousField=source;previousEditor=editor;
+    }
     if(accept)inputTestKey(tab?48:36,tab?@"\t":@"\r",0);
-    else [surface control:source textView:editor doCommandBySelector:@selector(cancelOperation:)];
-    if(field)return false;
+    else inputTestKey(53,@"\x1b",0);
+    if(field || window.firstResponder!=surface)return false;
     // A late command from the detached field must leave the queued result intact.
     NSValue *result=queue.lastObject;
     [surface control:source textView:editor doCommandBySelector:@selector(insertTab:)];

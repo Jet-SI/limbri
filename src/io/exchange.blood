@@ -80,6 +80,40 @@ fn import_file(mut s:App) needs { Mac } {
     open_doc(mut s,d.clone(),"","")
     s.now.rev=1;s.serial=1;remember(s)
 }
+// Include the relationship control hull and measured label overhang. The
+// exporter uses the same non-scaling minimums as draw_marks at small zoom.
+fn export_bounds(l:Layout,sh:Sheet,z:f64) -> Rect needs { Mac } {
+    if sh.root.annotations.is_empty() {return l.bounds.grow(32.0)}
+    let result=l.bounds.grow(180.0)
+    let pad=high(1.0,0.75/z)
+    let canvas_font=if sh.canvas.font!="Auto" {sh.canvas.font.clone()}else{""}
+    for m in sh.root.annotations {
+        let .Some(r)=mark_bounds(l,m) else {continue}
+        let st=if m.style is .Some(t) {t.clone()}else{Stroke{}}
+        let reach=r
+        if m.kind=="relation" && mark_shape(m.kind,st)!="Straight" {
+            let a=l.items[index_of(l,m.members[0])].rect
+            let b=l.items[index_of(l,m.members[1])].rect
+            let bend=if st.bend==0 {automatic_bend(a,b)}else{st.bend.to_f64()}
+            let y=(a.y+b.y)/2.0+(a.h+b.h)/4.0+bend
+            reach=union_rect(r,Rect{x:r.x,y,w:r.w,h:0.0})
+        }
+        result=union_rect(result,reach.grow(32.0*pad))
+        if m.label=="" || m.summary_topic is .Some(_) {continue}
+        let font=mark_label_font(m,st)
+        let face=if font!="Auto" {font}else{canvas_font}
+        let deco=mark_label_decoration(m,st)
+        Mac.topic_face(face,sh.canvas.cjk_font,deco)
+        let sz=mark_label_size(m,st)
+        let size=if sz>0 {sz.to_f64()}else{13.0f64}
+        let width=Mac.measure(m.label,size*z,mark_label_bold(m,st,false))/z
+        Mac.typeface("",0)
+        let dx=width/2.0+48.0*pad
+        let dy=size+64.0*pad
+        result=union_rect(result,Rect{x:reach.x-dx,y:reach.y-dy,w:reach.w+2.0*dx,h:reach.h+2.0*dy})
+    }
+    result
+}
 fn share(mut s:App,branch:bool) needs { Mac } {
     let kind=choose(s,tr("复制 Markdown|复制文本|导出 Markdown|导出 PNG|导出 PDF|复制图片|导出 SVG","Copy Markdown|Copy Text|Export Markdown|Export PNG|Export PDF|Copy Image|Export SVG"))
     if kind==0 {return}
@@ -103,10 +137,9 @@ fn share(mut s:App,branch:bool) needs { Mac } {
     }
     let temp=App{now:Snapshot{doc:Doc{id:uid(),sheets:[sh.clone()],schema_version:1},page:0,selected:[],rev:0},folder:"",prefs:Prefs{},left:0.0}
     temp.map=layout(sh)
-    let margin=if sh.root.annotations.is_empty() {32.0f64}else{180.0f64}
-    let bounds=temp.map.bounds.grow(margin)
     let z=if kind==5 || kind==7 {1.0f64}else{2.0f64}
-    while (bounds.w*bounds.h*z*z>30000000.0 || high(bounds.w,bounds.h)*z>14000.0) && z>0.05 {z*=0.8}
+    let bounds=export_bounds(temp.map,sh,z)
+    while (bounds.w*bounds.h*z*z>30000000.0 || high(bounds.w,bounds.h)*z>14000.0) && z>0.05 {z*=0.8;bounds=export_bounds(temp.map,sh,z)}
     temp.w=bounds.w*z;temp.h=bounds.h*z;temp.cam=Camera{x: -bounds.x*z,y: -bounds.y*z,z}
     Mac.begin()
     if kind==7 {Mac.svg(temp.w,temp.h)}

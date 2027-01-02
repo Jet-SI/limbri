@@ -204,9 +204,10 @@ fn layout(sh:Sheet) -> Layout needs { Mac } {
     layout_floating(mut l,sh,win)
     let first_summary=l.items.len()
     attach_summaries(mut l,n)
-    if family_index(sk)<2 && first_summary<l.items.len() {arrange_summary_branches(mut l,first_summary,sh.canvas)}
+    if first_summary<l.items.len() {arrange_summary_branches(mut l,first_summary,sh.canvas)}
     let previous=0u64
     for i in 0..l.items.len() {
+        if i>=first_summary && l.items[i].parent==i && !sh.canvas.topic_overlap {bl_clear_summary(mut l,i)}
         let item=l.items[i]
         let r=item.rect
         l.bounds=union_rect(l.bounds,r)

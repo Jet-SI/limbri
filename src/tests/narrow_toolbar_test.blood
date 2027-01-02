@@ -575,3 +575,40 @@ test "narrow 840x500 view bar, popups and drawn SVG geometry match hit areas in 
         Mac.language("")
     }
 }
+
+test "minimum inspector fits fill and paper values and five-digit topic counts" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        for lang in ["zh-Hans","en"] {
+            Mac.language(lang)
+            for dark in [false,true] {
+                let s=narrow_test_app(208.0,216.0,2)
+                s.dark=dark
+                s.now.doc.sheets[0].root.style.fill="Clear"
+                s.now.doc.sheets[0].canvas.background="White"
+                refresh(mut s,true)
+                s.stats=SheetStats{sheet:s.now.doc.sheets[0].id.clone(),topics:20000}
+                s.cam.z=2.0
+                s.panel=0
+                Mac.begin();paint(mut s);Mac.end()
+                let fill=require_hit(s,"pick.fill",0).rect
+                assert Mac.measure(tr("无","None"),12.0,false)<=fill.w-27.0
+                assert fill.x+fill.w+8.0<=require_hit(s,"customFill",0).rect.x
+                let width=require_hit(s,"width",0).rect
+                assert Mac.measure(tr("自动","Auto"),13.0,false)<=width.w-28.0
+                let stats=require_hit(s,"stats",0).rect
+                let zoom=require_hit(s,"zoomMenu",0).rect
+                assert Mac.measure("20000",12.0,false)<=stats.w-4.0
+                assert Mac.measure("200%",12.0,false)<=zoom.w-12.0
+                assert stats.x+stats.w+4.0<=zoom.x
+                assert zoom.x+zoom.w+4.0<=require_hit(s,"outline",0).rect.x
+                s.panel=1
+                Mac.begin();paint(mut s);Mac.end()
+                let paper=require_hit(s,"pick.paper",0).rect
+                assert Mac.measure(tr("白色","White"),12.0,false)<=paper.w-27.0
+                assert paper.x+paper.w+8.0<=require_hit(s,"customPaper",0).rect.x
+            }
+        }
+        Mac.language("")
+    }
+}

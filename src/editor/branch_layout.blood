@@ -411,14 +411,54 @@ fn arrange_floating_subtree(mut l:Layout,root_idx:u64,c:Canvas,cx:f64,cy:f64) {
 fn arrange_summary_branches(mut l:Layout,first:u64,c:Canvas) {
     let boxes:Vec<BlBox> = []
     for i in first..l.items.len() {
-        if l.items[i].parent!=i || !bl_subtree_has_local(l,i) {continue}
-        if boxes.is_empty() {for _ in 0..l.items.len() {boxes.push(BlBox{})}}
-        if c.equal_width {let _=bl_equal_width_subtree(mut l,i)}
+        if l.items[i].parent!=i {continue}
         let r=l.items[i].rect
         let side=l.items[i].side
-        bl_resolve_axes(mut l,mut boxes,i,false,side)
-        bl_measure_box(mut l,mut boxes,i,side)
-        let x=if side>0.0 {r.x-boxes[i].min_x}else{r.x+r.w-boxes[i].max_x}
-        bl_place_box(mut l,boxes,i,x,r.y+r.h/2.0)
+        let changed=c.equal_width && bl_equal_width_subtree(mut l,i)
+        if family_index(c.skeleton)<2 && bl_subtree_has_local(l,i) {
+            if boxes.is_empty() {for _ in 0..l.items.len() {boxes.push(BlBox{})}}
+            bl_resolve_axes(mut l,mut boxes,i,false,side)
+            bl_measure_box(mut l,mut boxes,i,side)
+            let x=if side>0.0 {r.x-boxes[i].min_x}else{r.x+r.w-boxes[i].max_x}
+            bl_place_box(mut l,boxes,i,x,r.y+r.h/2.0)
+        }else if changed {
+            bl_recompute_breadth(mut l,i)
+            let cx=r.x+r.w/2.0;let cy=r.y+r.h/2.0
+            if l.vertical {arrange(mut l,i,cy-side*r.h/2.0,cx)}
+            else {arrange(mut l,i,cx-side*r.w/2.0,cy)}
+        }
     }
+}
+
+// Previous runs contain only ordinary topics and summaries already placed.
+// Avoid allocating or comparing every topic pair for a clear summary.
+fn bl_clear_summary(mut l:Layout,i:u64) {
+    let bounds=subtree_bounds(l,i)
+    let blocked=false
+    for run in l.runs {
+        if !bounds.crosses(run.nodes) {continue}
+        for k in run.first..run.end {
+            if rects_overlap(bounds,l.items[k].rect) {blocked=true;break}
+        }
+        if blocked {break}
+    }
+    if !blocked {return}
+    // Each summary occupies a contiguous preorder range. Move it as a unit
+    // along the brace or outwards, never back through its own members.
+    let end=i+1
+    while end<l.items.len() && l.items[end].parent!=end {end+=1}
+    let moving:Vec<Rect> = []
+    let obstacles:Vec<Rect> = []
+    for k in i..end {moving.push(l.items[k].rect)}
+    for k in 0..i {obstacles.push(l.items[k].rect)}
+    if !group_overlaps(moving,0.0,0.0,obstacles) {return}
+    let dx=0.0f64;let dy=0.0f64
+    let best=1e30f64
+    for cross in [0.0f64,1.0f64,-1.0f64] {
+        let d=if cross==0.0 {l.items[i].side}else{0.0f64}
+        let delta=slide_clear(moving,obstacles,if l.vertical {cross}else{d},if l.vertical {d}else{cross},12.0)
+        let dist=norm(delta.0)+norm(delta.1)
+        if delta.2 && dist<best {dx=delta.0;dy=delta.1;best=dist}
+    }
+    for k in i..end {l.items[k].rect=shift_rect(l.items[k].rect,dx,dy)}
 }

@@ -29,10 +29,16 @@ fn home_items(s:App) -> Vec<HomeItem> needs { Mac } {
             out.insert(at,move row) ?? continue
         }else{out.push(move row)}
     }
+    if s.section==0 && paths.is_empty() && s.search=="" {
+        out.push(HomeItem{key:"practice",arg:0,title:tr("上手练习","Practice Map")})
+    }
     move out
 }
 
-fn home_item_hint(items:Vec<HomeItem>,item:HomeItem,clipped:bool) -> str {
+fn home_item_hint(items:Vec<HomeItem>,item:HomeItem,clipped:bool) -> str needs { Mac } {
+    if item.key=="practice" {
+        return tr("打开一份新练习，试试改名、添加主题和保存","Try renaming, adding topics and saving a new practice map")
+    }
     if item.key=="recent" {
         for other in items {
             if other.arg!=item.arg && other.title==item.title {return item.path.clone()}

@@ -240,6 +240,24 @@ fn draw_marks(mut s:App,p:Ink,exporting:bool,mapping:MapInk) needs { Mac } {
             let side=s.map.items[index_of(s.map,m.members[0])].side
             let tip=draw_summary_brace(mut s,i,r,side,shape,thick,color,pat,exporting,z)
             cx=tip.0;cy=tip.1
+            // Keep displaced summary topics visibly attached to the brace.
+            if m.summary_topic is .Some(sub) {
+                let k=index_of(s.map,sub.id)
+                if k<s.map.items.len() {
+                    let box=cam.project(s.map.items[k].rect)
+                    let x=box.x+box.w/2.0
+                    let y=box.y+box.h/2.0
+                    let axis=if s.map.vertical {y-side*box.h/2.0}else{x-side*box.w/2.0}
+                    let gap=side*(axis-(if s.map.vertical {cy}else{cx}))
+                    let offset=if s.map.vertical {norm(x-cx)}else{norm(y-cy)}
+                    // Resting gap = 56 pt placement - 12 pt padding - 16 pt brace.
+                    if gap>0.0 && (gap>28.0*z+0.5 || offset>0.5) {
+                        let end=shape_socket(s.map.items[k].shape,box,cx,cy)
+                        Mac.pattern_line(cx,cy,cx,cy,end.0,end.1,end.0,end.1,thick,color,pat)
+                        if !exporting {straight_hits(mut s,i,cx,cy,end.0,end.1)}
+                    }
+                }
+            }
         }
         let t=if m.summary_topic is .Some(_) {""}else if m.label=="" && !exporting {if m.kind=="boundary" {tr("+ 标题","+ Title")}else{"↗"}}else{m.label.clone()}
         let font_name=mark_label_font(m,st)

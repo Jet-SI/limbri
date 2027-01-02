@@ -196,6 +196,24 @@ fn load_file(mut s:App,file:str) needs { Mac } {
     }
     open_doc(mut s,d.clone(),file,text)
 }
+// Generate fresh IDs each time. Practice maps use the normal save and recovery flow.
+fn open_practice(mut s:App) needs { Mac } {
+    if !leave(mut s) {return}
+    let root=node(tr("双击这里改名","Double-click to rename"))
+    let add=node(tr("选中这个主题","Select this topic"))
+    add.children=[node(tr("Tab 添加子主题","Tab adds a child")),node(tr("回车添加同级","Return adds a sibling"))]
+    let edit=node(tr("试试编辑","Try editing"))
+    edit.children=[node(tr("拖动主题调整位置","Drag a topic to move it")),node(tr("⌘Z 撤销上一步","⌘Z to undo"))]
+    let save=node(tr("保留练习","Keep your work"))
+    save.children=[node(tr("⌘S 保存到本机","⌘S to save locally"))]
+    root.children=[move add,move edit,move save]
+    let doc=document(move root)
+    doc.sheets[0].canvas.skeleton="MindMapClassic"
+    doc.sheets[0].canvas.palette=s.prefs.palette.clone()
+    open_doc(mut s,move doc,"","")
+    s.cam=center(s.map.bounds,area(s),true)
+}
+
 fn start_document(mut s:App,sk:str,example:bool) needs { Mac } {
     if !leave(mut s) {return}
     let n=node(if example {"Limbri"}else{tr("中心主题","Central Topic")})

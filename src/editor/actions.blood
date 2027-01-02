@@ -133,6 +133,7 @@ fn action(mut s:App,key:str,i:u64) needs { Mac } {
     if key=="open" {load_file(mut s,take_text(Mac.choose(false,"limbri","")));return}
     if key=="import" {import_file(mut s);return}
     if key=="new" {let sk=s.prefs.skeleton.clone();start_document(mut s,sk,false);return}
+    if key=="practice" {open_practice(mut s);return}
     if key=="example" {start_document(mut s,"MindMapClassic",true);return}
     if key=="clearSearch" {s.home_find=false;s.search="";s.home_scroll=0.0;s.hint="";return}
     if key=="search" {search(mut s);return}

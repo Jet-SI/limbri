@@ -94,6 +94,7 @@ fn home(mut s:App) needs { Mac } {
             let cx=pr.x+pr.w/2.0
             let cy=pr.y+pr.h/2.0
             if key=="new" {Mac.image("icons/kubai/plus.svg",cx-14.0,cy-14.0,28.0,28.0,p.dim,false)}
+            else if key=="practice" {template_mini(pr,"MindMapClassic",s.prefs.palette,s.dark)}
             else if key=="recent" {
                 let v=s.prefs.previews.get(item.path) ?? Preview{palette:"Limbri"}
                 recent_mini(v,cx,cy,p,s.dark)

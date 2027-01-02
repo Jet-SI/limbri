@@ -1,0 +1,62 @@
+namespace limbri
+
+test "exchange expand all includes summary descendants without touching saved folds" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        let ids:Vec<str> = [root.children[0].id.clone(),root.children[1].id.clone()]
+        assert annotate(mut root,ids,"summary")
+        let sub=node("Summary")
+        let child=node("Next")
+        child.children=[node("Hidden")]
+        child.collapsed=true
+        sub.children=[move child]
+        sub.collapsed=true
+        root.annotations[0].summary_topic=.Some(move sub)
+        let doc=document(move root)
+        let .Some(reopened)=decode(encode_map(doc)) else {assert false;return}
+        let sh=reopened.sheets[0].clone()
+        assert has_folds(sh.root)
+        assert layout(sh).items.len()==4
+        expand_all(mut sh.root)
+        assert !has_folds(sh.root) && layout(sh).items.len()==6
+        assert has_folds(reopened.sheets[0].root) && encode_map(reopened)==encode_map(doc)
+        let s=test_app(sh.root.clone())
+        refresh(mut s,true)
+        for ext in ["png","pdf","svg"] {
+            let path="../target/exchange-summary.$ext"
+            Mac.begin()
+            if ext=="svg" {Mac.svg(s.w,s.h)}
+            canvas(mut s,true)
+            assert Mac.render(path,s.w,s.h)
+            if ext=="svg" {assert take_text(Mac.read(path)).contains("Hidden")}
+        }
+    }
+}
+
+test "exchange output includes bent relations and wide annotation labels" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        let ids:Vec<str> = [root.children[0].id.clone(),root.children[1].id.clone()]
+        assert annotate(mut root,ids,"relation")
+        let sh=sheet("Test",move root)
+        sh.canvas.skeleton="LogicRight"
+        let l=layout(sh)
+        let a=l.items[1].rect;let b=l.items[2].rect
+        let middle=(a.y+b.y)/2.0+(a.h+b.h)/4.0
+        for bend in [-960i16,960i16] {
+            sh.root.annotations[0].style=.Some(Stroke{shape:.Some("Elbow"),bend})
+            let bounds=export_bounds(l,sh,1.0)
+            assert bounds.has(a.x+a.w/2.0,middle+bend.to_f64())
+        }
+        let title="年度研发与产品规划 · 确认跨团队协作方式、时间安排、里程碑及跟进负责人"
+        sh.root.annotations[0]=Mark{kind:"boundary",members:ids.clone(),label:title.clone(),style:.Some(Stroke{label_size:.Some(24)})}
+        let x=a.x+a.w/2.0
+        let w=Mac.measure(title,24.0,false)
+        let bounds=export_bounds(l,sh,1.0)
+        assert bounds.x<=x-w/2.0 && bounds.x+bounds.w>=x+w/2.0
+    }
+}

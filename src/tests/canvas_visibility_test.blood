@@ -1,0 +1,64 @@
+namespace limbri
+
+test "timeline wire resumes after culled groups with descendants" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Timeline")
+        for i in 0..12u64 {
+            let branch=node("Stage $i")
+            for j in 0..4u64 {branch.children.push(node("Task $j"))}
+            root.children.push(move branch)
+        }
+        assert annotate(mut root,[root.children[0].id.clone(),root.children[1].id.clone()],"summary")
+        root.annotations[0].summary_topic=.Some(node("Summary"))
+        let loose=node("Loose")
+        loose.floating=.Some(FloatPos{x:100.0,y:200.0,detached:true})
+        root.children.push(move loose)
+        let s=ft_app(move root)
+        for skeleton in ["TimelineAlternating","TimelineVertical"] {
+            s.now.doc.sheets[0].canvas.skeleton=skeleton.clone()
+            refresh(mut s,true)
+            assert s.map.items[0].children.len()==12 && s.map.items.len()==63
+            let last=0u64
+            for i in 1..s.map.items.len() {
+                let it=s.map.items[i]
+                if it.depth!=1 || it.floating || it.parent==i {continue}
+                assert timeline_source(s.map.items[0].children,i)==last
+                last=i
+            }
+            assert last>48
+        }
+    }
+}
+
+test "marquee reuses slots without stale IDs after reversing or shrinking" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        for i in 0..96u64 {root.children.push(node("Topic $i"))}
+        let s=ft_app(move root)
+        s.now.doc.sheets[0].canvas.skeleton="LogicRight"
+        refresh(mut s,true)
+        let a=canvas_rect(s)
+        s.cam=center(s.map.bounds,a,true)
+        s.start_x=a.x+a.w/2.0
+        s.start_y=a.y+a.h/2.0
+        s.drag="marquee"
+        for fraction in [1.0f64,1.0f64,0.0f64,0.65f64,0.5f64] {
+            let x=a.x+a.w
+            let y=a.y+a.h*fraction
+            drag(mut s,Input{kind:3,x,y})
+            let r=span(s.start_x,s.start_y,x,y)
+            let mask=canvas_selection(s.map,s.now.selected)
+            let expected:Vec<str> = []
+            for i in 0..s.map.items.len() {
+                let it=s.map.items[i]
+                let included=r.crosses(s.cam.project(it.rect))
+                if included {expected.push(it.id.clone())}
+                assert mask[i]==included
+            }
+            assert s.now.selected==expected
+            if fraction==1.0 {assert expected.len()>32}
+        }
+    }
+}

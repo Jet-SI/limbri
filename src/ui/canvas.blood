@@ -66,6 +66,27 @@ fn connection_preview(s:App,p:Ink) needs { Mac } {
     let start=shape_socket(s.map.items[i].shape,r,x,y)
     Mac.line(start.0,start.1,start.0,start.1,x,y,x,y,1.5,p.accent,true)
 }
+// Timeline children are in preorder, excluding floating and summary topics.
+// The previous axis topic may belong to a run culled from this frame.
+fn timeline_source(axis:Vec<u64>,i:u64) -> u64 {
+    let first=0u64
+    let end=axis.len()
+    while first<end {
+        let mid=first+(end-first)/2
+        if axis[mid]<i {first=mid+1}else{end=mid}
+    }
+    if first==0 {0u64}else{axis[first-1]}
+}
+// Reuse the layout's ID index instead of cloning IDs into a new hash set
+// on every frame of a large partial selection.
+fn canvas_selection(l:Layout,ids:Vec<str>) -> Vec<bool> {
+    let chosen=Vec.filled(l.items.len(),false)
+    for id in ids {
+        let i=index_of(l,id)
+        if i<chosen.len() {chosen[i]=true}
+    }
+    move chosen
+}
 fn canvas(mut s:App,exporting:bool) needs { Mac } {
     let c=s.now.doc.sheets[s.now.page].canvas.clone()
     let dark=s.dark && c.background=="Auto" && !exporting
@@ -100,9 +121,14 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
     let fold=if exporting || s.motion.reduced {1.0f64}else{progress(s.motion.now,s.motion.fold,140)}
     let opening=fold<1.0 && s.motion.end>s.motion.parent+1
     let timeline_map=c.skeleton.starts_with("Timeline")
-    let last=0u64
+    let last_axis=0u64
+    let previous_source=total
+    let from=clip
     for run in s.map.runs {
-        if !opening && !timeline_map && !clip.crosses(cam.project(run.edges)) {continue}
+        if !opening && !clip.crosses(cam.project(run.edges)) {
+            if timeline_map {last_axis=total}
+            continue
+        }
         for i in run.first..run.end {
             if i==0 {continue}
             if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
@@ -110,9 +136,14 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
             let it=s.map.items[i]
             if it.parent==i || it.detached {continue}
             let timeline=timeline_map && it.depth==1 && !it.floating
-            let source=s.map.items[if timeline {last}else{it.parent}]
-            let from=wire_bounds(source.shape,cam.project(source.rect))
-            if timeline {last=i}
+            if timeline && last_axis==total {last_axis=timeline_source(s.map.items[0].children,i)}
+            let source=if timeline {last_axis}else{it.parent}
+            if timeline {last_axis=i}
+            if source!=previous_source {
+                let parent=s.map.items[source]
+                from=wire_bounds(parent.shape,cam.project(parent.rect))
+                previous_source=source
+            }
             let to=wire_bounds(it.shape,cam.project(it.rect))
             if !clip.crosses(union_rect(from,to)) {continue}
             let parent=s.map.items[it.parent].style
@@ -126,19 +157,21 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
     if opening && s.motion.end==total {Mac.fade_group(false,fold)}
     marks(mut s,p,exporting || presenting,m)
     let many= !exporting && !presenting && s.now.selected.len()>32 && s.now.selected.len()!=total
-    let selection:Set<str> = if many {selected_ids(s.now.selected)}else{Set.new()}
+    let selection:Vec<bool> = if many {canvas_selection(s.map,s.now.selected)}else{[]}
+    let visible=clip.grow(24.0)
     for run in s.map.runs {
-        if !opening && !clip.grow(24.0).crosses(cam.project(run.nodes)) {continue}
+        if !opening && !visible.crosses(cam.project(run.nodes)) {continue}
         for i in run.first..run.end {
             if opening && i==s.motion.parent+1 {Mac.fade_group(true,fold)}
             if opening && i==s.motion.end {Mac.fade_group(false,fold)}
             let it=s.map.items[i]
             let r=cam.project(it.rect)
-            if !r.grow(24.0).crosses(clip) {continue}
+            if !visible.crosses(r) {continue}
+            let chosen= !exporting && !presenting && (s.now.selected.len()==total || (if many {selection[i]}else{s.now.selected.contains(it.id)}))
             if !exporting && !presenting && z<0.20 && s.editing!=it.id {
                 let color=if it.depth==0 {p.fg}else{m.branches[it.branch%m.branches.len()].line}
                 topic_box(it.shape,r,low(2.0,r.h/2.0),color,0.0,0)
-                if s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}) {
+                if chosen {
                     topic_box(it.shape,r.grow(1.0),2.0,p.accent,1.0,0)
                 }
                 s.hits.push(Hit{key:"node",rect:r,arg:i})
@@ -150,7 +183,6 @@ fn canvas(mut s:App,exporting:bool) needs { Mac } {
                 tone=tint(m.spine,neutral,readable(neutral))
             }
             let ink=tone.line
-            let chosen= !exporting && !presenting && (s.now.selected.len()==total || (if many {selection.contains(it.id)}else{s.now.selected.contains(it.id)}))
             let radius=topic_radius(it,c.skeleton,z)
             let base=it.depth==0 && it.fill=="Auto"
             let fg=topic_ink(it.style,c,tone.text)

@@ -15,6 +15,7 @@ fn menus() needs { Mac } {
     Mac.menu(1,tr("打开最近文件…","Open Recent…"),"",206,0)
     Mac.menu(1,tr("恢复未保存的导图…","Recover Unsaved Map…"),"",207,0)
     Mac.menu(1,tr("打开模板…","Open Template…"),"",208,0)
+    Mac.menu(1,tr("打开上手练习","Open Practice Map"),"",212,0)
     Mac.menu(1,tr("打开示例导图","Open Sample Map"),"",201,0)
     Mac.menu(1,tr("导入导图…","Import Map…"),"",202,0)
     Mac.menu(1,tr("保存","Save"),"s",1,1)
@@ -82,7 +83,7 @@ fn keyboard(mut s:App,k:u64,mods:u64) needs { Mac } {
         return
     }
     let key=match k {
-        201=>"example",202=>"import",203=>"versions",204=>"share",205=>"home",206=>"recents",207=>"recover",208=>"templateFile",
+        212=>"practice",201=>"example",202=>"import",203=>"versions",204=>"share",205=>"home",206=>"recents",207=>"recover",208=>"templateFile",
         48=>"child",36|76=>"sibling",120=>"rename",51|117=>"delete",_=>""
     }
     if key!="" {action(mut s,key,0)}
@@ -97,7 +98,7 @@ fn hit_test(s:App,x:f64,y:f64) -> Option<Hit> {
     for j in 0..s.hits.len() {
         let h=s.hits[s.hits.len()-1-j]
         if !h.rect.rounded_has(x,y,h.radius) {continue}
-        if s.home && y<96.0 && (h.key=="recent"||h.key=="template"||h.key=="star"||h.key=="new") {continue}
+        if s.home && y<96.0 && (h.key=="recent"||h.key=="template"||h.key=="star"||h.key=="new"||h.key=="practice") {continue}
         if h.key=="jump" && (!s.outline_open || !outline_list(s).has(x,y)) {continue}
         if h.inspector || h.key=="inspect" {
             let r=inspector_rect(s)
@@ -311,13 +312,20 @@ fn drag(mut s:App,e:Input) needs { Mac } {
             s.px=high(a.x,low(e.x,a.x+a.w))
             s.py=high(a.y,low(e.y,a.y+a.h))
             let r=span(s.px,s.py,s.start_x,s.start_y)
-            s.now.selected.clear()
+            // Consecutive marquee frames usually keep most IDs in place.
+            // Rewrite only changed slots and trim any stale suffix.
+            let count=0u64
             for run in s.map.runs {
                 if !r.crosses(s.cam.project(run.nodes)) {continue}
                 for i in run.first..run.end {
-                    if r.crosses(s.cam.project(s.map.items[i].rect)) {s.now.selected.push(s.map.items[i].id.clone())}
+                    if !r.crosses(s.cam.project(s.map.items[i].rect)) {continue}
+                    let id=s.map.items[i].id
+                    if count==s.now.selected.len() {s.now.selected.push(id.clone())}
+                    else if s.now.selected[count]!=id {s.now.selected[count]=id.clone()}
+                    count+=1
                 }
             }
+            while s.now.selected.len()>count {let _=s.now.selected.try_pop()}
             if e.kind==4 && !s.now.selected.is_empty() && s.panel!=2 {s.panel=0;s.inspector_scroll=0.0}
         },
         "node"=>{

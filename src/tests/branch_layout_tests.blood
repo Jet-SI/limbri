@@ -326,3 +326,55 @@ test "branch_layout handles empty, root-only, single-child, and large fan-out sa
     assert norm(blt_side_span(wide,-1.0)-blt_side_span(wide,1.0))<=80.0
     assert blt_no_overlap(wide)
 }
+
+test "summary siblings honor automatic widths without changing manual widths" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        assert annotate(mut root,[root.children[0].id.clone()],"summary")
+        let summary=node("Summary")
+        summary.children=[node("S"),node("Long summary child"),node("Fixed")]
+        summary.children[2].style.width=97
+        root.annotations[0].summary_topic=.Some(move summary)
+        let sh=sheet("Test",move root)
+        sh.canvas.equal_width=true
+        for sk in ["LogicRight","LogicLeft","OrgDown","OrgUp","TimelineVertical","TimelineHorizontal"] {
+            sh.canvas.skeleton=sk.clone()
+            let l=layout(sh)
+            assert l.items[4].rect.w==l.items[5].rect.w
+            assert l.items[6].rect.w==97.0 && blt_no_overlap(l)
+        }
+    }
+}
+
+test "summary siblings with children avoid adjacent summary subtrees" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        root.children=[node("A"),node("B")]
+        for i in 0..2u64 {
+            assert annotate(mut root,[root.children[i].id.clone()],"summary")
+            let summary=node("Summary")
+            summary.children=[node("First"),node("Second"),node("Third")]
+            root.annotations[i].summary_topic=.Some(move summary)
+        }
+        let sh=sheet("Test",move root)
+        for sk in ["LogicRight","LogicLeft","OrgDown","OrgUp"] {
+            sh.canvas.skeleton=sk.clone()
+            let l=layout(sh)
+            assert blt_no_overlap(l) && blt_same_layout(l,layout(sh))
+            sh.canvas.topic_overlap=true
+            let raw=layout(sh)
+            assert !blt_no_overlap(raw)
+            for i in 0..7u64 {
+                assert raw.items[i].rect.x==l.items[i].rect.x && raw.items[i].rect.y==l.items[i].rect.y
+            }
+            for i in 7..11u64 {
+                assert l.bounds.has(l.items[i].rect.x,l.items[i].rect.y)
+                assert l.runs[0].nodes.has(l.items[i].rect.x,l.items[i].rect.y)
+            }
+            sh.canvas.topic_overlap=false
+        }
+    }
+}

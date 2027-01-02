@@ -250,3 +250,65 @@ test "AI discussion drafts remain available without enabling actions on incomple
     assert ai_input_visible(a) && ai_thread(a) && !ai_reply(a)
     assert !ai_input_visible(Assistant{phase:"review",organize:true})
 }
+
+test "AI follow-up after partial insertion includes only applied suggestions and undo restores the sheet" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Release")
+        root.children=[node("Prepare"),node("Prepare")]
+        root.children[0].details.note="PRIVATE_NOTE"
+        root.children[1].collapsed=true
+        root.children[1].children=[node("Checks")]
+        let s=ft_app(move root)
+        let before=std.json.encode(s.now.doc)
+        let sh=s.now.doc.sheets[0]
+        let .Some(ctx)=ai_sheet_context(sh.root) else {assert false;return}
+        let proposal=node("Answer")
+        proposal.children=[node("SKIPPED"),node("Publish")]
+        proposal.children[0].children=[node("SKIPPED_CHILD")]
+        proposal.children[1].children=[node("Verify")]
+        s.ai=Assistant{phase:"review",discuss:true,whole:true,sheet_scope:true,context:move ctx,
+            doc:s.now.doc.id.clone(),page:sh.id.clone(),target:sh.root.id.clone(),
+            prompt:"What next?",answer:"Review these",chosen:2,proposal:.Some(move proposal)}
+        let preview=s.ai.clone()
+        ai_record_turn(mut preview)
+        assert preview.previous.contains("SKIPPED_CHILD") && preview.previous.contains("Verify")
+        insert_ai(mut s)
+        assert s.ai.phase=="done" && s.past.len()==1
+        assert s.now.doc.sheets[0].root.children.len()==3 && s.now.doc.sheets[0].root.children[2].title=="Publish"
+        ai_record_turn(mut s.ai)
+        assert s.ai.previous.contains("Publish") && s.ai.previous.contains("Verify")
+        assert !ai_payload(s.ai).contains("SKIPPED") && !ai_payload(s.ai).contains("PRIVATE_NOTE")
+        history(mut s,false)
+        assert std.json.encode(s.now.doc)==before
+    }
+}
+
+test "AI references distinguish duplicate titles using only the authorized context" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Release")
+        root.children=[node("Mac"),node("Web")]
+        for i in 0..2u64 {
+            root.children[i].children=[node("Prepare")]
+            root.children[i].children[0].children=[node("Check")]
+        }
+        root.children[1].collapsed=true
+        let s=ft_app(move root)
+        let sh=s.now.doc.sheets[0]
+        let .Some(ctx)=ai_sheet_context(sh.root) else {assert false;return}
+        s.ai=Assistant{phase:"review",discuss:true,whole:true,sheet_scope:true,context:move ctx,
+            doc:s.now.doc.id.clone(),page:sh.id.clone(),target:sh.root.id.clone(),
+            prompt:"Compare",answer:"Check both",refs:[2,4,7],proposal:.Some(node("Answer"))}
+        let before=std.json.encode(s.now.doc)
+        let lines=ai_layout(s.ai,220.0)
+        let labels:Vec<str> = []
+        for row in lines.rows {
+            if row.reference!=0 {labels.push(row.text.clone())}
+        }
+        assert labels.len()==3 && labels[0]=="2.  Mac"
+        assert labels[1]=="4.  Mac › Prepare › Check" && labels[2]=="7.  Web › Prepare › Check"
+        ai_reference(mut s,7)
+        assert selected(s)==s.ai.context.ids[6] && std.json.encode(s.now.doc)==before
+    }
+}

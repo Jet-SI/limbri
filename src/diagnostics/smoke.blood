@@ -7,6 +7,7 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     Mac.poll(mut e)
     let _=event(mut s,e)
     assert s.templates.len()==4
+    let starter=s.clone()
     let filtered=s.clone()
     filtered.home=true;filtered.prefs.grid=false;filtered.section=0
     for i in 1..32u64 {filtered.prefs.recent.push("/tmp/demo-$i.limbri")}
@@ -162,21 +163,24 @@ fn smoke(mut s:App) -> u8 needs { Mac } {
     assert Mac.render("$output.svg",s.w,s.h)
     assert take_text(Mac.read("$output.svg")).contains("中文输入")
     language_smoke(mut s,output)
+    practice_smoke(mut starter,output)
     assert Mac.read("${s.folder}/recovery.limbri")==0
     0
 }
 
 fn bench(mut s:App) needs { Mac } {
     Mac.prepare("../assets")
-    for size in [13u64,101u64,1001u64] {
+    for size in [13u64,101u64,1001u64,5000u64,10000u64] {
         let root=node("Limbri")
         let branches=if size==13 {4u64}else{10u64}
         for i in 0..branches {
             let c=node("主题 $i")
-            for j in 1..((size-1)/branches) {c.children.push(node("分支 $j"))}
+            let count=(size-1)/branches+if i<(size-1)%branches {1u64}else{0u64}
+            for j in 1..count {c.children.push(node("分支 $j"))}
             root.children.push(move c)
         }
         open_doc(mut s,document(move root),"","")
+        assert s.map.items.len()==size
         s.cam=center(s.map.bounds,area(s),false)
         for phase in 0..4u64 {
             if phase==3 {keyboard(mut s,0,1)}
@@ -477,4 +481,41 @@ fn inspector_smoke(mut s:App,output:str) needs { Mac } {
     assert s.now.rev==rev && s.now.doc.sheets[0].root.annotations.is_empty()
     while !s.past.is_empty() {history(mut s,false)}
     assert !dirty(s)
+}
+
+fn practice_smoke(mut s:App,output:str) needs { Mac } {
+    s.w=840.0;s.h=500.0;s.home=true;s.section=0
+    s.prefs.recent.clear()
+    for grid in [true,false] {
+        s.prefs.grid=grid;s.dark=!grid
+        Mac.begin();paint(mut s);Mac.end()
+        assert home_items(s).len()==2
+        click_control(mut s,"practice",0,0)
+        assert !s.home && !dirty(s) && s.path=="" && s.map.items.len()==9
+        assert s.prefs.recent.is_empty() && valid(s.now.doc)
+        action(mut s,"home",0)
+    }
+    s.section=1
+    assert home_items(s).is_empty()
+    s.section=0;s.search="missing"
+    assert home_items(s).is_empty()
+    keyboard(mut s,212,0)
+    let id=s.now.doc.id.clone()
+    keyboard(mut s,48,0)
+    Mac.begin();paint(mut s);Mac.end()
+    text_smoke(mut s,"Practice 🌱",true)
+    assert dirty(s) && s.map.items.len()==10
+    Mac.flush()
+    let .Some(recovered)=decode(take_text(Mac.read("${s.folder}/recovery.limbri"))) else {assert false;return}
+    open_recovery(mut s,move recovered)
+    assert s.now.doc.id==id && dirty(s) && s.path==""
+    let file="$output-practice.limbri"
+    assert save_to(mut s,file)==""
+    action(mut s,"home",0)
+    assert home_items(s).len()==2 && home_items(s)[1].key=="recent"
+    keyboard(mut s,212,0)
+    assert s.now.doc.id!=id && s.path=="" && s.map.items.len()==9
+    load_file(mut s,file)
+    assert s.now.doc.id==id && s.map.items.len()==10 && !dirty(s)
+    Mac.flush()
 }

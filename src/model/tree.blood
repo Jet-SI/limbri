@@ -236,11 +236,21 @@ fn outline(n:Node,level:u64,markdown:bool,mut text:str) {
 fn has_folds(n:Node) -> bool {
     if n.collapsed {return true}
     for c in n.children {if has_folds(c) {return true}}
+    for m in n.annotations {
+        if m.summary_topic is .Some(sub) && has_folds(sub) {return true}
+    }
     false
 }
 fn expand_all(mut n:Node) {
     n.collapsed=false
     for c in mut n.children {expand_all(mut c)}
+    for m in mut n.annotations {
+        if m.summary_topic is .Some(sub) && has_folds(sub) {
+            let copy=sub.clone()
+            expand_all(mut copy)
+            m.summary_topic=.Some(move copy)
+        }
+    }
 }
 
 fn copy_branch(root:Node,n:Node) -> Node {

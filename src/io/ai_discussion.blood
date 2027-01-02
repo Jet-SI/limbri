@@ -106,10 +106,8 @@ fn ai_back(mut s:App) needs { Mac } {
 }
 
 fn ai_previous_tree(n:Node,indent:str,mut out:str) {
-    for c in n.children {
-        out.push("\n$indent- ${c.title}")
-        ai_previous_tree(c,"$indent  ",mut out)
-    }
+    out.push("\n$indent- ${n.title}")
+    for c in n.children {ai_previous_tree(c,"$indent  ",mut out)}
 }
 
 fn ai_select_history(mut a:Assistant) {
@@ -137,8 +135,15 @@ fn ai_keep_turn(mut a:Assistant,move exchange:str) {
 fn ai_record_turn(mut a:Assistant) needs { Mac } {
     let previous=tr("问：${a.prompt}\n答：${a.answer}","Q: ${a.prompt}\nA: ${a.answer}")
     if a.proposal is .Some(n) {
-        if !n.children.is_empty() {previous.push(tr("\n候选分支","\nSuggested branches"))}
-        ai_previous_tree(n,"",mut previous)
+        // The preview keeps all alternatives. After insertion the conversation
+        // should reflect exactly the branches the user accepted.
+        let applied=a.phase=="done"
+        if !n.children.is_empty() {
+            previous.push(if applied {tr("\n已插入分支","\nInserted branches")}else{tr("\n候选分支","\nSuggested branches")})
+        }
+        for i in 0..n.children.len() {
+            if !applied || ai_checked(a.chosen,i) {ai_previous_tree(n.children[i],"",mut previous)}
+        }
     }
     ai_keep_turn(mut a,move previous)
 }

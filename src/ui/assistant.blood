@@ -191,6 +191,23 @@ priv fn ai_plan_lines(mut l:AssistantLayout,a:Assistant) needs { Mac } {
     }
 }
 
+// Only qualify ambiguous titles. Follow the numbered snapshot, never the
+// current selection or ancestors outside the authorized branch.
+priv fn ai_reference_label(ctx:AIContext,number:u64) -> str {
+    let row=ctx.rows[number-1]
+    let path=row.title.clone()
+    for other in ctx.rows {
+        if other.number==number || other.title!=row.title {continue}
+        let parent=row.parent
+        while parent>1 {
+            let ancestor=ctx.rows[parent-1]
+            path="${ancestor.title} › $path"
+            parent=ancestor.parent
+        }
+        break
+    }
+    "$number.  $path"
+}
 fn ai_layout(a:Assistant,width:f64) -> AssistantLayout needs { Mac } {
     let l=AssistantLayout{width,english:Mac.english()}
     for turn in a.turns {
@@ -266,8 +283,7 @@ fn ai_layout(a:Assistant,width:f64) -> AssistantLayout needs { Mac } {
                 ai_lines(mut l,a.answer.clone(),4.0,13.0,false,false,40)
                 if !a.refs.is_empty() {l.height+=12.0}
                 for number in a.refs {
-                    let row=a.context.rows[number-1]
-                    l.rows.push(AssistantLine{text:"$number.  ${row.title}",x:28.0,y:l.height,size:12.0,reference:number})
+                    l.rows.push(AssistantLine{text:ai_reference_label(a.context,number),x:28.0,y:l.height,size:12.0,reference:number})
                     l.height+=32.0
                 }
                 l.actions_y=l.height+4.0

@@ -93,7 +93,10 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     let sw=field_width(r)
     let wide=r.w-sw-8.0
     let end=r.x+r.w-sw
-    let mid=end-sw-8.0
+    // Borrow from the label column so the picker text and the width unit
+    // remain visible even in the narrowest inspector.
+    let value_w=high(sw,66.0)
+    let mid=end-value_w-8.0
     let y=r.y
     if count>1 {
         Mac.text(tr("已选 $count 个主题","$count topics selected"),r.x,y,r.w,24.0,12.0,p.dim,false,false)
@@ -111,18 +114,18 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         y+=4.0
         control_label(r,y,tr("填充","Fill"),p)
         let fill=if st.fill=="" {"–"}else if st.fill=="Auto" {tr("自动","Auto")}else if st.fill=="Clear" {tr("无","None")}else{tr("纯色","Solid")}
-        form_field(mut s,slot(mid,y,sw),"pick.fill",fill,true,tr("填充方式","Fill Style"))
+        form_field(mut s,slot(mid,y,value_w),"pick.fill",fill,true,tr("填充方式","Fill Style"))
         inspector_color(mut s,slot(end,y,sw),"customFill",tone.fill,st.fill=="Clear" || st.fill=="",tr("填充颜色","Fill Color"))
         y+=36.0
-        let pair_w=sw*2.0+8.0
+        let pair_w=value_w+sw+8.0
         control_label(r,y,tr("边框","Border"),p)
         if st.border_width==0 {
             form_field(mut s,slot(mid,y,pair_w),"pick.border_width",tr("无边框","No border"),true,tr("边框粗细","Border Width"))
             y+=36.0
         }else{
-            let edge=slot(mid,y,sw)
+            let edge=slot(mid,y,value_w)
             form_field(mut s,edge,"pick.borderPattern","",true,tr("边框线型","Border Style"))
-            let bx=mid+(sw-28.0)/2.0
+            let bx=mid+(value_w-28.0)/2.0
             if st.border_pattern==9999 || st.border_width==9999 {segment(bx,y+16.0,bx+14.0,y+16.0,1.4,p.dim)}
             else{Mac.topic_shape(shape_id(st.shape),bx,y+10.5,16.0,11.0,3.0,p.fg,1.4,st.border_pattern)}
             inspector_color(mut s,slot(end,y,sw),"border",color_code(st.border) ?? tone.line,st.border=="",tr("边框颜色","Border Color"))
@@ -135,8 +138,8 @@ fn topic_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
         control_label(r,y,tr("宽度","Width"),p)
         let shown=topic_number(st,item,count,true)
         let width=if shown!="" {shown.clone()}else if st.width==9999 {"–"}else{tr("自动","Auto")}
-        form_field(mut s,slot(mid,y,sw),"width","",false,tr("主题宽度","Topic Width"))
-        Mac.text(width,mid+8.0,y,sw-28.0,32.0,13.0,if st.width==0 {p.dim}else{p.fg},false,false)
+        form_field(mut s,slot(mid,y,value_w),"width","",false,tr("主题宽度","Topic Width"))
+        Mac.text(width,mid+8.0,y,value_w-28.0,32.0,13.0,if st.width==0 {p.dim}else{p.fg},false,false)
         Mac.text("pt",end-28.0,y,16.0,32.0,11.0,p.dim,false,false)
         form_field(mut s,slot(end,y,sw),if st.width==0 {""}else{"autoWidth"},tr("适应","Fit"),false,tr("适应文本","Fit to Text"))
         y+=32.0
@@ -428,7 +431,8 @@ fn canvas_controls(mut s:App,r:Rect) -> f64 needs { Mac } {
     y+=36.0
     control_label(r,y,tr("颜色","Color"),p)
     let bg=if hex_ok(c.background) {tr("自定","Edit")}else{inspector_value(c.background)}
-    form_field(mut s,slot(end-sw-8.0,y,sw),"pick.paper",bg,true,tr("背景色","Background"))
+    let paper_w=high(sw,66.0)
+    form_field(mut s,slot(end-paper_w-8.0,y,paper_w),"pick.paper",bg,true,tr("背景色","Background"))
     inspector_color(mut s,slot(end,y,sw),"customPaper",m.paper,false,tr("背景颜色","Paper Color"))
     switch_button(mut s,r,y+32.0,"grid",tr("点阵网格","Dot Grid"),c.grid)
     y=section_gap(y+64.0)

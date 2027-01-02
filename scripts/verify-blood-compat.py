@@ -57,7 +57,17 @@ def check(tmp):
     }
     content = [
         {"title": "一", "rootTopic": root, "relationships": [{"end1Id": "a", "end2Id": "b"}]},
-        {"title": "二", "rootTopic": {"id": "root", "title": "复盘"}},
+        # IDs are local to a sheet. Reuse them in reverse order with another image
+        # and a relation to a child inside a folded summary.
+        {"title": "二", "rootTopic": {"id": "root", "title": "复盘",
+            "children": {
+                "attached": [{"id": "b", "title": "实测"}, {"id": "a", "title": "目标"}],
+                "summary": [{"id": "s", "title": "比较", "branch": "folded",
+                             "children": {"attached": [{"id": "c", "title": "对照",
+                                                         "image": {"src": "resources/a.png"}}]}}],
+            },
+            "summaries": [{"range": "(0,1)", "topicId": "s"}]},
+         "relationships": [{"end1Id": "a", "end2Id": "c", "title": "比较结果"}]},
     ]
     with ZipFile(fixture, "w", ZIP_DEFLATED) as archive:
         archive.writestr("content.json", json.dumps(content, ensure_ascii=False))
@@ -83,7 +93,17 @@ def check(tmp):
     for m in marks.values():
         assert m["members"] == [a["id"], b["id"]]
     assert marks["summary"]["summary_topic"]["children"][0]["title"] == "后续"
-    assert convert("--roundtrip", out, tmp / "roundtrip.limbri") == doc
+    reopened = convert("--roundtrip", out, tmp / "roundtrip.limbri")
+    assert reopened == doc
+    review = reopened["sheets"][1]["root"]
+    review_marks = {m["kind"]: m for m in review["annotations"]}
+    summary = review_marks["summary"]["summary_topic"]
+    assert summary["collapsed"] and summary["title"] == "比较"
+    child = summary["children"][0]
+    assert child["details"]["image"] == a["details"]["image"]
+    relation = review_marks["relation"]
+    assert relation["label"] == "比较结果"
+    assert relation["members"] == [review["children"][1]["id"], child["id"]]
     # Default settings should still round-trip through the older, strict v1 reader.
     assert set(first["canvas"]) == {"skeleton", "palette", "monochrome", "compact", "background", "straight", "thin"}
     assert set(a["style"]) == {"shape", "fill", "scale", "weight"}

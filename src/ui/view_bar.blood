@@ -24,7 +24,10 @@ fn view_bar(mut s:App,x:f64,y:f64,w:f64) needs { Mac } {
     }
     let n=s.stats.topics
     tray(mut s,Rect{x,y,w,h:40.0})
-    let count=Rect{x:x+4.0,y:y+4.0,w:low(68.0,w-172.0),h:32.0}
+    // At 392 pt the count normally gets only 36 pt. Share space with the
+    // zoom picker for five-digit maps without moving the other controls.
+    let extra=if n>=10000 {high(0.0,214.0-w)}else{0.0f64}
+    let count=Rect{x:x+4.0,y:y+4.0,w:low(68.0,w-172.0+extra),h:32.0}
     if s.hover=="stats:0" || s.stats.open {solid(count,16.0,p.selected)}
     let title=tr("主题 $n",if n==1 {"1 topic"}else{"$n topics"})
     label(count,if Mac.measure(title,12.0,false)>count.w-8.0 {"$n"}else{title.clone()},12.0,p.fg,false)
@@ -34,13 +37,13 @@ fn view_bar(mut s:App,x:f64,y:f64,w:f64) needs { Mac } {
         tool(mut s,pos,y+4.0,"minus","minus",tr("缩小  ⌘−","Zoom Out  ⌘−"),true)
         pos+=36.0
     }
-    let zoom=Rect{x:pos,y:y+4.0,w:52.0,h:32.0}
+    let zoom=Rect{x:pos,y:y+4.0,w:52.0-extra,h:32.0}
     if s.hover=="zoomMenu:0" {solid(zoom,12.0,p.selected)}
     let pct=if s.cam.z<0.01 {"<1%"}else{"${(s.cam.z*100.0+0.5).to_u64()}%"}
-    Mac.text(pct,pos,y+4.0,40.0,32.0,12.0,p.fg,false,true)
-    chevron(pos+44.0,y+20.0,p.dim)
+    Mac.text(pct,pos,y+4.0,zoom.w-12.0,32.0,12.0,p.fg,false,true)
+    chevron(pos+zoom.w-8.0,y+20.0,p.dim)
     s.hits.push(Hit{key:"zoomMenu",rect:zoom,radius:12.0,hint:tr("缩放","Zoom")})
-    pos+=56.0
+    pos+=zoom.w+4.0
     if w>=384.0 {
         tool(mut s,pos,y+4.0,"plusZoom","plus",tr("放大  ⌘+","Zoom In  ⌘+"),true)
         pos+=36.0
