@@ -57,6 +57,7 @@ static NSWindow *window;
 static NSPanel *settings;
 static NSTextField *field;
 static NSTextField *tagField, *findField;
+static NSString *confirmedQuery;
 static NSScrollView *composer;
 static NSString *composerScope;
 static NSUInteger draftBytes, draftContentHeight;
@@ -298,8 +299,12 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
 - (BOOL)control:(NSControl *)c textView:(NSTextView *)v doCommandBySelector:(SEL)s {
     // The input context has first refusal. Consume only fallback commands that
     // would otherwise end single-line editing or traverse the key-view loop.
-    if (v.hasMarkedText) return c==field && v==field.currentEditor &&
-        (s==@selector(insertNewline:) || s==@selector(insertTab:) || s==@selector(insertBacktab:));
+    BOOL form=c==findField || c==tagField;
+    BOOL tab=s==@selector(insertTab:) || s==@selector(insertBacktab:);
+    if (v.hasMarkedText) return (c==field || form) && v==c.currentEditor &&
+        (s==@selector(insertNewline:) || tab);
+    // The find and tag buttons are drawn on the canvas, outside the key-view loop.
+    if (form && tab) return YES;
     if (c==findField) {
         if(s==@selector(insertNewline:)) {action(36,modifiers(NSApp.currentEvent.modifierFlags));return YES;}
         if(s==@selector(cancelOperation:)) {action(53,0);return YES;}
@@ -321,7 +326,15 @@ static void configureTitlebar(NSWindow *w,NSToolbarIdentifier identifier) {
 }
 - (void)controlTextDidChange:(NSNotification *)n {
     if(n.object==field)trackEdit(field.currentEditor.string);
-    if(n.object==findField && ![(NSTextView *)findField.currentEditor hasMarkedText])post((Input){.kind=19});
+    if(n.object==findField){
+        NSTextView *editor=(NSTextView *)findField.currentEditor;
+        // Cancelling a marked suffix can notify with the original query.
+        if(editor.hasMarkedText)return;
+        NSString *query=editor.string ?: findField.stringValue;
+        if([confirmedQuery isEqualToString:query])return;
+        confirmedQuery=[query copy];
+        post((Input){.kind=19});
+    }
 }
 - (void)controlTextDidEndEditing:(NSNotification *)n {if (n.object==field) finishEdit(YES);}
 @end
@@ -2291,7 +2304,7 @@ uint64_t lb_query(uint64_t mode,SLICE(t),double x,double y,double width) {
     if(mode==0){
         if(!findField)return 0;
         BOOL focused=findField.currentEditor!=nil;
-        [findField removeFromSuperview];findField=nil;
+        [findField removeFromSuperview];findField=nil;confirmedQuery=nil;
         if(focused && !field && !tagField)[window makeFirstResponder:surface];
     }else if((mode==1 || mode==4) && surface){
         BOOL initial=findField==nil;
@@ -2300,14 +2313,14 @@ uint64_t lb_query(uint64_t mode,SLICE(t),double x,double y,double width) {
             findField.bordered=NO;findField.bezeled=NO;findField.drawsBackground=NO;
             findField.usesSingleLineMode=YES;findField.cell.scrollable=YES;findField.focusRingType=NSFocusRingTypeNone;
             findField.placeholderString=mode==4 ? localized(@"搜索",@"Search") : localized(@"查找主题",@"Find topics");findField.font=[NSFont systemFontOfSize:13];
-            findField.stringValue=TXT(t);findField.delegate=surface;
+            confirmedQuery=TXT(t);findField.stringValue=confirmedQuery;findField.delegate=surface;
             [surface addSubview:findField];
         }
         NSRect rect=NSMakeRect(round(x),round(y),round(width),20);
         if(!NSEqualRects(rect,findField.frame))findField.frame=rect;
         if(initial){[window makeFirstResponder:findField];[findField.currentEditor selectAll:nil];}
     }else if(mode==2 && findField){
-        return stringResult(findField.currentEditor.string ?: findField.stringValue);
+        return stringResult(confirmedQuery);
     }else if(mode==3 && findField){
         [window makeFirstResponder:findField];[findField.currentEditor selectAll:nil];
     }
@@ -3792,18 +3805,98 @@ bool lb_composer_test(SLICE(text)) {
     [editor insertText:TXT(text) replacementRange:NSMakeRange(0,editor.string.length)];
     return [editor.string isEqualToString:TXT(text)];
 }
-bool lb_find_test(SLICE(text)) {
-    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !findField.currentEditor)return false;
-    findField.currentEditor.string=TXT(text);
-    [surface controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:findField]];
-    return true;
+static void inputTestKey(unsigned short code, NSString *chars, NSEventModifierFlags flags) {
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+        context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];
+    [window sendEvent:event];
 }
-bool lb_tag_test(SLICE(text)) {
-    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !tagField.currentEditor)return false;
-    NSTextView *editor=(NSTextView *)tagField.currentEditor;
-    editor.string=TXT(text);
-    return [surface control:tagField textView:editor doCommandBySelector:@selector(insertNewline:)];
+
+static BOOL formMarkedKeys(NSTextField *source,NSString *value) {
+    NSTextView *editor=(NSTextView *)source.currentEditor;
+    if(!editor || window.isVisible || window.firstResponder!=editor)return NO;
+    NSRange automatic=NSMakeRange(NSNotFound,0);
+    struct {unsigned short code; NSString *chars; NSEventModifierFlags flags;} keys[]={
+        {36,@"\r",0},{76,@"\x03",NSEventModifierFlagNumericPad},
+        {48,@"\t",0},{48,@"\x19",NSEventModifierFlagShift},{53,@"\x1b",0}
+    };
+    if(!composer.superview)return NO;
+    [window recalculateKeyViewLoop];
+    [editor selectAll:nil];
+    NSUInteger before=queue.count;
+    [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:automatic];
+    if(!editor.hasMarkedText || queue.count!=before)return NO;
+    for(unsigned i=0;i<sizeof keys/sizeof keys[0];i++){
+        inputTestKey(keys[i].code,keys[i].chars,keys[i].flags);
+        if(source.currentEditor!=editor || window.firstResponder!=editor || queue.count!=before ||
+           !editor.hasMarkedText || ![editor.string isEqualToString:@"zhong"]){
+            NSLog(@"IME %@ key %d focus %d marked %d events %ld",source==findField?@"find":@"tag",
+                  keys[i].code,window.firstResponder==editor,editor.hasMarkedText,(long)(queue.count-before));
+            return NO;
+        }
+    }
+    [editor insertText:value replacementRange:automatic];
+    if(editor.hasMarkedText || ![editor.string isEqualToString:value] ||
+       source.currentEditor!=editor || window.firstResponder!=editor)return NO;
+    if(source==tagField)return queue.count==before;
+    Input change;
+    if(queue.count!=before+1)return NO;
+    [queue.lastObject getValue:&change size:sizeof change];
+    return change.kind==19;
 }
+
+// Share the existing smoke bindings. Plain strings still fill the field.
+static BOOL formInputTest(NSTextField *source,NSString *value) {
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"])return NO;
+    if([value isEqualToString:@"@canvas"])return !source && window.firstResponder==surface;
+    NSTextView *editor=(NSTextView *)source.currentEditor;
+    if(!editor || window.isVisible || window.firstResponder!=editor)return NO;
+    if([value hasPrefix:@"@cancelSuffix:"]){
+        if(!editor.hasMarkedText)return NO;
+        NSUInteger before=queue.count;
+        [editor insertText:@"" replacementRange:NSMakeRange(NSNotFound,0)];
+        return !editor.hasMarkedText && queue.count==before && source.currentEditor==editor &&
+               window.firstResponder==editor && [editor.string isEqualToString:[value substringFromIndex:14]];
+    }
+    if(editor.hasMarkedText)return NO;
+    if([value hasPrefix:@"@ime:"])return formMarkedKeys(source,[value substringFromIndex:5]);
+
+    NSUInteger before=queue.count;
+    BOOL cancel=[value isEqualToString:@"@escape"];
+    if(cancel)inputTestKey(53,@"\x1b",0);
+    else if([value isEqualToString:@"@enter"])inputTestKey(76,@"\x03",NSEventModifierFlagNumericPad);
+    else if([value isEqualToString:@"@return"])inputTestKey(36,@"\r",0);
+    else if([value isEqualToString:@"@tab"]){
+        NSString *previous=[editor.string copy];
+        NSRange caret=NSMakeRange(previous.length,0);
+        if(!NSEqualRanges(editor.selectedRange,caret))return NO;
+        for(int shift=0;shift<2;shift++){
+            inputTestKey(48,shift?@"\x19":@"\t",shift?NSEventModifierFlagShift:0);
+            if(queue.count!=before || source.currentEditor!=editor || window.firstResponder!=editor ||
+               !NSEqualRanges(editor.selectedRange,caret) || ![editor.string isEqualToString:previous]){
+                NSLog(@"Tab shift %d focus %d selection %@",shift,window.firstResponder==editor,NSStringFromRange(editor.selectedRange));
+                return NO;
+            }
+        }
+        return YES;
+    }else if([value isEqualToString:@"@markSuffix"]){
+        [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(NSNotFound,0)];
+        return editor.hasMarkedText && queue.count==before;
+    }else{
+        editor.string=value;
+        if(source==tagField)return [surface control:source textView:editor doCommandBySelector:@selector(insertNewline:)];
+        [surface controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:source]];
+        return YES;
+    }
+    if(queue.count!=before+1 || source.currentEditor!=editor || window.firstResponder!=editor)return NO;
+    Input event;
+    [queue.lastObject getValue:&event size:sizeof event];
+    if(!cancel && source==tagField)return event.kind==18;
+    return event.kind==6 && event.key==(cancel?53:36);
+}
+
+bool lb_find_test(SLICE(text)) {return formInputTest(findField,TXT(text));}
+bool lb_tag_test(SLICE(text)) {return formInputTest(tagField,TXT(text));}
 bool lb_replace_test(void) {
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--smoke"] || !field)return false;
     NSTextView *editor=(NSTextView *)field.currentEditor;
@@ -3812,13 +3905,6 @@ bool lb_replace_test(void) {
     [editor insertText:@"!" replacementRange:NSMakeRange(editor.string.length,0)];
     return [surface control:field textView:editor doCommandBySelector:@selector(insertNewline:)];
 }
-static void topicTestKey(unsigned short code, NSString *chars, NSEventModifierFlags flags) {
-    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-        modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
-        context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];
-    [window sendEvent:event];
-}
-
 static BOOL topicMarkedKeys(NSTextView *editor) {
     NSTextField *source=field;
     NSRange automatic=NSMakeRange(NSNotFound,0);
@@ -3830,7 +3916,7 @@ static BOOL topicMarkedKeys(NSTextView *editor) {
         [editor selectAll:nil];
         [editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:automatic];
         if(!editor.hasMarkedText)return NO;
-        topicTestKey(keys[i].code,keys[i].chars,keys[i].flags);
+        inputTestKey(keys[i].code,keys[i].chars,keys[i].flags);
         if(field!=source || window.firstResponder!=editor || !editor.hasMarkedText ||
            ![editor.string isEqualToString:@"zhong"]){
             NSLog(@"IME key %d flags %lu lost composition",keys[i].code,(unsigned long)keys[i].flags);
@@ -3845,7 +3931,7 @@ static BOOL topicMarkedKeys(NSTextView *editor) {
     const NSUInteger positions[]={1,2,4,0};
     const unichar arrows[]={NSLeftArrowFunctionKey,NSRightArrowFunctionKey,NSDownArrowFunctionKey,NSUpArrowFunctionKey};
     for(unsigned i=0;i<4;i++){
-        topicTestKey(123+i,[NSString stringWithCharacters:&arrows[i] length:1],
+        inputTestKey(123+i,[NSString stringWithCharacters:&arrows[i] length:1],
                      NSEventModifierFlagNumericPad|NSEventModifierFlagFunction);
         if(window.firstResponder!=editor || field!=source ||
            !NSEqualRanges(editor.selectedRange,NSMakeRange(positions[i],0))){
@@ -3894,7 +3980,7 @@ bool lb_input_test(SLICE(t),bool accept) {
         if(ev.kind==6 || ev.kind==7 || ev.kind==8 || ev.kind==14)return false;
     }
     if(tab){previousField=source;previousEditor=editor;}
-    if(accept)topicTestKey(tab?48:36,tab?@"\t":@"\r",0);
+    if(accept)inputTestKey(tab?48:36,tab?@"\t":@"\r",0);
     else [surface control:source textView:editor doCommandBySelector:@selector(cancelOperation:)];
     if(field)return false;
     // A late command from the detached field must leave the queued result intact.

@@ -1,22 +1,39 @@
 namespace limbri
 
 fn parity_smoke(mut s:App,output:str) needs { Mac } {
-    s.left=0.0;s.right=240.0
+    // Keep the native AI composer in the key-view loop during form editing.
+    s.left=216.0;s.right=240.0
     refresh(mut s,true)
     let start_cam=s.cam
     action(mut s,"search",0)
     Mac.begin();paint(mut s);Mac.end()
     assert s.find.active && s.find.matches.is_empty()
-    assert Mac.find_test(tr("记录","Capture"))
+    assert Mac.find_test(tr("@ime:收集","@ime:ideas"))
     let query=Input{}
     while query.kind!=19 {Mac.poll(mut query)}
     let _=event(mut s,query)
-    assert s.find.matches.len()==1 && selected(s)==s.map.items[2].id
+    assert s.find.matches.len()==2 && s.find.index==0 && selected(s)==s.find.matches[0].id
+    assert s.find.matches[0].id!=s.find.matches[1].id
     Mac.begin();paint(mut s);Mac.end()
     assert Mac.editor_test("$output-find.png",0.0,0.0)
+    assert Mac.find_test("@tab")
+    assert Mac.find_test("@markSuffix")
+    assert take_text(Mac.query(2,"",0.0,0.0,0.0))==s.search
+    assert Mac.find_test(tr("@cancelSuffix:收集","@cancelSuffix:ideas"))
+    assert Mac.find_test("@return")
+    Mac.poll(mut query);assert query.kind==6 && query.key==36
+    let _=event(mut s,query)
+    assert s.find.active && s.find.index==1 && selected(s)==s.find.matches[1].id
+    assert Mac.find_test("@enter")
+    Mac.poll(mut query);assert query.kind==6 && query.key==36
+    let _=event(mut s,query)
+    assert s.find.active && s.find.index==0 && selected(s)==s.find.matches[0].id
     keyboard(mut s,51,0)
     assert s.find.active && s.map.items.len()==13 && !dirty(s)
-    keyboard(mut s,53,0)
+    assert Mac.find_test("@escape")
+    Mac.poll(mut query);assert query.kind==6 && query.key==53
+    let _=event(mut s,query)
+    assert Mac.find_test("@canvas")
     assert !s.find.active && s.cam.x==start_cam.x && s.cam.y==start_cam.y && !dirty(s)
     assert selected(s)==s.map.items[0].id
     s.search=""
@@ -40,22 +57,44 @@ fn parity_smoke(mut s:App,output:str) needs { Mac } {
     let backspace=Input{kind:6,key:51,w:s.w,h:s.h}
     let _=event(mut s,backspace)
     assert s.picker.open && s.map.items.len()==13 && !dirty(s)
-    assert Mac.tag_test("重点、跟进，重点")
+    assert Mac.tag_test("@ime:重点、跟进，重点")
+    assert Mac.tag_test("@tab")
+    assert Mac.tag_test("@markSuffix")
+    click_control(mut s,"addTags",0,0)
+    assert s.picker.chosen==0 && s.past.is_empty()
+    assert Mac.tag_test("@cancelSuffix:重点、跟进，重点")
+    assert Mac.tag_test("@enter")
     let e=Input{}
     while e.kind!=18 {Mac.poll(mut e)}
     let _=event(mut s,e)
     assert s.picker.chosen==2 && s.map.items[4].tag_list.len()==2 && s.map.items[1].tag_list.len()==2
     assert s.past.len()==1
+    assert Mac.tag_test("@ime:待办")
+    assert Mac.tag_test("@return")
+    Mac.poll(mut e);assert e.kind==18
+    let _=event(mut s,e)
+    assert s.picker.chosen==3 && s.past.len()==2 && s.picker.list.contains("待办")
+    assert s.map.items[4].tag_list.len()==3 && s.map.items[1].tag_list.len()==3
     Mac.begin();paint(mut s);Mac.end()
     assert Mac.editor_test("$output-tags.png",0.0,0.0)
     click_control(mut s,"tagToggle",1,0)
-    assert s.picker.chosen==1
+    assert s.picker.chosen==2
     click_control(mut s,"tagHighlight",0,0)
     assert s.highlight=="重点"
     click_control(mut s,"closeTags",0,0)
     assert !s.picker.open
+    let before_cancel=s.past.len()
+    tag_menu(mut s)
+    Mac.begin();paint(mut s);Mac.end()
+    assert s.picker.open && Mac.tag_test("@ime:未提交")
+    assert Mac.tag_test("@escape")
+    Mac.poll(mut e);assert e.kind==6 && e.key==53
+    let _=event(mut s,e)
+    assert Mac.tag_test("@canvas")
+    assert !s.picker.open && s.past.len()==before_cancel
     keyboard(mut s,53,0)
     assert s.highlight==""
+    s.left=0.0
     Mac.begin();paint(mut s);Mac.end()
     click_control(mut s,"panel",1,0)
     let scroll_down=Input{x:inspector_rect(s).x+24.0,y:120.0,dy: -s.inspector_limit-100.0}
