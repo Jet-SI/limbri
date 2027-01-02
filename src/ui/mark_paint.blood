@@ -93,7 +93,7 @@ fn draw_boundary(r:Rect,shape:str,thick:f64,color:u32,pat:u64,z:f64) needs { Mac
 fn draw_summary_brace(mut s:App,i:u64,r:Rect,side:f64,shape:str,thick:f64,color:u32,pat:u64,exporting:bool,z:f64) -> (f64,f64) needs { Mac } {
     let cx=r.x+r.w/2.0
     let cy=r.y+r.h/2.0
-    let depth=16.0*high(0.5,z)
+    let depth=16.0*z
     if s.map.vertical {
         let yy=cy+side*r.h/2.0
         let vv=yy+side*depth

@@ -109,7 +109,7 @@ fn suggestion(x:Suggestion,depth:u64,mut count:u64) -> Option<Node> needs { Mac 
 }
 
 // Keep display fields separate from the exact text authorized for the next request.
-struct AIExchange {question:str,answer:str,wire:str,applied:bool=false}
+struct AIExchange {question:str,answer:str,wire:str,applied:bool=false,inserted:Vec<Node> = []}
 
 // Only an explicit send includes these exchanges. Never serialized to a map.
 struct Assistant {
@@ -262,6 +262,7 @@ fn ai_valid_target(s:App) -> bool {
     let place=ai_target_path(root,s.ai.target,"","")
     if place.0!=s.ai.parent || place.1!=s.ai.path {return false}
     let .Some(target)=lookup(root,s.ai.target) else {return false}
+    if s.ai.discuss && !s.ai.whole && !ai_insertions_match(s.ai,target) {return false}
     if s.ai.rewrite && std.json.encode(target.runs)!=std.json.encode(s.ai.original_runs) {return false}
     target.title==s.ai.title && (!s.ai.whole || ai_context_matches(s.ai.context,target))
 }
@@ -378,6 +379,7 @@ fn receive_ai(mut s:App,token:u64,code:u64,data:str) needs { Mac } {
     }
     let count=0u64
     let .Some(n)=suggestion(x,0,mut count) else {ai_failure(mut s.ai,tr("生成结果超出限制。","The result exceeds the map limits."));return}
+    if s.ai.discuss {ai_unwrap_target(mut n,s.ai.title)}
     let used:Vec<str> = []
     if !s.ai.new_map && !s.ai.discuss {
         if n.children.is_empty() {ai_failure(mut s.ai,tr("没有可插入的分支。","No branches to add."));return}

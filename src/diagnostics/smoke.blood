@@ -497,10 +497,16 @@ fn practice_smoke(mut s:App,output:str) needs { Mac } {
     }
     s.section=1
     assert home_items(s).is_empty()
-    s.section=0;s.search="missing"
+    s.section=0;s.search=tr("练习","Practice")
+    assert home_items(s).len()==1 && home_items(s)[0].key=="practice"
+    s.search="missing"
     assert home_items(s).is_empty()
-    keyboard(mut s,212,0)
+    let _=event(mut s,Input{kind:6,key:212,w:s.w,h:s.h})
     let id=s.now.doc.id.clone()
+    start_slides(mut s)
+    let _=event(mut s,Input{kind:6,key:212,w:s.w,h:s.h})
+    assert !s.show.topics.is_empty() && s.now.doc.id==id
+    end_slides(mut s)
     keyboard(mut s,48,0)
     Mac.begin();paint(mut s);Mac.end()
     text_smoke(mut s,"Practice 🌱",true)
@@ -513,7 +519,7 @@ fn practice_smoke(mut s:App,output:str) needs { Mac } {
     assert save_to(mut s,file)==""
     action(mut s,"home",0)
     assert home_items(s).len()==2 && home_items(s)[1].key=="recent"
-    keyboard(mut s,212,0)
+    let _=event(mut s,Input{kind:6,key:212,w:s.w,h:s.h})
     assert s.now.doc.id!=id && s.path=="" && s.map.items.len()==9
     load_file(mut s,file)
     assert s.now.doc.id==id && s.map.items.len()==10 && !dirty(s)

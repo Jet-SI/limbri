@@ -13,8 +13,8 @@ fn display_version() -> str needs { Mac } {
 fn release_details(i:u64) -> Vec<str> needs { Mac } {
     match i {
         0=>[
-            tr("大图平移、缩放和框选更流畅，减少概要重叠。","Pan, zoom and select faster on large maps."),
-            tr("AI 引用区分同名分支，追问保留已插入的建议。","See branch paths for AI references with identical names."),
+            tr("大图平移、缩放和框选更流畅，减少概要重叠。","Faster large maps and fewer overlapping summaries."),
+            tr("AI 引用区分同名主题，追问只记录已选的插入项。","AI shows paths for repeated names and tracks inserted ideas."),
             tr("修复导出时概要内容遗漏和关联线裁切。","Keep summaries and curved links in exported maps."),
             tr("改善窄窗口显示和连续编辑时的焦点。","Keep focus while editing and read labels in narrow panels."),
             tr("从「文件」打开上手练习，随时试用编辑功能。","Choose File → Open Practice Map to try editing.")

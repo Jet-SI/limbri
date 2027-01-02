@@ -199,7 +199,7 @@ priv fn ai_reference_label(ctx:AIContext,number:u64) -> str {
     for other in ctx.rows {
         if other.number==number || other.title!=row.title {continue}
         let parent=row.parent
-        while parent>1 {
+        while parent>1 || (parent==1 && ctx.rows[0].title==row.title) {
             let ancestor=ctx.rows[parent-1]
             path="${ancestor.title} › $path"
             parent=ancestor.parent

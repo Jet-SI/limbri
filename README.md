@@ -104,7 +104,7 @@ find "$app" -type f -exec stat -f%z {} + | awk '{total += $1} END {print total}'
 "$app/Contents/MacOS/Limbri" --bench
 ```
 
-The [benchmark](src/diagnostics/smoke.blood) tests panning, zooming, drag selection, and panning with all topics selected on maps of 13, 101, and 1,001 topics. Each case warms up for 5 frames and reports median and P95 times over 21 frames. The measurements cover Blood drawing commands and AppKit bitmap rendering. Window compositing and input latency are outside the test.
+The [benchmark](src/diagnostics/smoke.blood) tests panning, zooming, drag selection, and panning with all topics selected on maps of 13, 101, 1,001, 5,000, and 10,000 topics. Each case warms up for 5 frames and reports median and P95 times over 21 frames. The measurements cover Blood drawing commands and AppKit bitmap rendering. Window compositing and input latency are outside the test.
 
 </details>
 

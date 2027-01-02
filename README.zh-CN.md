@@ -98,7 +98,7 @@ find "$app" -type f -exec stat -f%z {} + | awk '{total += $1} END {print total}'
 "$app/Contents/MacOS/Limbri" --bench
 ```
 
-[基准测试](src/diagnostics/smoke.blood)在 13、101 和 1,001 个主题上分别测量平移、缩放、框选和全选后平移。每组预热 5 帧，采样 21 帧，报告中位数和 P95。测量范围包括 Blood 绘制命令和 AppKit 位图绘制，未覆盖窗口合成或实际输入延迟。
+[基准测试](src/diagnostics/smoke.blood)在 13、101、1,001、5,000 和 10,000 个主题上分别测量平移、缩放、框选和全选后平移。每组预热 5 帧，采样 21 帧，报告中位数和 P95。测量范围包括 Blood 绘制命令和 AppKit 位图绘制，未覆盖窗口合成或实际输入延迟。
 
 </details>
 

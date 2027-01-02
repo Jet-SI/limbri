@@ -259,6 +259,18 @@ fn copy_branch(root:Node,n:Node) -> Node {
     branch.floating=.None
     let inside:Set<str> = Set.new()
     gather(n,mut inside)
+    // Relations can precede the summaries they reference in the file.
+    // Resolve contained summary trees first, preserving annotation order.
+    let added=true
+    while added {
+        added=false
+        for m in root.annotations {
+            let .Some(sub)=m.summary_topic else {continue}
+            if inside.contains(sub.id) {continue}
+            let keep=for id in m.members {if !inside.contains(id) {break false}}else{true}
+            if keep {gather(sub,mut inside);added=true}
+        }
+    }
     for m in root.annotations {
         let keep=for id in m.members {if !inside.contains(id) {break false}}else{true}
         if keep {branch.annotations.push(m.clone())}

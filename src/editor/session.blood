@@ -129,7 +129,7 @@ fn history(mut s:App,redo:bool) needs { Mac } {
         let .Some(snapshot)=s.past.try_pop() else {return}
         s.future.push(s.now.clone());s.now=snapshot.clone()
     }
-    if s.ai.phase=="done" {reset_ai(mut s,false)}
+    if s.ai.phase=="done" || (s.ai.discuss && !s.ai.turns.is_empty() && !ai_valid_target(s)) {reset_ai(mut s,false)}
     s.mark=0;s.connecting=false;s.editing="";s.pending=false;s.layout_group=4;s.inspector_scroll=0.0
     refresh(mut s,false);remember(s)
 }

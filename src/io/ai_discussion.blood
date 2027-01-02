@@ -92,7 +92,7 @@ fn ai_back(mut s:App) needs { Mac } {
         s.ai.token=0
         if !ai_has_draft(s) {s.ai.restore=s.ai.prompt.clone()}
     }
-    if ai_cancel_followup(mut s.ai) {return}
+    if ai_valid_target(s) && ai_cancel_followup(mut s.ai) {return}
     let restore=if s.ai.discuss && s.ai.phase!="note" && s.ai.phase!="confirm" && !ai_has_draft(s) {s.ai.prompt.clone()}else{""}
     if s.ai.phase=="note" {
         s.ai.old_note="";s.ai.error=""
@@ -121,7 +121,13 @@ fn ai_select_history(mut a:Assistant) {
 fn ai_keep_turn(mut a:Assistant,move exchange:str) {
     // Bound the window by both count and bytes. Drop complete turns only.
     a.deferred.clear()
-    a.turns.push(AIExchange{question:a.prompt.clone(),answer:a.answer.clone(),wire:move exchange,applied:a.phase=="done"})
+    let inserted:Vec<Node> = []
+    if a.phase=="done" && !a.whole && a.proposal is .Some(tree) {
+        for i in 0..tree.children.len() {
+            if ai_checked(a.chosen,i) {inserted.push(tree.children[i].clone())}
+        }
+    }
+    a.turns.push(AIExchange{question:a.prompt.clone(),answer:a.answer.clone(),wire:move exchange,applied:a.phase=="done",inserted:move inserted})
     let bytes=0u64
     for turn in a.turns {bytes+=turn.wire.len+2}
     while a.turns.len()>1 && (a.turns.len()>4 || bytes>48000) {
@@ -217,4 +223,37 @@ fn ai_discussion_action(mut s:App,key:str,i:u64) needs { Mac } {
         },
         _=>{}
     }
+}
+
+// Providers sometimes repeat the selected topic as a single wrapper.
+// Unwrap after validating depth and count, before building the preview.
+fn ai_unwrap_target(mut root:Node,title:str) {
+    if root.children.len()!=1 || root.children[0].title!=title.trim() || root.children[0].children.is_empty() {return}
+    let wrapper=root.children.try_pop() ?? return
+    root.children=wrapper.children.clone()
+}
+
+// Title-only requests must not collect unrelated siblings. Validate only
+// the accepted proposal IDs and titles locally, including nested suggestions.
+priv fn ai_inserted_match(parent:Node,expected:Node) -> bool {
+    for child in parent.children {
+        if child.id!=expected.id {continue}
+        if child.title!=expected.title {return false}
+        for sub in expected.children {if !ai_inserted_match(child,sub) {return false}}
+        return true
+    }
+    false
+}
+
+fn ai_insertions_match(a:Assistant,target:Node) -> bool {
+    if a.phase=="done" && a.proposal is .Some(tree) {
+        for i in 0..tree.children.len() {
+            if ai_checked(a.chosen,i) && !ai_inserted_match(target,tree.children[i]) {return false}
+        }
+    }
+    for i in 0..a.turns.len() {
+        if a.recent_only && i+1<a.turns.len() {continue}
+        for n in a.turns[i].inserted {if !ai_inserted_match(target,n) {return false}}
+    }
+    true
 }

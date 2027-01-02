@@ -60,3 +60,35 @@ test "exchange output includes bent relations and wide annotation labels" {
         assert bounds.x<=x-w/2.0 && bounds.x+bounds.w>=x+w/2.0
     }
 }
+
+test "branch export retains a link to a summary child even before the summary" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Root")
+        let branch=node("Branch")
+        branch.children=[node("A"),node("B")]
+        let sub=node("Summary")
+        sub.children=[node("Check")]
+        let a=branch.children[0].id.clone()
+        let b=branch.children[1].id.clone()
+        let link=sub.children[0].id.clone()
+        root.annotations=[
+            Mark{kind:"relation",members:[a.clone(),link.clone()],label:"Inside"},
+            Mark{kind:"relation",members:[root.id.clone(),link.clone()],label:"Outside"},
+            Mark{kind:"summary",members:[a.clone(),move b],label:"",summary_topic:.Some(move sub)}
+        ]
+        root.children=[move branch]
+        let copy=copy_branch(root,root.children[0])
+        assert copy.annotations.len()==2 && copy.annotations[0].label=="Inside"
+        let doc=document(move copy)
+        assert valid(doc)
+        let l=layout(doc.sheets[0])
+        assert mark_bounds(l,doc.sheets[0].root.annotations[0]) is .Some(_)
+        let s=test_app(root.clone())
+        let r=Rect{x:20.0,y:20.0,w:20.0,h:20.0}
+        Mac.begin()
+        let tip=draw_summary_brace(mut s,0,r,1.0,"Square",1.0,0,0,true,0.1)
+        assert tip.0>40.0 && tip.0<44.4
+        Mac.end()
+    }
+}

@@ -456,9 +456,35 @@ fn bl_clear_summary(mut l:Layout,i:u64) {
     let best=1e30f64
     for cross in [0.0f64,1.0f64,-1.0f64] {
         let d=if cross==0.0 {l.items[i].side}else{0.0f64}
-        let delta=slide_clear(moving,obstacles,if l.vertical {cross}else{d},if l.vertical {d}else{cross},12.0)
+        let delta=summary_slide(moving,obstacles,if l.vertical {cross}else{d},if l.vertical {d}else{cross},best)
         let dist=norm(delta.0)+norm(delta.1)
         if delta.2 && dist<best {dx=delta.0;dy=delta.1;best=dist}
     }
     for k in i..end {l.items[k].rect=shift_rect(l.items[k].rect,dx,dy)}
+}
+
+// Project collisions onto the travel axis. Each open interval describes the
+// displacements for which one topic would overlap one obstacle.
+fn summary_slide(moving:Vec<Rect>,obstacles:Vec<Rect>,dx:f64,dy:f64,best:f64) -> (f64,f64,bool) {
+    let intervals:Vec<(f64,f64)> = []
+    for m in moving {
+        for o in obstacles {
+            if dx!=0.0 {
+                if m.y+m.h<=o.y+0.5 || o.y+o.h<=m.y+0.5 {continue}
+            }else if m.x+m.w<=o.x+0.5 || o.x+o.w<=m.x+0.5 {continue}
+            let start=if dx>0.0 {o.x-m.x-m.w}else if dx<0.0 {m.x-o.x-o.w}
+                else if dy>0.0 {o.y-m.y-m.h}else{m.y-o.y-o.h}
+            let end=start+(if dx!=0.0 {o.w+m.w}else{o.h+m.h})
+            if end>0.5 && start+0.5<best {intervals.push((start+0.5,end))}
+        }
+    }
+    intervals.sort()
+    let distance=0.0f64
+    for pair in intervals {
+        if pair.0>=distance {break}
+        if pair.1>distance+0.5 {distance=pair.1+12.0}
+        if distance>=best {return (0.0,0.0,false)}
+    }
+    let x=dx*distance;let y=dy*distance
+    (x,y,within_float_bounds(moving,x,y))
 }

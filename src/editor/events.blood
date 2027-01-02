@@ -426,8 +426,9 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
         update_viewport(mut s,old)
     }
     s.dark=e.dark==1
+    let app_menu=e.kind==6 && e.key>=209 && e.key<=211
     if !s.show.topics.is_empty() {
-        let app_command=e.kind==6 && (e.key>=209 || ((e.mods&1)!=0 && (e.key==12 || e.key==13 || e.key==43)))
+        let app_command=app_menu || (e.kind==6 && (e.mods&1)!=0 && (e.key==12 || e.key==13 || e.key==43))
         if e.kind==9 || e.kind==13 || e.kind==15 || app_command {
             end_slides(mut s)
         }else{return slide_event(mut s,e)}
@@ -444,7 +445,7 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
                     }else{return true}
                 }
             }
-        }else if e.kind==9 || e.kind==14 || e.kind==15 || (e.kind==6 && e.key>=209) {
+        }else if e.kind==9 || e.kind==14 || e.kind==15 || app_menu {
             s.outline_open=false
         }
     }
@@ -470,7 +471,7 @@ fn event(mut s:App,e:Input) -> bool needs { Mac } {
         }
         if e.kind!=1 && e.kind!=3 && e.kind!=4 && e.kind!=11 {close_tags(mut s)}
     }
-    if e.kind==6 && (e.key==209 || e.key==210 || e.key==211) {
+    if app_menu {
         show_settings(mut s,if e.key==211 {4u64}else{5u64})
         if e.key==209 {check_updates()}
         return true

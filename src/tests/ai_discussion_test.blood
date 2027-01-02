@@ -312,3 +312,53 @@ test "AI references distinguish duplicate titles using only the authorized conte
         assert selected(s)==s.ai.context.ids[6] && std.json.encode(s.now.doc)==before
     }
 }
+
+test "discussion preview unwraps only a single nonempty target wrapper" {
+    let root=ai_disc_node("answer","Answer")
+    let wrapper=ai_disc_node("wrap","Release plan")
+    wrapper.children=[ai_disc_node("a","Dependencies"),ai_disc_node("b","Build")]
+    root.children=[wrapper.clone(),ai_disc_node("c","Checks")]
+    ai_unwrap_target(mut root,"Release plan")
+    assert root.children[0].id=="wrap" && root.children.len()==2
+    root.children=[wrapper.clone()]
+    ai_unwrap_target(mut root,"Different title")
+    assert root.children[0].id=="wrap"
+    ai_unwrap_target(mut root,"Release plan")
+    assert root.children.len()==2 && root.children[0].id=="a" && root.children[1].id=="b"
+    root.children=[ai_disc_node("leaf","Release plan")]
+    ai_unwrap_target(mut root,"Release plan")
+    assert root.children.len()==1 && root.children[0].id=="leaf"
+}
+
+test "title only follow-up checks accepted titles locally and undo drops the confirmation" {
+    provide { Mac } {
+        Mac.prepare("../assets")
+        let root=node("Release")
+        root.children=[node("Release")]
+        let s=ft_app(move root)
+        let sh=s.now.doc.sheets[0]
+        let .Some(ctx)=ai_branch_context(sh.root) else {assert false;return}
+        let proposal=node("Answer")
+        proposal.children=[node("Skip"),node("Publish")]
+        proposal.children[1].children=[node("Verify")]
+        s.ai=Assistant{phase:"review",discuss:true,context:move ctx,refs:[1,2],
+            doc:s.now.doc.id.clone(),page:sh.id.clone(),target:sh.root.id.clone(),title:"Release",path:"Release",
+            prompt:"Next?",answer:"Check",chosen:2,proposal:.Some(move proposal)}
+        let lines=ai_layout(s.ai,220.0)
+        let found=false
+        for row in lines.rows {if row.reference==2 && row.text=="2.  Release › Release" {found=true}}
+        assert found
+        insert_ai(mut s)
+        assert s.ai.phase=="done" && ai_valid_target(s)
+        s.now.doc.sheets[0].root.children[1].title="Changed"
+        assert !ai_valid_target(s)
+        s.now.doc.sheets[0].root.children[1].title="Publish"
+        ai_record_turn(mut s.ai)
+        ai_phase(mut s.ai,"confirm")
+        assert ai_valid_target(s)
+        s.now.doc.sheets[0].root.children[1].children[0].title="Different"
+        assert !ai_valid_target(s)
+        history(mut s,false)
+        assert s.ai.turns.is_empty() && s.ai.phase=="" && s.now.doc.sheets[0].root.children.len()==1
+    }
+}

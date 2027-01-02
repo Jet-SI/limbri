@@ -29,8 +29,11 @@ fn home_items(s:App) -> Vec<HomeItem> needs { Mac } {
             out.insert(at,move row) ?? continue
         }else{out.push(move row)}
     }
-    if s.section==0 && paths.is_empty() && s.search=="" {
-        out.push(HomeItem{key:"practice",arg:0,title:tr("上手练习","Practice Map")})
+    if s.section==0 && paths.is_empty() {
+        let title=tr("上手练习","Practice Map")
+        if s.search=="" || Mac.match_text(title,s.search)!=0 {
+            out.push(HomeItem{key:"practice",arg:0,title:move title})
+        }
     }
     move out
 }
