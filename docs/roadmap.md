@@ -2,13 +2,9 @@
 
 [项目主页](../README.md) · [使用指南](guide.md) · [设计核对记录](design-review.md) · [开发指南](../src/README.md)
 
-## [v0.0.6](https://github.com/Jet-SI/limbri/releases/tag/v0.0.6) · 当前预览版
+## [v0.0.7](https://github.com/Jet-SI/limbri/releases/tag/v0.0.7) · 当前预览版
 
-近三版改进了文件恢复、AI 追问、中文输入、分支拖动和快捷栏避让。安装 v0.0.6 后，下次发现新版本时可以在更新弹窗里阅读摘要。详见[更新日志](../CHANGELOG.md)。
-
-## v0.0.7 · 开发中
-
-本轮合并编辑、AI、文件交换和新手体验，统一按一个版本验收。见[实测记录](design-review.md)。
+详见[更新日志](../CHANGELOG.md)和[实测记录](design-review.md)。
 
 | 范围 | 交付与验收 |
 | --- | --- |

@@ -36,7 +36,7 @@ fn release_details(i:u64) -> Vec<str> needs { Mac } {
 fn pref_releases_tab(mut s:App,p:Ink) needs { Mac } {
     let versions=release_versions()
     let version=display_version()
-    let dates:Vec<str> = [tr("开发中","In development"),"2027-01-02","2027-01-02"]
+    let dates:Vec<str> = ["2027-01-02","2027-01-02","2027-01-02"]
     let details=release_details(s.release_open)
     let extra=if details.is_empty() {0.0}else{details.len().to_f64()*28.0+16.0}
     let height=versions.len().to_f64()*52.0+extra
